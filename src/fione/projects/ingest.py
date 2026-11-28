@@ -478,36 +478,33 @@ def _pad_short_rows(path: Path, out: Path, encoding: str, delimiter: str) -> int
     how many rows were shorter. The header's trailing empty names are dropped (a spreadsheet's
     trailing separator), and with them the empty cells at the end of a row; a shorter row gets
     empty cells at its end, as a spreadsheet reads it. A row longer than the header is refused:
-    where its extra cells belong cannot be told."""
+    where its extra cells belong cannot be told. Raises ``csv.Error`` for a file the csv module
+    does not read strictly (an unterminated quote, a cell over its size limit)."""
     short = 0
     with (
         path.open(encoding=encoding, newline="") as source,
         out.open("w", encoding="utf-8", newline="") as target,
     ):
-        rows, writer = (
-            csv.reader(source, delimiter=delimiter),
-            csv.writer(target, delimiter=delimiter),
-        )
-        try:
-            header = next(rows)
-            while header and not header[-1].strip():
-                header.pop()
-            width = len(header)
-            writer.writerow(header)
-            for row in rows:
-                while len(row) > width and not row[-1].strip():
-                    row.pop()
-                if len(row) > width:
-                    raise IngestError(
-                        f"could not parse the CSV: line {rows.line_num} has {len(row)} fields, "
-                        f"the header {width}"
-                    )
-                if row and len(row) < width:
-                    short += 1
-                    row += [""] * (width - len(row))
-                writer.writerow(row)
-        except csv.Error as e:
-            raise IngestError(f"could not parse the CSV: {e}") from None
+        # strict: an unterminated or stray quote is an error, not a cell read on to the end
+        rows = csv.reader(source, delimiter=delimiter, strict=True)
+        writer = csv.writer(target, delimiter=delimiter)
+        header = next(rows)
+        while header and not header[-1].strip():
+            header.pop()
+        width = len(header)
+        writer.writerow(header)
+        for row in rows:
+            while len(row) > width and not row[-1].strip():
+                row.pop()
+            if len(row) > width:  # in the reader's words, which the refusal shows
+                raise IngestError(
+                    f"could not parse the CSV: Expected {width} columns, got {len(row)} "
+                    f"(line {rows.line_num})"
+                )
+            if row and len(row) < width:
+                short += 1
+                row += [""] * (width - len(row))
+            writer.writerow(row)
     return short
 
 
@@ -698,7 +695,10 @@ def ingest_csv(
                 if not _short_row(e):
                     raise
                 padded = Path(work) / "padded.csv"
-                short = _pad_short_rows(raw, padded, encoding, delimiter)
+                try:
+                    short = _pad_short_rows(raw, padded, encoding, delimiter)
+                except csv.Error:  # not a file padding reads (an open quote): the first refusal
+                    raise e from None
                 log.info("%d rows had fewer fields than the header; padded", short)
                 n_rows, schema = _convert_csv(
                     padded, parquet, "utf-8", delimiter, block_size, multiline

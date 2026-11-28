@@ -170,9 +170,17 @@ def test_rows_shorter_than_the_header_get_empty_cells_at_their_end(conn, storage
     assert df["c"].tolist() == list(range(3000))
 
 
+def test_a_short_row_from_an_unterminated_quote_is_still_refused(conn, storage, project):
+    with pytest.raises(IngestError) as refused:
+        load(conn, storage, project, b'a,b\n1,2\n"SECRET\n')
+    assert ingest.ingest_error_message(refused.value) == (
+        "could not parse the CSV: a row has 1 fields, the header 2"
+    )
+
+
 def test_a_row_longer_than_the_header_is_still_refused(conn, storage, project):
     data = b"a,b\n" + b"1,2\n" * 3000 + b"3\n" + b"4,5,6\n"
-    with pytest.raises(IngestError, match="has 3 fields, the header 2"):
+    with pytest.raises(IngestError, match="Expected 2 columns, got 3"):
         load(conn, storage, project, data, block_size=4096)
 
 
