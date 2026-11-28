@@ -366,7 +366,9 @@ def _config(record: ModelRecord) -> list[tuple[str, tuple[str, str | None]]]:
             known = value.lower() == "auto" or value.lower() in engine_metrics.REGISTRY
             key = f"train.metric.{value.lower()}" if known else None
         if name == "embedding_extra":
-            value = ", ".join(f"{v['model']} ({v.get('layer', 'default')})" for v in value)
+            value = ", ".join(
+                f"{v['model']} ({v['layer']})" if "layer" in v else str(v["model"]) for v in value
+            )
         if isinstance(value, list):
             value = ", ".join(str(v) for v in value) or "—"
         out.append((name, ("—" if value is None else str(value), key)))

@@ -319,9 +319,12 @@ class TrainConfig:
         if extra and self.embedding_backend is None:
             raise ConfigError("embedding_extra needs an embedding_backend")
         for at, item in enumerate(extra):
-            if not isinstance(item, dict) or set(item) - {"model", "layer"}:
+            if not isinstance(item, dict) or set(item) - {"model", "layer"} or "model" not in item:
                 raise ConfigError('each embedding_extra entry is {"model": label, "layer": f}')
-            self.embedding_for(f"TextEmbedding{at + 2}").validate()
+            try:
+                self.embedding_for(f"TextEmbedding{at + 2}").validate()
+            except ConfigError as e:
+                raise ConfigError(f"embedding_extra[{at}]: {e}") from None
         event = self.event_column
         if event is None:
             if "concordance" in (self.stopping_metric.lower(), self.sort_metric.lower()):

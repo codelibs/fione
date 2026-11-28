@@ -22,6 +22,7 @@ import hashlib
 import importlib
 import json
 import os
+import threading
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -84,7 +85,17 @@ _live: dict[str, EmbeddingBackend] = {}  # a backend is built once per process a
 _live_specs: dict[str, tuple[EmbeddingSpec, EmbeddingBackend]] = {}
 
 
+# Held while a backend is made, used or released: one model is in memory at a time, so a
+# prediction in another thread must not free the model a running one reads.
+_lock = threading.RLock()
+
+
 def make_backend(spec: EmbeddingSpec) -> EmbeddingBackend:
+    with _lock:
+        return _make_backend(spec)
+
+
+def _make_backend(spec: EmbeddingSpec) -> EmbeddingBackend:
     key = spec.fingerprint
     if key in _live:
         return _live[key]
@@ -212,10 +223,11 @@ def open_cache(spec: EmbeddingSpec) -> EmbeddingCache:
 
 def release() -> None:
     """Let go of the backends in memory (each frees what it holds, if it can)."""
-    for backend in _live.values():
-        getattr(backend, "close", lambda: None)()
-    _live.clear()
-    _live_specs.clear()
+    with _lock:
+        for backend in _live.values():
+            getattr(backend, "close", lambda: None)()
+        _live.clear()
+        _live_specs.clear()
 
 
 def forget() -> None:
@@ -242,9 +254,10 @@ def embed_texts(
     if not found.all():
         todo_keys, first = np.unique(keys[~found], return_index=True)
         todo = [texts[i] for i in np.flatnonzero(~found)[first]]
-        backend = make_backend(spec)
         for start in range(0, len(todo), CHUNK):
-            part = np.asarray(backend.embed(todo[start : start + CHUNK]), dtype=np.float32)
+            with _lock:  # the backend is fetched per chunk: another thread may have replaced it
+                part = make_backend(spec).embed(todo[start : start + CHUNK])
+            part = np.asarray(part, dtype=np.float32)
             if part.ndim != 2 or len(part) != len(todo[start : start + CHUNK]):
                 raise EmbeddingUnavailable("the backend returned the wrong number of vectors")
             with np.errstate(over="ignore"):

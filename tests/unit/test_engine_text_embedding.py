@@ -278,3 +278,48 @@ def test_the_torch_backend_finds_each_model_in_a_directory_of_models(monkeypatch
         tmp_path / "small"
     )
     assert embedding_torch.model_directory(EmbeddingSpec("torch_lm", "big")) == str(tmp_path)
+
+
+def test_an_extra_model_without_a_label_is_a_config_error_that_names_the_entry():
+    for bad in ({}, {"layer": 0.5}):
+        with pytest.raises(ConfigError, match="embedding_extra entry"):
+            _config(embedding_extra=[bad]).validate()
+    with pytest.raises(ConfigError, match=r"embedding_extra\[0\]"):
+        _config(embedding_extra=[{"model": "toy2", "layer": 5}]).validate()
+
+
+def test_a_backend_another_thread_releases_is_not_used_after_it_closed(monkeypatch):
+    import threading
+    import time
+
+    class Closing(StyleBackend):
+        def close(self):
+            self.closed = True
+
+        def embed(self, texts):
+            time.sleep(0.005)  # long enough for another thread to come in
+            assert not getattr(self, "closed", False)
+            return super().embed(texts)
+
+    monkeypatch.setitem(embedding.BACKENDS, "style", Closing)
+    monkeypatch.setattr(embedding, "CHUNK", 20)
+    first = _config().embedding
+    other = embedding.EmbeddingSpec(first.backend, "toy-other", first.layer, first.max_length)
+    texts = [f"text number {i}" for i in range(400)]
+    errors = []
+
+    def run(spec, offset):
+        try:
+            embedding.embed_texts(spec, [t + offset for t in texts])
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    threads = [
+        threading.Thread(target=run, args=(spec, str(i)))
+        for i, spec in enumerate([first, other] * 3)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert not errors
