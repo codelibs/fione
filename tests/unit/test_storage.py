@@ -369,6 +369,16 @@ def test_prepare_storage_creates_missing_bucket(tmp_path, monkeypatch):
     stubber.assert_no_pending_responses()
 
 
+def test_prepare_storage_leaves_an_existing_bucket(tmp_path, monkeypatch):
+    storage = open_storage(_s3_settings(tmp_path))
+    stubber = Stubber(storage._client)
+    stubber.add_response("head_bucket", {}, {"Bucket": "my-bucket"})  # no create_bucket after it
+    monkeypatch.setattr("fione.storage.open_storage", lambda settings: storage)
+    with stubber:
+        prepare_storage(_s3_settings(tmp_path))
+    stubber.assert_no_pending_responses()
+
+
 def test_prepare_storage_forbidden_names_the_credentials(tmp_path, monkeypatch):
     storage = open_storage(_s3_settings(tmp_path))
     stubber = Stubber(storage._client)
