@@ -357,6 +357,52 @@ def test_find_table_links_wants_a_whole_number_key_not_named_id_long_and_mostly_
     assert call(env, "find_table_links", {"project_id": env.b.id})["links"] == []
 
 
+def _ratings_and_opinions(rows=3_000):
+    """Ratings of tracks by persons, and each person's opinion of each artist they rated: one
+    row per person and artist on the side of the opinions only."""
+    rng = np.random.default_rng(0)
+    ratings = pd.DataFrame(
+        {
+            "User": rng.integers(0, 300, rows),
+            "Artist": rng.integers(0, 40, rows),
+            "Track": rng.integers(0, 200, rows),
+        }
+    ).assign(Rating=lambda d: d.Track % 100)
+    opinions = ratings[["User", "Artist"]].drop_duplicates().assign(likes=1)
+    return ratings, opinions
+
+
+def test_find_table_links_links_two_columns_that_together_have_one_row_each(env):
+    ratings, opinions = _ratings_and_opinions()
+    by_name = _ingest(env, env.b, ratings=ratings, opinions=opinions)
+    found = call(env, "find_table_links", {"project_id": env.b.id})["links"]
+    (pair,) = [link for link in found if "keys" in link]
+    assert pair["keys"] == ["Artist", "User"] and pair["relation"] == "one_to_many"
+    assert pair["one_row_per_key"] == by_name["opinions"] and pair["shared"] == 1.0
+    first = call(env, "propose_first_join", {"project_id": env.b.id, "target": "Rating"})
+    assert first["dataset_id"] == by_name["ratings"]
+    assert first["config"]["other_dataset_id"] == by_name["opinions"]
+    assert first["config"]["keys"] == ["Artist", "User"] and first["config"]["summarize"] is False
+
+
+def test_find_table_links_does_not_link_the_same_rows_or_other_days_by_two_columns(env):
+    ratings, _ = _ratings_and_opinions()
+    pairs = ratings[["User", "Artist"]].drop_duplicates()
+    rng = np.random.default_rng(1)
+    days = pd.DataFrame({"store": np.repeat(range(50), 40), "day": np.tile(range(40), 50)})
+    later = days.assign(day=days.day + 100)  # other days: no pair of store and day shared
+    _ingest(
+        env,
+        env.b,
+        copy_a=pairs.assign(a=rng.normal(size=len(pairs))),  # the same pairs, one row each
+        copy_b=pairs.assign(b=rng.normal(size=len(pairs))),
+        sales=pd.concat([days] * 2).assign(n=1),
+        forecast=later,
+    )
+    found = call(env, "find_table_links", {"project_id": env.b.id})["links"]
+    assert [link for link in found if "keys" in link] == []
+
+
 def test_find_table_links_puts_a_link_by_name_before_one_by_values(env):
     codes = [f"s{i:03d}" for i in range(120)]
     customers = pd.DataFrame({"cid": range(1, 121), "serial": codes})
