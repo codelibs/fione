@@ -160,6 +160,22 @@ def test_a_file_without_line_breaks_in_cells_is_read_the_fast_way(
     assert asked and not any(asked)
 
 
+def test_rows_shorter_than_the_header_get_empty_cells_at_their_end(conn, storage, project):
+    # a spreadsheet export: a trailing separator on the header, rows of either width
+    rows = [b"%d,%d,%d,1" % (i, i, i) if i % 3 else b"%d,%d,%d" % (i, i, i) for i in range(3000)]
+    data = b"a,b,c,d,\n" + b"\n".join(rows) + b"\n"
+    ds, df = load(conn, storage, project, data, block_size=4096)
+    assert ds.n_rows == 3000 and list(df.columns) == ["a", "b", "c", "d"]
+    assert df["d"].isna().sum() == 1000 and df["d"].dropna().eq(1).all()
+    assert df["c"].tolist() == list(range(3000))
+
+
+def test_a_row_longer_than_the_header_is_still_refused(conn, storage, project):
+    data = b"a,b\n" + b"1,2\n" * 3000 + b"3\n" + b"4,5,6\n"
+    with pytest.raises(IngestError, match="has 3 fields, the header 2"):
+        load(conn, storage, project, data, block_size=4096)
+
+
 def test_quoted_delimiter_does_not_confuse_detection(conn, storage, project):
     data = 'a,b\n"x;y;z",1\n"p;q;r",2\n'
     _, df = load(conn, storage, project, data.encode())
@@ -201,9 +217,9 @@ def test_null_then_value_in_later_block_becomes_string(conn, storage, project):
     assert df["a"].iloc[-1] == "hello"
 
 
-def test_ragged_rows_raise_ingest_error(conn, storage, project):
+def test_rows_longer_than_the_header_raise_ingest_error(conn, storage, project):
     with pytest.raises(IngestError):
-        load(conn, storage, project, b"a,b,c\n1,2,3\n4,5\n")
+        load(conn, storage, project, b"a,b,c\n1,2,3\n4,5,6,7\n")
     assert storage.list("") == []
     assert service.list_datasets(conn, project.id) == []
 
@@ -259,7 +275,7 @@ def test_tmp_dir_is_cleaned_after_success_and_failure(conn, storage, project, tm
     tmp.mkdir()
     load(conn, storage, project, CSV.encode(), tmp_dir=tmp)
     with pytest.raises(IngestError):
-        load(conn, storage, project, b"a,b,c\n1,2,3\n4,5\n", tmp_dir=tmp)
+        load(conn, storage, project, b"a,b,c\n1,2,3\n4,5,6,7\n", tmp_dir=tmp)
     assert list(tmp.iterdir()) == []
 
 
