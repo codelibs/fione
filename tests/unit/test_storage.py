@@ -6,7 +6,7 @@ import uuid
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from botocore.exceptions import EndpointConnectionError
+from botocore.exceptions import EndpointConnectionError, NoCredentialsError
 from botocore.stub import Stubber
 
 from fione.config import Settings
@@ -409,6 +409,35 @@ def test_prepare_storage_unreachable_endpoint_names_the_endpoint(tmp_path, monke
     assert "could not reach" in message
     assert "FIONE_S3_ENDPOINT" in message
     assert "FIONE_S3_SECRET_KEY" not in message
+    assert "secret-key-value" not in message
+
+
+def test_prepare_storage_other_answer_names_the_url_endpoint_and_region(tmp_path, monkeypatch):
+    storage = open_storage(_s3_settings(tmp_path))
+    stubber = Stubber(storage._client)
+    stubber.add_client_error("head_bucket", "400", "Bad Request", http_status_code=400)
+    monkeypatch.setattr("fione.storage.open_storage", lambda settings: storage)
+    with stubber, pytest.raises(StorageSetupError) as exc:
+        prepare_storage(_s3_settings(tmp_path))
+    message = str(exc.value)
+    assert "HTTP 400" in message
+    assert "FIONE_STORAGE_URL" in message and "FIONE_S3_REGION" in message
+    assert "FIONE_S3_SECRET_KEY" not in message and "secret-key-value" not in message
+
+
+def test_prepare_storage_other_botocore_failure_names_every_setting(tmp_path, monkeypatch):
+    storage = open_storage(_s3_settings(tmp_path))
+
+    def fail(**kwargs):
+        raise NoCredentialsError()
+
+    monkeypatch.setattr(storage._client, "head_bucket", fail)
+    monkeypatch.setattr("fione.storage.open_storage", lambda settings: storage)
+    with pytest.raises(StorageSetupError) as exc:
+        prepare_storage(_s3_settings(tmp_path))
+    message = str(exc.value)
+    assert "Unable to locate credentials" in message
+    assert "FIONE_S3_ACCESS_KEY / FIONE_S3_SECRET_KEY" in message
     assert "secret-key-value" not in message
 
 
