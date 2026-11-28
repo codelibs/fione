@@ -85,9 +85,9 @@ false. A waiting call holds one of the two MCP slots, which is why the wait is s
 
 **Uploading a dataset.** `upload_dataset` is for small files. For a larger one, a client that
 has a shell calls `create_upload_url` and sends the file with the `example` command it returns,
-`curl -T file.csv '<url>'` (an HTTP PUT of the raw CSV; no credentials are needed, so keep the
+`curl -T file.csv '<url>'` (an HTTP PUT of the raw file; no credentials are needed, so keep the
 URL private). The URL is valid for 15 minutes and for one successful upload: a failed upload (a
-CSV that does not parse, a file over the limit) does not use it up. It begins with
+file that does not parse, a file over the limit) does not use it up. It begins with
 `FIONE_PUBLIC_URL` when that is set, otherwise with the address of the request; behind a
 reverse proxy set `FIONE_PUBLIC_URL`, so that the URL is the public one. The URL carries the
 token: Fione's own logs and its access log hide it, but a proxy's access log records it, so
