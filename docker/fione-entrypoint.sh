@@ -1,17 +1,21 @@
 #!/bin/sh
 # Start Fione: make the temp dir on the data volume, create the S3 bucket on first start
-# (when the storage is S3), then serve with uvicorn.
+# (when the storage is S3), then serve with uvicorn. When the S3 server refuses or cannot
+# be reached, it stops with one message naming the settings to check.
 set -eu
 
 mkdir -p "${TMPDIR:-/data/tmp}"
 
 python - <<'EOF'
-from fione.config import get_settings
-from fione.storage import S3Storage, open_storage
+import sys
 
-storage = open_storage(get_settings())
-if isinstance(storage, S3Storage):
-    storage.ensure_bucket()  # a no-op once it exists
+from fione.config import get_settings
+from fione.storage import StorageSetupError, prepare_storage
+
+try:
+    prepare_storage(get_settings())  # a no-op once the bucket exists
+except StorageSetupError as e:
+    sys.exit(str(e))  # the message on stderr, exit status 1
 EOF
 
 # Exactly one worker process, on purpose: the login throttle, the upload and password-hash
