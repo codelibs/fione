@@ -1,3 +1,4 @@
+import json
 import pickle
 import warnings
 
@@ -664,6 +665,20 @@ def test_columns_of_number_lists_are_told_from_text_and_strings():
     frame = pd.DataFrame({"emb": frames, "x": rng.normal(size=200)})
     prep = Prep().fit(frame)
     assert prep.lists == ("emb",) and prep.prose == ()
+
+
+def test_a_null_in_a_list_of_numbers_is_a_missing_number():
+    rng = np.random.default_rng(11)
+    values = [rng.integers(-90, 90, rng.integers(20, 90)).tolist() for _ in range(200)]
+    for row in values[:12]:  # 6% of the rows have a gap, as a reading left blank
+        row[3] = None
+    gaps = pd.Series([json.dumps(v) for v in values])
+    assert number_list_shape(gaps) == (1, 0)
+    frames = [rng.integers(0, 9, (3, 2)).tolist() for _ in range(200)]
+    frames[0][1][0] = None
+    assert number_list_shape(pd.Series([json.dumps(f) for f in frames])) == (2, 2)
+    nothing = pd.Series(["[null, null]"] * 200)  # no number at all: no list of numbers
+    assert number_list_shape(nothing) is None
 
 
 def test_codes_of_one_shape_and_unspaced_sentences_are_told_apart():

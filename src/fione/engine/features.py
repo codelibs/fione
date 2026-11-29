@@ -311,7 +311,9 @@ class NotationShares(Group):
 
 class ListValues(Group):
     """The numbers of a column of JSON lists of numbers (``number_list_shape``), by the caps above.
-    A value that is missing, no list or of another shape gives missing features."""
+    A value that is missing, no list or of another shape gives missing features; a ``null`` in a
+    list is a missing number, left out of the statistics (the length counts it, and first and
+    last are the first and last numbers)."""
 
     _STATS = ("length", "mean", "std", "min", "max", "first", "last")
 
@@ -359,12 +361,30 @@ class ListValues(Group):
         if self._dims == 1:
             if n is not None and n <= LIST_POSITIONS:
                 return [*a[:n], *[np.nan] * (n - len(a))]
-            return [len(a), a.mean(), a.std(), a.min(), a.max(), a[0], a[-1]]
-        out, means, stds = [len(a)], a.mean(axis=0), a.std(axis=0)
+            numbers = a[~np.isnan(a)]
+            if not len(numbers):
+                return [len(a), *[np.nan] * (len(self._STATS) - 1)]
+            return [
+                len(a),
+                numbers.mean(),
+                numbers.std(),
+                numbers.min(),
+                numbers.max(),
+                numbers[0],
+                numbers[-1],
+            ]
+        if np.isnan(a).any():
+            with warnings.catch_warnings():  # a position without a number gives nan
+                warnings.simplefilter("ignore", RuntimeWarning)
+                means, stds = np.nanmean(a, axis=0), np.nanstd(a, axis=0)
+                lows, highs = np.nanmin(a, axis=0), np.nanmax(a, axis=0)
+        else:
+            means, stds, lows, highs = a.mean(axis=0), a.std(axis=0), a.min(axis=0), a.max(axis=0)
+        out = [len(a)]
         for j in range(min(k, LIST_MEAN_POSITIONS)):
             out += [means[j], stds[j]]
             if k <= LIST_POSITIONS:
-                out += [a[:, j].min(), a[:, j].max()]
+                out += [lows[j], highs[j]]
         if n is not None and n * k <= LIST_POSITIONS:
             cells = np.full((n, k), np.nan)
             cells[: min(n, len(a))] = a[:n]
