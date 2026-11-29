@@ -271,8 +271,9 @@ def _aligned(values: pd.Series) -> bool:
 def number_list_shape(s: pd.Series) -> tuple[int, int] | None:
     """``(1, 0)`` for a string column of JSON lists of numbers (``[1.5, 2, 3]``), ``(2, k)`` for
     one of lists of ``k`` numbers each (``[[1, 2], [3, 4]]``, frames of an embedding, points of a
-    path), else None: judged on ``LIST_SHARE`` of the values spread over the column. A list of
-    strings is no such column (it stays text)."""
+    path), else None: judged on ``LIST_SHARE`` of the values spread over the column. A ``null``
+    in a list is a missing number (``[1, null, 3]``), as long as the list holds a number. A list
+    of strings is no such column (it stays text)."""
     if not (s.dtype == object or pd.api.types.is_string_dtype(s.dtype)):
         return None
     judged = frames._spread(_as_str(s).dropna())
@@ -293,11 +294,12 @@ def _list_shape(value: str) -> tuple[int, int] | None:
         return None
     if not isinstance(items, list) or not items:
         return None
-    if all(_is_number(x) for x in items):
-        return (1, 0)
-    if all(isinstance(x, list) and x and all(_is_number(v) for v in x) for x in items):
+    if all(_is_number(x) or x is None for x in items):
+        return (1, 0) if any(x is not None for x in items) else None
+    if all(isinstance(x, list) and x and all(_is_number(v) or v is None for v in x) for x in items):
         widths = {len(x) for x in items}
-        return (2, widths.pop()) if len(widths) == 1 else None
+        numbers = any(v is not None for x in items for v in x)
+        return (2, widths.pop()) if len(widths) == 1 and numbers else None
     return None
 
 

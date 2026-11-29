@@ -216,6 +216,27 @@ def test_list_values_of_ragged_lists_are_their_statistics():
     assert out.iloc[0].tolist() == pytest.approx([3, 3, np.std([1, 5, 3]), 1, 5, 1, 3])
 
 
+def test_list_values_leave_a_null_out_of_the_statistics():
+    rng = np.random.default_rng(1)
+    X = pd.DataFrame(
+        {"c": [str(rng.integers(0, 9, rng.integers(2, 60)).tolist()) for _ in range(80)]}
+    )
+    group = ListValues("c").fit(X)
+    out = group.transform(pd.DataFrame({"c": ["[null, 1, 5, null, 3, null]", "[null, null]"]}))
+    # the length counts every place; the numbers make the rest, the first and last included
+    assert out.iloc[0].tolist() == pytest.approx([6, 3, np.std([1, 5, 3]), 1, 5, 1, 3])
+    assert out.iloc[1].tolist()[0] == 2 and out.iloc[1].iloc[1:].isna().all()
+    frames = pd.DataFrame(
+        {"c": [str(rng.integers(0, 9, (rng.integers(2, 5), 2)).tolist()) for _ in range(80)]}
+    )
+    grid = ListValues("c").fit(frames).transform(pd.DataFrame({"c": ["[[1, null], [3, 4]]"]}))
+    assert grid.loc[0, "c__mean_0"] == 2 and grid.loc[0, "c__mean_1"] == 4
+    assert grid.loc[0, "c__min_1"] == 4 and grid.loc[0, "c__std_1"] == 0
+    short = pd.DataFrame({"c": [str([i, i + 1, i * 2]) for i in range(50)]})
+    places = ListValues("c").fit(short).transform(pd.DataFrame({"c": ["[7, null, 9]"]}))
+    assert places.iloc[0, 0] == 7 and np.isnan(places.iloc[0, 1]) and places.iloc[0, 2] == 9
+
+
 def test_list_values_of_lists_of_lists_are_means_and_spreads_per_position():
     rng = np.random.default_rng(2)
     X = pd.DataFrame(

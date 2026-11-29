@@ -807,6 +807,7 @@ validation (the "Add derived features" option, `feature_engineering` in the API,
   lists of k numbers each (the frames of an audio embedding, the points of a path) give the mean
   and spread of each of the first 128 positions over the lists, their lowest and highest when k is
   32 or less, the count of lists, and each number when there are 32 numbers or fewer in all. A
+  `null` in a list is a missing number: it keeps its place, and the statistics leave it out. A
   value that is no such list gives missing features. Such a column is not read as text (no text
   model and no word features read it);
 - pairs of text columns: with two or more text columns, for each pair among three of them
