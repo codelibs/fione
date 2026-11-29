@@ -451,6 +451,63 @@ def _convert(
             forced |= widened
 
 
+def _convert_csv(
+    path: Path, out: Path, encoding: str, delimiter: str, block_size: int, multiline: bool
+) -> tuple[int, pa.Schema]:
+    """``_convert``, read again with ``newlines_in_values`` when the first quoted line break is
+    past the sample (the reader says so)."""
+    try:
+        return _convert(path, out, encoding, delimiter, block_size, multiline)
+    except pa.ArrowInvalid as e:
+        if multiline or "newlines_in_values" not in str(e):
+            raise
+        return _convert(path, out, encoding, delimiter, block_size, True)
+
+
+_ROW_WIDTH = re.compile(r"Expected (\d+) columns, got (\d+)")
+
+
+def _short_row(error: pa.ArrowInvalid) -> bool:
+    """Whether the reader stopped at a row with fewer fields than the header."""
+    found = _ROW_WIDTH.search(str(error))
+    return found is not None and int(found[2]) < int(found[1])
+
+
+def _pad_short_rows(path: Path, out: Path, encoding: str, delimiter: str) -> int:
+    """Write the CSV again as UTF-8 to ``out`` with every row as wide as the header, and return
+    how many rows were shorter. The header's trailing empty names are dropped (a spreadsheet's
+    trailing separator), and with them the empty cells at the end of a row; a shorter row gets
+    empty cells at its end, as a spreadsheet reads it. A row longer than the header is refused:
+    where its extra cells belong cannot be told. Raises ``csv.Error`` for a file the csv module
+    does not read strictly (an unterminated quote, a cell over its size limit)."""
+    short = 0
+    with (
+        path.open(encoding=encoding, newline="") as source,
+        out.open("w", encoding="utf-8", newline="") as target,
+    ):
+        # strict: an unterminated or stray quote is an error, not a cell read on to the end
+        rows = csv.reader(source, delimiter=delimiter, strict=True)
+        writer = csv.writer(target, delimiter=delimiter)
+        header = next(rows)
+        while header and not header[-1].strip():
+            header.pop()
+        width = len(header)
+        writer.writerow(header)
+        for row in rows:
+            while len(row) > width and not row[-1].strip():
+                row.pop()
+            if len(row) > width:  # in the reader's words, which the refusal shows
+                raise IngestError(
+                    f"could not parse the CSV: Expected {width} columns, got {len(row)} "
+                    f"(line {rows.line_num})"
+                )
+            if row and len(row) < width:
+                short += 1
+                row += [""] * (width - len(row))
+            writer.writerow(row)
+    return short
+
+
 def _json_form(path: Path) -> str | None:
     """``"array"`` for a JSON array of objects or lists (``[`` then ``{`` or ``[``), ``"lines"``
     for JSON Lines (``{`` and a first line that parses), else None (a CSV). Judged on a leading
@@ -631,12 +688,21 @@ def ingest_csv(
         encoding, delimiter, multiline = _inspect(raw)
         try:
             try:
-                n_rows, schema = _convert(raw, parquet, encoding, delimiter, block_size, multiline)
+                n_rows, schema = _convert_csv(
+                    raw, parquet, encoding, delimiter, block_size, multiline
+                )
             except pa.ArrowInvalid as e:
-                # the first quoted line break is past the sample: the reader says so
-                if multiline or "newlines_in_values" not in str(e):
+                if not _short_row(e):
                     raise
-                n_rows, schema = _convert(raw, parquet, encoding, delimiter, block_size, True)
+                padded = Path(work) / "padded.csv"
+                try:
+                    short = _pad_short_rows(raw, padded, encoding, delimiter)
+                except csv.Error:  # not a file padding reads (an open quote): the first refusal
+                    raise e from None
+                log.info("%d rows had fewer fields than the header; padded", short)
+                n_rows, schema = _convert_csv(
+                    padded, parquet, "utf-8", delimiter, block_size, multiline
+                )
             # in a comma-delimited file 12,500 is 12500; elsewhere a comma may be a decimal one
             schema = _read_numbers(parquet, schema, delimiter == ",")
         except (pa.ArrowInvalid, UnicodeDecodeError) as e:
