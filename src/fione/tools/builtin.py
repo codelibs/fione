@@ -726,6 +726,11 @@ RUNTIME_SHORT_FACTOR = 1.5
 # regression set measured with RMSLE that skewed 0.5 or more, the logarithm helped or held; 1.0
 # keeps the tip off targets that are nearly symmetric.
 TARGET_SKEW = metrics.TARGET_SKEW
+# Skew above which the proposal itself sets target_transform="log1p" (a target of 0 or more that
+# the logarithm evens out). On the regression targets measured, every one skewed above 10 lost
+# 9% to 70% of its RMSLE and 13% to 35% of its MAE with the logarithm, its RMSE from 7% less to
+# 2% more; below 10 the RMSE could grow by 16%, so there it stays a hint.
+LOG1P_SKEW = 10.0
 RARE_CLASS_SHARE = 0.10  # below this share of the rows, suggest decision="balanced"
 # ... and only when the class is also under this fraction of an even share (1 / classes): with
 # many classes every one of them is under RARE_CLASS_SHARE, rare or not.
@@ -834,10 +839,15 @@ def _runtime_secs(dataset: Dataset, profile: DatasetProfile | None = None, class
 def is_skewed_target(y: pd.Series, task: str) -> bool:
     """A non-negative regression target skewed enough (``TARGET_SKEW``) that
     ``target_transform="log1p"`` may pay."""
+    return target_skewness(y, task) is not None
+
+
+def target_skewness(y: pd.Series, task: str) -> float | None:
+    """The skewness of a regression target that ``is_skewed_target``, else None."""
     y = y.dropna()
     if task != "regression" or len(y) == 0 or not pd.api.types.is_numeric_dtype(y):
-        return False
-    return metrics.log1p_skew(y.to_numpy(dtype=float)) is not None
+        return None
+    return metrics.log1p_skew(y.to_numpy(dtype=float))
 
 
 def ordered_classes(y: pd.Series, task: str) -> tuple[int, int] | None:
@@ -2157,7 +2167,26 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
         reason = f"possible target leak: {reason}"
         suggestions.append({"column": name, "reason": reason, "code": code})
         warnings.append(_warning(code, f"column '{name}': {reason}", column=name))
-    if event is None and is_skewed_target(found.y, task):
+    skewness = target_skewness(found.y, task) if event is None else None
+    # a target_transform or a sort_metric named in the call (how the user is scored) is theirs
+    log1p = (
+        skewness is not None
+        and skewness > LOG1P_SKEW
+        and "target_transform" not in args
+        and "sort_metric" not in args
+    )
+    if log1p:
+        warnings.append(
+            _warning(
+                "log1p_target",
+                f"the target is 0 or more and very skewed (skewness {skewness:.0f}), so "
+                "target_transform is 'log1p': the models learn log(1 + value) and predict in the "
+                "target's own units. To learn the values as they are, set target_transform to "
+                "'none'",
+                skew=f"{skewness:.0f}",
+            )
+        )
+    elif skewness is not None and args.get("target_transform") != "log1p":
         warnings.append(
             _warning(
                 "skewed_target",
@@ -2234,6 +2263,8 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
             )
         )
     overrides = {"sort_metric": recommended_metric(found.y, task)}
+    if log1p:
+        overrides["target_transform"] = "log1p"
     if event is not None:
         overrides["event_column"] = event
     overrides |= {

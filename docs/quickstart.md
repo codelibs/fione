@@ -502,6 +502,13 @@ change from the bias to the prediction in proportion to each column's effect on 
 which is an approximation. Only the scores of the search itself (the trial history) stay on the
 logarithm scale. Every value must be above -1, and the setting is ignored for classification.
 
+The assistant's training proposal sets *Logarithm* itself when the target is 0 or more and very
+skewed (a skewness above 10 that the logarithm evens out), and says so: on such targets the
+logarithm is far more accurate for the many small values, and about as accurate in the target's
+own units. Set "Learning the target" to *As it is* (`target_transform: "none"`) to learn the values
+as they are. For a target skewed less, or when the request names the ranking metric (how the work
+is scored), the proposal only suggests it. The ranking metric is not changed.
+
 A regression target with no value below 0 (a price, a count) never gets a prediction below 0:
 `predict` and batch prediction raise such a prediction to 0, with or without the logarithm. The
 scores of the training are those of the predictions before this, and the explanation of a row
