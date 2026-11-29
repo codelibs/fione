@@ -738,6 +738,9 @@ RARE_CLASS_SHARE = 0.10  # below this share of the rows, suggest decision="balan
 # many classes every one of them is under RARE_CLASS_SHARE, rare or not.
 RARE_CLASS_EVEN = 0.5
 _SINGLE_ROW_NAMED = 5  # single-row classes a proposal names
+# Share of the rows above which the classes a validation by groups cannot learn are not proposed
+# for removal: the group column cannot serve then.
+GROUP_CLASS_SHARE = 0.5
 # A classification target of whole numbers in a row, from 0 or 1 up, between these many classes (a
 # rating of 1 to 5, a grade of 0 to 4), may be ordered: suggest the quadratic weighted kappa. A
 # measure that few values cover (an age of 17 to 24, a year) does not start there.
@@ -988,6 +991,19 @@ def single_row_classes(y: pd.Series, task: str) -> list:
         return []
     counts = y.value_counts()
     return [label for label in _sorted_labels(y.dropna()) if counts[label] == 1]
+
+
+def classes_in_one_group(y: pd.Series, groups: pd.Series) -> list:
+    """The classes of more than 1 row whose rows all hold one value of ``groups`` (a missing
+    value counts as one), in label order: validation by groups leaves such a class out of the
+    training rows of its fold, which training refuses. None when training refuses the target for
+    its many classes first; a class of 1 row is ``single_row_classes``'."""
+    frame = pd.DataFrame({"y": y.to_numpy(), "g": groups.to_numpy()}).dropna(subset=["y"])
+    if too_many_classes(frame["y"].nunique(), len(frame)):
+        return []
+    rows = frame["y"].value_counts()
+    counts = frame.groupby("y")["g"].nunique(dropna=False)
+    return [c for c in _sorted_labels(frame["y"]) if counts[c] < 2 and rows[c] > 1]
 
 
 def recommended_metric(y: pd.Series, task: str) -> str:
@@ -2313,6 +2329,7 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
         )
         if k in args
     }
+    hinted = None  # the column the repeated-id hint offers as group_column
     if "group_column" in args:
         group = args["group_column"]
         try:
@@ -2374,6 +2391,49 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
                     "value are related (the same customer, say), group_column keeps them "
                     "together in validation so the score is not too good",
                     column=column,
+                )
+            )
+            hinted = repeated.name
+    group = overrides.get("cv_group_column") or hinted
+    if group is not None and task == "classification" and _is_plain(group):
+        values = ingest.read_dataset(ctx.storage, dataset, [group, target])
+        alone = classes_in_one_group(values[target], values[group])
+        share = float(values[target].isin(alone).mean()) if alone else 0.0
+        if alone and "group_column" not in args and "cv_group_column" in overrides:
+            # a proposed config runs as it is accepted: the group column it would set is
+            # offered instead, with what it takes
+            del overrides["cv_group_column"]
+            set_codes = ("group_column_for_test", "group_column_not_in_test")
+            warnings[:] = [w for w in warnings if w["code"] not in set_codes]
+        if share > GROUP_CLASS_SHARE:  # removing them would remove most of the table
+            column = clean_text(group)
+            warnings.append(
+                _warning(
+                    "group_column_splits_classes",
+                    f"most rows are of classes that each occur under one value of '{column}' "
+                    f"only, so with group_column '{column}' training refuses to run; validate "
+                    "without that group column",
+                    group=column,
+                )
+            )
+        elif alone:
+            column, name = clean_text(group), clean_text(target)
+            named = [clean_text(label) for label in alone[:_SINGLE_ROW_NAMED]]
+            condition = " & ".join(f"{name} != {label}" for label in named)
+            warnings.append(
+                _warning(
+                    "group_one_value_class",
+                    f"with group_column '{column}', training refuses to run because of these "
+                    f"classes: each occurs under one value of '{column}' only ({', '.join(named)}; "
+                    f"{len(alone)} in all), so a fold has none of it to learn from. Without "
+                    "group_column the validation looks better than it will on rows of other "
+                    f"values of '{column}'; for an honest one, remove those rows with the Slice "
+                    f"rows module and a condition such as '{condition}', then set group_column "
+                    f"to '{column}'",
+                    group=column,
+                    n=len(alone),
+                    classes=", ".join(named),
+                    condition=condition,
                 )
             )
     if time_arg is not None:

@@ -738,7 +738,10 @@ column, of any kind of values, is an input that holds at least 5% of what the mo
 (trial 7 and trial 8) may be related, and the validation cannot show that. A missing value
 counts as one group, and with fewer groups than folds the number of folds is lowered to the
 number of groups (at least two groups are needed). A class that occurs in so few groups that
-some fold's training rows lack it is refused, with the column named. The analysis page and the
+some fold's training rows lack it is refused, with the column named; the training proposal names
+in advance the classes that occur under a single value of the group column it proposes or suggests
+(or the one the request names), with a Slice rows condition that removes their rows; it does not set
+such a column itself then, so the proposed configuration runs as it is. The analysis page and the
 training proposal suggest this when a column named like an ID (`user_id`, `顧客ID`) repeats its values over rows,
 unless a test dataset of the project has, on at least 90% of its rows, a value of that column
 that the training rows hold too: the rows to predict then belong to groups the model has seen, a random split

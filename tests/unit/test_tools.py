@@ -1931,6 +1931,113 @@ def grouped(env):
         projects.delete_dataset(env.conn, env.storage, ds.id)
 
 
+def _customers(kind=None, n_customers=60, rows=20, seed=0):
+    """Customers of ``rows`` rows each and a class per customer: "rare" for the first 2, "a" or
+    "b" for the others, and "lone" for every row of the last one, unless ``kind`` gives them."""
+    rng = np.random.default_rng(seed)
+    customers = np.repeat(np.arange(n_customers), rows)
+    if kind is None:
+        kind = np.where(customers < 2, "rare", np.where(customers % 2, "a", "b"))
+        kind[customers == n_customers - 1] = "lone"
+    return pd.DataFrame({"customer": customers, "x": rng.normal(size=len(customers)), "kind": kind})
+
+
+@pytest.fixture
+def added(env):
+    """Adds datasets to the project and removes them after the test (the other tests look at
+    how the project's datasets link)."""
+    made = []
+
+    def add(frame, name, kind=DatasetType.TRAIN):
+        made.append(
+            ingest.ingest_batches(env.storage, env.conn, env.project.id, name, kind, [frame])
+        )
+        return made[-1]
+
+    yield add
+    for ds in made:
+        projects.delete_dataset(env.conn, env.storage, ds.id)
+
+
+def test_propose_names_the_classes_a_validation_by_groups_cannot_learn(env, added):
+    frame = _customers()
+    ds = added(frame, "customers")
+    result = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "kind"})
+    assert "repeated_id" in codes(result)  # the hint
+    warning = next(w for w in result["warnings"] if w["code"] == "group_one_value_class")
+    assert warning["params"] == {
+        "group": "customer",
+        "n": 1,
+        "classes": "lone",
+        "condition": "kind != lone",
+    }
+    assert "group_one_value_class" in codes(result)  # translated in both languages
+    kept = frame[row_mask(frame, warning["params"]["condition"])]
+    assert set(kept.kind) == {"a", "b", "rare"}  # a class of two customers is not named
+    named = call(
+        env,
+        "propose_training_config",
+        {"dataset_id": ds.id, "target": "kind", "group_column": "customer"},
+    )
+    assert "group_one_value_class" in codes(named)  # a group column the user names too
+    regression = added(frame.assign(kind=np.arange(len(frame), dtype=float)), "customers_reg")
+    result = call(env, "propose_training_config", {"dataset_id": regression.id, "target": "kind"})
+    assert "group_one_value_class" not in codes(result)  # a regression has no classes
+
+
+def test_the_classes_a_validation_by_groups_cannot_learn_are_numbers_too(env, added):
+    customers = np.repeat(np.arange(60), 20)
+    frame = _customers(kind=np.where(customers >= 58, customers, customers % 2))  # 58 and 59 alone
+    ds = added(frame, "numbered")
+    result = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "kind"})
+    params = next(w for w in result["warnings"] if w["code"] == "group_one_value_class")["params"]
+    assert (params["classes"], params["condition"]) == ("58, 59", "kind != 58 & kind != 59")
+    stored = ingest.read_dataset(env.storage, projects.get_dataset(env.conn, ds.id))
+    assert set(stored[row_mask(stored, params["condition"])]["kind"]) == {0, 1}
+
+
+def test_a_group_column_that_splits_most_classes_is_said_to_not_serve(env, added):
+    customers = np.repeat(np.arange(60), 20)
+    labels = np.char.add("c", np.where(customers < 40, customers, customers % 2).astype(str))
+    frame = _customers(kind=labels)  # 40 classes alone, 2 under 10 customers each
+    ds = added(frame, "split")
+    result = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "kind"})
+    found = codes(result)
+    assert "group_column_splits_classes" in found and "group_one_value_class" not in found
+
+
+def test_a_single_row_class_is_named_once(env, added):
+    frame = _customers()
+    frame.loc[frame.index[-1], "kind"] = "once"  # 1 row: named as a class of one row
+    ds = added(frame, "once")
+    result = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "kind"})
+    params = next(w for w in result["warnings"] if w["code"] == "group_one_value_class")["params"]
+    assert params["classes"] == "lone" and "single_row_class" in codes(result)
+
+
+def test_the_group_column_the_proposal_sets_is_checked_for_its_classes(env, added):
+    ds = added(_customers(), "customers_set")
+    added(
+        pd.DataFrame({"customer": np.arange(100, 140), "x": np.zeros(40)}),
+        "later",
+        DatasetType.TEST,
+    )
+    result = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "kind"})
+    # the test rows are other customers, but the config as proposed must run: no group column,
+    # and the warning says what it takes
+    assert result["config"]["cv_group_column"] is None
+    found = codes(result)
+    assert "group_one_value_class" in found and "group_column_for_test" not in found
+    warning = next(w for w in result["warnings"] if w["code"] == "group_one_value_class")
+    assert "looks better" in warning["message"] and "then set group_column" in warning["message"]
+    TrainConfig.from_dict(result["config"]).validate()
+    kept = ingest.read_dataset(env.storage, projects.get_dataset(env.conn, ds.id))
+    kept = kept[row_mask(kept, warning["params"]["condition"])]
+    sliced = added(kept, "customers_kept")
+    again = call(env, "propose_training_config", {"dataset_id": sliced.id, "target": "kind"})
+    assert again["config"]["cv_group_column"] == "customer"  # set once those rows are gone
+
+
 def test_propose_suggests_grouping_by_a_repeated_id_column(env, grouped):
     ds = grouped()
     result = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "label"})
