@@ -37,7 +37,7 @@ columns, in time and memory, and among that many the strongest are rarely the on
 import itertools
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 import numpy as np
@@ -121,6 +121,24 @@ _PAIRED_TOP = 12
 _PAIRED_ROWS = 100_000
 _PAIRED_RANK_ROWS = 20_000  # rows the columns are ranked on
 _PAIRED_SECS = 1.0
+# A number target that two number columns compute: on the rows that hold all three above 0, at
+# least ``_PRODUCT_SHARE`` of them are within ``_PRODUCT_TOLERANCE`` (5%) of a fixed multiple of the
+# product of the two, or of their ratio (a price as the price per area times the area; any
+# multiple, so the units do not matter). The target must vary (more than ``_PRODUCT_MIN_VALUES``
+# values, at most ``_PRODUCT_NARROW`` of the rows within 5% of its median: a timestamp or an index
+# near 100 is within 5% of any steady ratio), the rows must hold ``_PRODUCT_MIN_ROWS`` different
+# combinations of the three values (yearly figures repeated on every day are few), and on them
+# neither a constant nor one column alone may be such a multiple of the target (a target fixed where
+# one measure is recorded in two units; two series that trend alike).
+_PRODUCT_SHARE = 0.9
+_PRODUCT_TOLERANCE = float(np.log(1.05))
+_PRODUCT_MIN_VALUES = 20
+_PRODUCT_NARROW = 0.5
+_PRODUCT_MIN_ROWS = 1_000
+_PRODUCT_ROWS = 50_000
+_PRODUCT_TOP = 15  # number columns paired: the ones most correlated with the target in logarithms
+_PRODUCT_MAX = 3  # pairs named
+_PRODUCT_SECS = 1.0
 
 
 def leak_code(reason: str) -> str:
@@ -174,6 +192,19 @@ class PairedTarget:
 
 
 @dataclass
+class ProductTarget:
+    """A number target that ``first`` and ``second`` compute: nearly a fixed multiple of their
+    product (``op`` "*") or of ``first / second`` (``op`` "/") on ``share`` of the ``rows`` that
+    hold all three."""
+
+    first: str
+    second: str
+    op: Literal["*", "/"]
+    share: float
+    rows: int
+
+
+@dataclass
 class DatasetProfile:
     n_rows: int
     n_cols: int
@@ -185,6 +216,8 @@ class DatasetProfile:
     derived_cut: bool = False  # the search for it ran out of time: do not keep the result
     paired: PairedTarget | None = None  # see ``paired_target``
     paired_cut: bool = False  # the search for it ran out of time: do not keep the result
+    products: list[ProductTarget] = field(default_factory=list)  # see ``product_target``
+    products_cut: bool = False  # the search for them ran out of time: do not keep the result
 
 
 @dataclass
@@ -195,6 +228,8 @@ class LeakCheck:
     derived_cut: bool = False  # ``derived_target`` ran out of time (not a ``partial`` check)
     paired: PairedTarget | None = None
     paired_cut: bool = False  # ``paired_target`` ran out of time
+    products: list[ProductTarget] = field(default_factory=list)
+    products_cut: bool = False  # ``product_target`` ran out of time
 
 
 def _is_plain_numeric(dtype) -> bool:
@@ -773,6 +808,94 @@ def paired_target(
     return None, False
 
 
+def product_target(
+    df: pd.DataFrame,
+    columns: list[ColumnProfile],
+    target: str,
+    *,
+    time_budget: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> tuple[list[ProductTarget], bool]:
+    """``(found, cut)``: at most ``_PRODUCT_MAX`` pairs of number columns whose product or ratio
+    the number ``target`` nearly is, up to a fixed multiple (see ``_PRODUCT_SHARE``), the closest
+    first, and whether the search was cut short by ``time_budget`` seconds (``_PRODUCT_SECS``;
+    nothing is found then). On at most ``_PRODUCT_ROWS`` rows with the target above 0, the
+    ``_PRODUCT_TOP`` number columns most correlated with it in logarithms are paired; a column that
+    is such a multiple of the target alone is left to the other checks. A pair needs
+    ``_PRODUCT_MIN_ROWS`` rows with both above 0 that differ in the three values, however few of
+    the rows hold them."""
+    start = clock()
+    budget = _PRODUCT_SECS if time_budget is None else time_budget
+
+    def late() -> bool:
+        return clock() - start > budget
+
+    def close(r: np.ndarray) -> float:
+        return float((np.abs(r - np.median(r)) < _PRODUCT_TOLERANCE).mean())
+
+    def differ(*values: np.ndarray) -> bool:
+        """Whether the rows hold ``_PRODUCT_MIN_ROWS`` different combinations of the values."""
+        return len(np.unique(np.column_stack(values), axis=0)) >= _PRODUCT_MIN_ROWS
+
+    def apart(ly: np.ndarray, la: np.ndarray, lb: np.ndarray) -> bool:
+        """Whether neither a constant nor one column alone (or its inverse) is such a multiple
+        of the target on these rows (on at most ``_PRODUCT_NARROW`` of them): a target that is
+        fixed where two proportional columns are recorded is their ratio, and two trending
+        series with a third that hardly moves are close to any ratio of them."""
+        alone = (ly, ly - la, ly + la, ly - lb, ly + lb)
+        return max(close(r) for r in alone) <= _PRODUCT_NARROW
+
+    def logs(values: np.ndarray) -> np.ndarray:
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return np.log(np.where(values > 0, values, np.nan))
+
+    kinds = {c.name: c.kind for c in columns}
+    if kinds.get(target) != "numeric" or not _is_plain_numeric(df[target].dtype):
+        return [], False
+    y = _as_float(df[target])
+    rows = np.flatnonzero(np.isfinite(y) & (y > 0))
+    if len(rows) > _PRODUCT_ROWS:
+        rows = np.sort(np.random.default_rng(0).choice(rows, _PRODUCT_ROWS, replace=False))
+    log_y = np.log(y[rows])
+    if len(np.unique(log_y)) <= _PRODUCT_MIN_VALUES or close(log_y) > _PRODUCT_NARROW:
+        return [], False
+    work = df.iloc[rows]
+    ranked = []
+    for c in columns:
+        if late():
+            return [], True
+        if c.name == target or c.kind != "numeric" or not _is_plain_numeric(df[c.name].dtype):
+            continue
+        log_x = logs(_as_float(work[c.name]))
+        both = np.isfinite(log_x)
+        if both.sum() < _PRODUCT_MIN_ROWS or not log_x[both].std() > 0:
+            continue
+        if close(log_y[both] - log_x[both]) >= _PRODUCT_SHARE:
+            continue  # a multiple of the target alone
+        link = abs(np.corrcoef(log_x[both], log_y[both])[0, 1])
+        if np.isfinite(link):
+            ranked.append((link, c.name, log_x))
+    ranked.sort(key=lambda c: -c[0])
+    found = []
+    for (_, a, log_a), (_, b, log_b) in itertools.combinations(ranked[:_PRODUCT_TOP], 2):
+        if late():
+            return [], True
+        both = np.isfinite(log_a) & np.isfinite(log_b)
+        if both.sum() < _PRODUCT_MIN_ROWS:
+            continue
+        ly, la, lb = log_y[both], log_a[both], log_b[both]
+        for first, second, op, r in (
+            (a, b, "*", ly - la - lb),
+            (a, b, "/", ly - la + lb),
+            (b, a, "/", ly - lb + la),
+        ):
+            share = close(r)
+            if share >= _PRODUCT_SHARE and differ(ly, la, lb) and apart(ly, la, lb):
+                found.append(ProductTarget(first, second, op, share, int(both.sum())))
+    found.sort(key=lambda f: -f.share)
+    return found[:_PRODUCT_MAX], False
+
+
 def leak_check(
     df: pd.DataFrame,
     columns: list[ColumnProfile],
@@ -792,8 +915,8 @@ def leak_check(
     target (no score below ``min_rows``), and ``flag_scores`` picks the suspects. Columns are
     scored in profile order until ``time_budget`` seconds have passed; ``partial`` is then
     true. Each column is listed at most once, with its first reason. With ``derived`` the
-    result also holds what ``derived_target`` and ``paired_target`` find (a training run does
-    not look)."""
+    result also holds what ``derived_target``, ``paired_target`` and ``product_target`` find (a
+    training run does not look)."""
     start = clock()
     suspects = _value_suspects(df, columns, target)
     listed = {s.column for s in suspects}
@@ -821,7 +944,8 @@ def leak_check(
     suspects.sort(key=lambda s: (-s.score, s.column))
     found, cut = derived_target(df, columns, target) if derived else (None, False)
     paired, paired_cut = paired_target(df, columns, target) if derived else (None, False)
-    return LeakCheck(suspects, partial, found, cut, paired, paired_cut)
+    products, products_cut = product_target(df, columns, target) if derived else ([], False)
+    return LeakCheck(suspects, partial, found, cut, paired, paired_cut, products, products_cut)
 
 
 def training_leak_suspects(
@@ -889,4 +1013,6 @@ def profile_dataset(
         derived_cut=check.derived_cut,
         paired=check.paired,
         paired_cut=check.paired_cut,
+        products=check.products,
+        products_cut=check.products_cut,
     )

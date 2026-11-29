@@ -4287,6 +4287,42 @@ def test_a_target_that_two_columns_fix_together_is_warned_about_and_nothing_is_i
     assert result["config"]["ignored_columns"] == [] and result["ignored_suggestions"] == []
 
 
+def test_a_target_that_two_number_columns_multiply_to_is_warned_about_and_nothing_is_ignored(env):
+    rng = np.random.default_rng(0)
+    n = 3000
+    area, unit = np.exp(rng.normal(5, 0.8, n)), np.exp(rng.normal(10, 0.7, n))
+    has = rng.random(n) < 0.5
+    frame = pd.DataFrame(
+        {
+            "area": area,
+            "unit_price": np.where(has, unit, np.nan),
+            "minutes": rng.integers(1, 60, n).astype(float),
+            "price": np.where(has, area * unit, area * np.exp(rng.normal(10, 1, n))).round(),
+        }
+    )
+    ds = ingest.ingest_batches(
+        env.storage, env.conn, env.project.id, "sales", DatasetType.TRAIN, [frame]
+    )
+    result = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "price"})
+    warning = next(w for w in result["warnings"] if w["code"] == "leak_product")
+    assert {warning["params"]["first"], warning["params"]["second"]} == {"unit_price", "area"}
+    assert "multiplied by" in warning["message"] and "ignored_columns" in warning["message"]
+    assert "leak_product" in codes(result)  # translated in both languages
+    assert result["config"]["ignored_columns"] == []
+    loose = frame.assign(price=area * np.exp(rng.normal(10, 1, n)))
+    ds = ingest.ingest_batches(
+        env.storage, env.conn, env.project.id, "sales_loose", DatasetType.TRAIN, [loose]
+    )
+    result = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "price"})
+    assert "leak_product" not in codes(result) and "leak_ratio" not in codes(result)
+    ratio = frame.assign(price=frame.unit_price / frame.area * 1000)
+    ds = ingest.ingest_batches(
+        env.storage, env.conn, env.project.id, "sales_ratio", DatasetType.TRAIN, [ratio]
+    )
+    result = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "price"})
+    assert "leak_ratio" in codes(result)  # translated in both languages
+
+
 def test_no_pair_warning_for_a_target_that_the_columns_do_not_give(env):
     frame = _decisions_table().assign(match=np.random.default_rng(1).integers(0, 2, 3000))
     ds = ingest.ingest_batches(

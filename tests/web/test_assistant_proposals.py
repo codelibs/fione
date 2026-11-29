@@ -341,6 +341,11 @@ def test_hostile_names_escaped_on_the_card(setup):
             {"code": "leak_other", "message": hostile, "params": {"column": hostile}},
             {"code": "time_index", "message": hostile, "params": {"column": hostile}},
             {
+                "code": "leak_product",
+                "message": hostile,
+                "params": {"first": hostile, "second": hostile},
+            },
+            {
                 "code": "single_row_class",
                 "message": hostile,
                 "params": {"n": 1, "classes": hostile, "condition": f"y != {hostile}"},

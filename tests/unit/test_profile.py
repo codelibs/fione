@@ -1685,3 +1685,92 @@ def test_a_column_that_fixes_the_target_on_almost_every_row_alone_does_not_hide_
     flipped.loc[flipped.index[:15], "match"] = 1 - flipped.loc[flipped.index[:15], "match"]
     assert _paired(flipped) is None  # the pair is not exact either (a noisy target)
     assert _paired(df.assign(match=df.decision)) is None  # one that does so on every row
+
+
+def _sales(n=4000, seed=0, priced=0.4):
+    """Sales of land: an area, a price per area recorded with the sale on ``priced`` of the rows
+    (and the same in another unit), a distance and a price that is the area times the price per
+    area (2% noise) where that is recorded, else a price that follows the area loosely."""
+    rng = np.random.default_rng(seed)
+    area = np.exp(rng.normal(5, 0.8, n)).round(1)
+    unit = np.exp(rng.normal(10, 0.7, n)).round(-2)
+    price = area * unit * np.exp(rng.normal(0, 0.01, n))
+    loose = area * np.exp(rng.normal(10, 1.0, n))
+    has = rng.random(n) < priced
+    return pd.DataFrame(
+        {
+            "area": area,
+            "unit_price": np.where(has, unit, np.nan),
+            "per_tsubo": np.where(has, unit * 3.3, np.nan),
+            "minutes": rng.integers(1, 60, n).astype(float),
+            "price": np.where(has, price, loose).round(),
+        }
+    )
+
+
+def _products(df, target="price", **kwargs):
+    columns = [profile_module._profile_column(c, df[c]) for c in df.columns]
+    return profile_module.product_target(df, columns, target, **kwargs)
+
+
+def test_a_target_that_two_number_columns_multiply_to_is_named_with_each_such_pair():
+    df = _sales()
+    found, cut = _products(df)
+    assert not cut
+    named = {(f.first, f.second, f.op) for f in found}
+    # the price per area in either unit, times the area, on the rows that record it
+    assert named == {("unit_price", "area", "*"), ("per_tsubo", "area", "*")}
+    assert all(f.share >= 0.9 and 1000 < f.rows < 2000 for f in found)
+    assert profile_dataset(df, "price").products == found
+
+
+def test_a_target_that_is_the_ratio_of_two_number_columns_is_named():
+    rng = np.random.default_rng(0)
+    mass, volume = np.exp(rng.normal(3, 1, 3000)), np.exp(rng.normal(1, 0.5, 3000))
+    df = pd.DataFrame({"volume": volume, "mass": mass, "density": mass / volume * 1000})
+    (found,), _ = _products(df, "density")
+    assert (found.first, found.second, found.op) == ("mass", "volume", "/")
+
+
+def test_no_product_for_loose_numbers_a_narrow_target_few_combinations_or_one_column_alone():
+    df = _sales(priced=0.0)  # nowhere the product
+    assert _products(df) == ([], False)
+    rng = np.random.default_rng(1)
+    a, b = np.exp(rng.normal(0, 1, 3000)), np.exp(rng.normal(0, 1, 3000))
+    # a timestamp moves less than 5% from its median: any steady ratio is close to it
+    stamps = pd.DataFrame({"a": a, "b": b, "t": 1.3e9 + rng.integers(0, 6e7, 3000)})
+    assert _products(stamps, "t") == ([], False)
+    # yearly figures repeated on every day: 3,000 rows, 6 combinations
+    year = np.repeat(np.arange(6), 500)
+    gdp, people = np.exp(year * 0.1 + 3), np.exp(year * 0.05 + 1)
+    yearly = pd.DataFrame({"gdp": gdp, "people": people, "per_head": gdp / people})
+    assert _products(yearly, "per_head") == ([], False)
+    # two series that trend alike where a third, hardly moving, is recorded: any ratio is close
+    days = np.arange(3000)
+    index = np.exp(days * 0.001 + rng.normal(0, 0.005, 3000))
+    share = np.where(days < 1500, 1 + (days // 300) * 0.01, np.nan)
+    basket = np.where(days < 1500, index * 2.0, index * np.exp(rng.normal(0, 0.5, 3000)))
+    trend = pd.DataFrame({"index": index, "share": share, "basket": basket})
+    assert _products(trend, "basket") == ([], False)
+    # a target that is fixed where one measure is recorded in two units: any ratio of them is close
+    has = rng.random(len(df)) < 0.4
+    twice = pd.DataFrame(
+        {
+            "metres": np.where(has, df.area, np.nan),
+            "feet": np.where(has, df.area * 3.28, np.nan),
+            "fee": np.where(has, 1000.0, df.price),
+        }
+    )
+    assert _products(twice, "fee") == ([], False)
+    # a column that is the target times a number is another check's, and pairs with it are not named
+    alone = df.assign(price=df.area * 7.0, other=np.exp(rng.normal(0, 1, len(df))))
+    assert _products(alone) == ([], False)
+
+
+def test_a_training_run_and_a_slow_search_do_not_look_for_a_product():
+    df = _sales()
+    columns = [profile_module._profile_column(c, df[c]) for c in df.columns]
+    assert leak_check(df, columns, "price").products
+    assert leak_check(df, columns, "price", derived=False).products == []
+    ticks = iter(range(10_000))
+    assert _products(df, clock=lambda: float(next(ticks)), time_budget=1.0) == ([], True)
