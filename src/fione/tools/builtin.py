@@ -2147,7 +2147,9 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
     if warning := _columns_empty_in_test([n for n in empty if n not in set(left_empty)]):
         warnings.append(warning)
     # A column the proposal leaves out (an id, not in the test data, ...) cannot leak, so it is
-    # not warned of.
+    # not warned of. A column that gives the target away exactly (the same values, or a value
+    # that fixes the target) is left out too, as on the analysis page; one that only scores
+    # high is warned of and stays in.
     for suspect in profile.leak_suspects:
         if suspect.column in set(ignored):
             continue
@@ -2167,6 +2169,8 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
         reason = f"possible target leak: {reason}"
         suggestions.append({"column": name, "reason": reason, "code": code})
         warnings.append(_warning(code, f"column '{name}': {reason}", column=name))
+        if _is_plain(suspect.column):  # however many ids are listed
+            ignored.append(suspect.column)
     skewness = target_skewness(found.y, task) if event is None else None
     # a target_transform or a sort_metric named in the call (how the user is scored) is theirs
     log1p = (
