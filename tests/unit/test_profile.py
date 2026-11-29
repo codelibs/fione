@@ -1774,3 +1774,38 @@ def test_a_training_run_and_a_slow_search_do_not_look_for_a_product():
     assert leak_check(df, columns, "price", derived=False).products == []
     ticks = iter(range(10_000))
     assert _products(df, clock=lambda: float(next(ticks)), time_budget=1.0) == ([], True)
+
+
+def _hashes(n, digits=32):
+    import hashlib
+
+    make = {32: hashlib.md5, 40: hashlib.sha1, 64: hashlib.sha256}[digits]
+    return [make(str(i).encode()).hexdigest() for i in range(n)]
+
+
+@pytest.mark.parametrize("digits", [32, 40, 64])
+def test_a_column_of_hashes_that_repeat_now_and_then_is_an_id_not_text(digits):
+    hashes = _hashes(3000, digits)
+    near = pd.Series(hashes[:2800] + hashes[:200])  # a purchase id, a few on two rows
+    kinds = {c.name: c.kind for c in profile_dataset(pd.DataFrame({"h": near})).columns}
+    assert kinds["h"] == "id"
+
+
+def test_hashes_that_repeat_stay_categorical_and_long_text_stays_text():
+    hashes = _hashes(300)
+    df = pd.DataFrame(
+        {
+            "user": [hashes[i % 300] for i in range(3000)],  # a customer on ten rows each
+            "note": [
+                f"order {i % 2800} for the shop near the station, gate {i}" for i in range(3000)
+            ],
+            "mixed": [  # a few values on two rows, so not every value differs
+                h if i % 10 else f"not a hash number {i} at all, longer"
+                for i, h in enumerate(_hashes(2800) + _hashes(200))
+            ],
+        }
+    )
+    kinds = {c.name: c.kind for c in profile_dataset(df).columns}
+    assert kinds["user"] == "categorical"
+    assert kinds["note"] == "text"
+    assert kinds["mixed"] == "text"  # a tenth of it is not a hash

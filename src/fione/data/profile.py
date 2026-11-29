@@ -35,6 +35,7 @@ columns, in time and memory, and among that many the strongest are rarely the on
 """
 
 import itertools
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -60,6 +61,10 @@ _HISTOGRAM_BINS = 20
 _TOP_VALUES = 10
 _TOP_CORRELATIONS = 20
 _ID_MIN_ROWS = 20
+# Values written as a hex hash (md5, sha1, sha256): an id however long, never text
+_HEX_HASH = re.compile(r"[0-9a-fA-F]{32}|[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")
+_HASH_SHARE = 0.95  # of the values judged
+_HASH_SAMPLE = 1_000
 _CORR_MIN_PERIODS = 10
 _CORR_MAX_COLUMNS = 1000
 _LEAK_CORRELATION = 0.99
@@ -242,6 +247,15 @@ def _as_float(s: pd.Series) -> np.ndarray:
     return np.where(np.isfinite(arr), arr, np.nan)
 
 
+def _holds_hashes(nonnull: pd.Series) -> bool:
+    """Whether ``_HASH_SHARE`` of the values (``_HASH_SAMPLE`` of them, spread over the column) are
+    hex hashes of 32, 40 or 64 characters."""
+    values = nonnull.astype(str)
+    if len(values) > _HASH_SAMPLE:
+        values = values.iloc[np.linspace(0, len(values) - 1, _HASH_SAMPLE).astype(int)]
+    return bool(values.map(lambda v: _HEX_HASH.fullmatch(v) is not None).mean() >= _HASH_SHARE)
+
+
 def _infer_kind(nonnull: pd.Series, n_unique: int, n_missing: int = 0) -> Kind:
     n = len(nonnull)
     if n_unique == 0 or (n_unique == 1 and not n_missing):
@@ -272,7 +286,8 @@ def _infer_kind(nonnull: pd.Series, n_unique: int, n_missing: int = 0) -> Kind:
     if n_unique / n <= 0.5 or n_unique <= 50:
         return "categorical"
     if nonnull.astype(str).str.len().mean() > 30:
-        return "text"
+        # a hash per row that repeats now and then (a purchase id) is a name, not words
+        return "id" if _holds_hashes(nonnull) else "text"
     return "categorical" if n_unique <= 1000 else "text"
 
 
