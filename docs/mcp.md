@@ -65,7 +65,7 @@ access:
 |---|---|
 | `create_project` | Creates a project the user owns and returns its `project_id`. |
 | `upload_dataset` | Adds a dataset (type `train`, `test` or `predict`) from CSV text (or JSON Lines) sent inline, at most 512 KiB of UTF-8. |
-| `create_upload_url` | Returns a one-time URL for a CSV or JSON file of any size up to `FIONE_MAX_UPLOAD_BYTES`. |
+| `create_upload_url` | Returns a one-time URL for a CSV or JSON file of any size up to `FIONE_MAX_UPLOAD_BYTES` (a JSON array up to 200 MB). |
 | `start_training`, `start_batch_predict`, `run_module` | Queue a job and return its `job_id`. `list_modules` gives each module's parameters. |
 | `get_job`, `wait_for_job`, `list_jobs` | Show a job's status and, once finished, its result (`model_id` of a training, `dataset_id` of a batch prediction); the newest 50 jobs. |
 | `cancel_job` | Cancels a queued or running job. |
@@ -85,9 +85,9 @@ false. A waiting call holds one of the two MCP slots, which is why the wait is s
 
 **Uploading a dataset.** `upload_dataset` is for small files. For a larger one, a client that
 has a shell calls `create_upload_url` and sends the file with the `example` command it returns,
-`curl -T file.csv '<url>'` (an HTTP PUT of the raw CSV; no credentials are needed, so keep the
+`curl -T file.csv '<url>'` (an HTTP PUT of the raw file; no credentials are needed, so keep the
 URL private). The URL is valid for 15 minutes and for one successful upload: a failed upload (a
-CSV that does not parse, a file over the limit) does not use it up. It begins with
+file that does not parse, a file over the limit) does not use it up. It begins with
 `FIONE_PUBLIC_URL` when that is set, otherwise with the address of the request; behind a
 reverse proxy set `FIONE_PUBLIC_URL`, so that the URL is the public one. The URL carries the
 token: Fione's own logs and its access log hide it, but a proxy's access log records it, so
