@@ -817,6 +817,29 @@ def _absent_columns(result):
     return found[0] if found else None
 
 
+def test_propose_warns_of_values_only_one_answer_has(env):
+    rng = np.random.default_rng(0)
+    yes = rng.random(600) < 0.3
+    frame = pd.DataFrame(
+        {
+            "x": rng.normal(size=600),
+            "helper": np.where(yes & (rng.random(600) < 0.4), [f"u{i}" for i in range(600)], "N/A"),
+            "label": np.where(yes, "yes", "no"),
+        }
+    )
+    ds = ingest.ingest_batches(
+        env.storage, env.conn, env.project.id, "helped", DatasetType.TRAIN, [frame]
+    )
+    try:
+        result = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "label"})
+    finally:
+        projects.delete_dataset(env.conn, env.storage, ds.id)
+    (warning,) = [w for w in result["warnings"] if w["code"].startswith("leak_")]
+    assert warning["code"] == "leak_one_class" and warning["params"]["column"] == "helper"
+    assert "helper" not in result["config"]["ignored_columns"]  # a warning only
+    codes(result)  # both languages translate the code
+
+
 def test_propose_names_the_columns_the_test_data_lacks(env):
     result = _propose_with_later_data(env, [(DatasetType.TEST, ["x", "label"])])
     codes(result)  # both languages translate the code

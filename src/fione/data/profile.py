@@ -65,6 +65,12 @@ _CORR_MAX_COLUMNS = 1000
 _LEAK_CORRELATION = 0.99
 _LEAK_MIN_ROWS = 20
 _DETERMINES_MIN_SINGLES = 2
+# A column that holds a placeholder (nothing, or one value) on most rows and a value only on rows
+# of one class: what is filled in once the answer is known (who helped, why it ended). Its other
+# rows must be at least this share of that class's rows: a sparse number whose few rows are of
+# one class by chance covered at most 4.8% of its class over the local tables, a field filled in
+# after the outcome 28% and more.
+_ONE_CLASS_SHARE = 0.10
 _SCORE_BINS = 64
 _SCORE_SMOOTHING = 10.0
 _SCORE_MARGIN = 0.10
@@ -77,14 +83,16 @@ DETERMINES = "value determines target"
 CORRELATED = "near-perfect correlation with target"
 PREDICTS_ALONE = "predicts the target on its own"
 ORDERED_BY_TARGET = "row order follows the target"
+ONE_CLASS = "its values come with one class only"
 # reasons that only warn: a legitimate strong column can score as high as a leak
-SCORE_REASONS = frozenset({CORRELATED, PREDICTS_ALONE, ORDERED_BY_TARGET})
+SCORE_REASONS = frozenset({CORRELATED, PREDICTS_ALONE, ORDERED_BY_TARGET, ONE_CLASS})
 _LEAK_CODES = {
     IDENTICAL: "identical",
     CORRELATED: "correlated",
     DETERMINES: "determines",
     PREDICTS_ALONE: "predicts_alone",
     ORDERED_BY_TARGET: "ordered",
+    ONE_CLASS: "one_class",
 }
 LEAK_STRONG = 0.99
 # A number target that is a column times a rate that a few categories fix (an amount in a currency
@@ -332,6 +340,31 @@ def _only_unusual_targets(singles: pd.Series, target: pd.Series) -> bool:
     return int(unusual.sum()) >= _DETERMINES_MIN_SINGLES and float(unusual.mean()) >= LEAK_STRONG
 
 
+def _one_class_share(s: pd.Series, t: pd.Series) -> float | None:
+    """The share of a class's rows that ``s`` marks, when it holds a placeholder (missing, or its
+    most common value) on more than half the rows with a target, and on every other row (at least
+    ``_LEAK_MIN_ROWS``) that one class while the placeholder rows hold several; else None, and
+    None too under ``_ONE_CLASS_SHARE`` or for all of the class's rows."""
+    known = t.notna().to_numpy()
+    s, t = s[known], t[known]
+    if s.isna().mean() > 0.5:
+        placeholder = s.isna()
+    else:
+        mode = s.mode(dropna=True)
+        if mode.empty or (s == mode.iloc[0]).mean() <= 0.5:
+            return None
+        placeholder = (s == mode.iloc[0]) | s.isna()
+    others = t[~placeholder.to_numpy()]
+    if len(others) < _LEAK_MIN_ROWS or others.nunique() != 1:
+        return None
+    if t[placeholder.to_numpy()].nunique() < 2:
+        return None
+    share = len(others) / int((t == others.iloc[0]).sum())
+    # all the rows of the class: the column tells that class from the rest, which the score on
+    # the column alone finds and measures
+    return share if _ONE_CLASS_SHARE <= share < 1 else None
+
+
 def _leak_reason(
     col: ColumnProfile, s: pd.Series, t: pd.Series, t_float: np.ndarray | None
 ) -> tuple[str, float] | None:
@@ -362,6 +395,8 @@ def _leak_reason(
             repeated["target"].nunique() >= 2 or _only_unusual_targets(pairs["target"][once], tp)
         ):
             return DETERMINES, 1.0
+    if infer_task(t.dropna()) == "classification" and (share := _one_class_share(s, t)):
+        return ONE_CLASS, share
     return None
 
 

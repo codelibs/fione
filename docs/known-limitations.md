@@ -204,8 +204,10 @@ What this release does not do, or does with a catch. Japanese summary at the end
   without them, or when they could not be computed or took more than 256 KiB.
 - **Only exact leaks are unchecked.** A column identical to the column to predict, or whose
   value determines it, is left out of the EasyML defaults (row IDs stay unchecked as IDs). A column that only scores high stays checked, with a warning: one that predicts
-  the answer on its own, one whose order or gaps follow the answer, and one with a
-  near-perfect correlation (|r| ≥ 0.99).
+  the answer on its own, one whose order or gaps follow the answer, one with a
+  near-perfect correlation (|r| ≥ 0.99), and one that holds nothing (or one value) on most rows
+  and its other values on rows of one answer only, at least 20 rows and 10% of that answer's
+  rows but not all of them (who helped, filled in once the answer was known).
 - **Leak scores are warnings and can be wrong both ways.** A strong legitimate column can be
   flagged, and a leak can be missed; no warning does not mean no leak. A column is flagged at a
   single-column AUC of 0.95 (R² 0.90 for regression) and 0.10 above the best column under
@@ -213,7 +215,9 @@ What this release does not do, or does with a catch. Japanese summary at the end
   score of 0.99 warns: a copy of the answer with 1% of its values wrong (0.987, measured beside
   the breast cancer dataset's columns) goes unreported. A column that is zero for every row of one class
   and for some rows of the other (an amount filled in for 80% of the positives) scores at most
-  0.90 and is never flagged. Regression leaks are mostly missed below about 5,000 rows.
+  0.90, and is flagged by its values instead, as above; one whose values mark under 10% of a
+  class (a sparse number on a few rows) is not. Regression leaks are mostly missed below about
+  5,000 rows.
   Targets with more than 100 classes get no score at all, and the screens do not say so; only
   the exact checks run. Scores use at most 10,000 rows, datasets under 200 rows are not
   scored, and after 3 s the check stops and says that some columns were not scored.

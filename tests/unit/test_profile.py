@@ -26,6 +26,7 @@ from fione.data.frames import (
 from fione.data.profile import (
     CORRELATED,
     LEAK_STRONG,
+    ONE_CLASS,
     ORDERED_BY_TARGET,
     PREDICTS_ALONE,
     SCORE_REASONS,
@@ -435,6 +436,43 @@ def test_value_determines_target():
     assert "r" not in s
 
 
+def _filled_after(n=2000, seed=0):
+    """A yes/no answer (about a quarter yes) and columns filled in on some rows only: who helped,
+    known on part of the yes rows; a label every yes row got (the answer itself); a sparse number
+    on a few rows."""
+    rng = np.random.default_rng(seed)
+    yes = rng.random(n) < 0.25
+    helper = np.where(yes & (rng.random(n) < 0.3), [f"user{i}" for i in range(n)], "N/A")
+    badge = np.where(yes, rng.choice(["gold", "silver"], n), None)
+    sparse = np.where(yes & (rng.random(n) < 0.02), rng.integers(1, 9, n), 0)
+    return pd.DataFrame(
+        {"helper": helper, "badge": badge, "sparse": sparse, "x": rng.normal(size=n), "y": yes}
+    )
+
+
+def test_a_value_only_one_class_has_is_a_suspect_that_only_warns():
+    s = _suspects(_filled_after(), "y")
+    helper = s["helper"]
+    assert helper.reason == ONE_CLASS and ONE_CLASS in SCORE_REASONS
+    assert 0.25 < helper.score < 0.35  # the share of the yes rows it marks
+    assert leak_code(ONE_CLASS) == "leak_one_class"
+    # on every yes row: the score on the column alone tells it, as before
+    assert s["badge"].reason == PREDICTS_ALONE and s["badge"].score >= LEAK_STRONG
+    assert "sparse" not in s and "x" not in s  # 2% of the yes rows: a sparse number, not a field
+
+
+def test_a_column_with_one_class_values_is_listed_once():
+    found = profile_dataset(_filled_after(), target="y").leak_suspects
+    assert [x.column for x in found].count("helper") == 1  # not as predicting alone too
+
+
+def test_one_class_values_need_mixed_placeholder_rows_and_a_class_target():
+    df = _filled_after()
+    assert "helper" not in _suspects(df[df.helper != "N/A"], "y")  # no placeholder left
+    numeric = df.assign(y=df.x * 3 + df.y)  # a number to predict: no class
+    assert all(x.reason != ONE_CLASS for x in _suspects(numeric, "y").values())
+
+
 def test_value_determines_target_ignores_a_mostly_zero_target_with_unique_rows():
     # ties only at 0, where the target is 0; the few non-zero targets sit on rows of their own
     flagged = 0
@@ -520,7 +558,8 @@ def test_reason_strings_are_exact():
     assert PREDICTS_ALONE == "predicts the target on its own"
     assert ORDERED_BY_TARGET == "row order follows the target"
     assert CORRELATED == "near-perfect correlation with target"
-    assert SCORE_REASONS == {CORRELATED, PREDICTS_ALONE, ORDERED_BY_TARGET}
+    assert ONE_CLASS == "its values come with one class only"
+    assert SCORE_REASONS == {CORRELATED, PREDICTS_ALONE, ORDERED_BY_TARGET, ONE_CLASS}
     assert LEAK_STRONG == 0.99
 
 
@@ -580,16 +619,17 @@ def test_injected_classification_leaks():
     assert found["threshold"].reason == PREDICTS_ALONE
 
 
-def test_amount_for_most_positives_stays_below_the_threshold():
-    """A documented miss: zero for every negative and for 20% of the positives caps the
-    AUC at 0.8 + 0.2 / 2 = 0.9, below the threshold."""
+def test_amount_for_most_positives_is_flagged_by_its_values_not_its_score():
+    """Zero for every negative and for 20% of the positives caps the score at
+    0.8 + 0.2 / 2 = 0.9, below the threshold; the amounts themselves come with one class."""
     rng = np.random.default_rng(1)
     X, y = make_classification(n_samples=5000, random_state=0)
     df = pd.DataFrame({"t": y, "x": X[:, 0]})
     df["amount"] = np.where((y == 1) & (rng.random(len(y)) < 0.8), rng.lognormal(3, 1, len(y)), 0)
     score = single_column_score(df["amount"], "numeric", df["t"], "classification")
     assert score == pytest.approx(0.9, abs=0.02)
-    assert "amount" not in _flagged(df, "t")
+    found = _flagged(df, "t")["amount"]
+    assert found.reason == ONE_CLASS and found.score == pytest.approx(0.8, abs=0.03)
 
 
 def _three_class_frame(share=0.2, n=3000, seed=0):
