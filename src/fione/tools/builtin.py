@@ -2441,6 +2441,12 @@ _BASIS_RANK = {
     link_names.MEANING: 2,
 }
 _MAX_REPEATING_LINKS = 2  # links where both sides repeat come last and are the least certain
+# Two datasets that no single column links (one row per value on a side) may be linked by two
+# columns of the same name together, such as a person and an artist with one row per pair on one
+# side: the columns each repeat on both sides, and together have one row each on one side. Of
+# the local tables, such links shared 98% of the other side's pairs; tables of the same rows
+# (one row per pair on both sides) and fact tables of stores and days (0% shared) were not links.
+_KEY_PAIR_COLUMNS = 8  # same-named columns of two datasets whose pairs are compared
 _ASKED_COLUMNS = 60  # columns of a dataset named to the model, those with an id-like name first
 _ASKED_LINKS = 10  # links of the model's answer that are looked at
 _REPORT_LINKS = {
@@ -2600,6 +2606,74 @@ def _link(
     return link
 
 
+def _key_pairs(
+    d: Dataset, datasets: list[Dataset], usable: dict[int, dict[str, str]], keys: dict
+) -> set[tuple[str, str]]:
+    """The pairs of columns of ``d`` to compare as one key with another dataset: two columns
+    whose names another dataset has too, each repeating in ``d`` (a column with one row per
+    value is a key alone), no name with a comma (the key is written comma-separated)."""
+    pairs = set()
+    for other in datasets:
+        if other.id == d.id:
+            continue
+        shared = sorted(usable[d.id].keys() & usable[other.id].keys())[:_KEY_PAIR_COLUMNS]
+        names = [
+            usable[d.id][k]
+            for k in shared
+            if "," not in usable[d.id][k]
+            and (found := keys.get((d.id, usable[d.id][k]))) is not None
+            and not found[1]
+        ]
+        pairs.update(itertools.combinations(names, 2))
+    return pairs
+
+
+def _pair_links(
+    datasets: list[Dataset], usable: dict[int, dict[str, str]], links: list, pair_keys: dict
+) -> list:
+    """The links by two columns together of the datasets that no single column links with one
+    row per value on a side: the pair with one row each on one side (not both: the same rows in
+    two files), most of the other side's pairs among them, and at least 5% of the longer side
+    shared. One link per two datasets, the most shared."""
+    linked = {
+        frozenset(link["datasets"]) for _, link in links if link["relation"] != "many_to_many"
+    }
+    found = []
+    for i, a in enumerate(datasets):
+        for b in datasets[i + 1 :]:
+            if frozenset((a.id, b.id)) in linked:
+                continue
+            best = None
+            for (owner, pair), values_a in pair_keys.items():
+                if owner != a.id or values_a is None:
+                    continue
+                names_b = tuple(usable[b.id].get(clean_text(n).lower()) for n in pair)
+                values_b = pair_keys.get((b.id, names_b))
+                if values_b is None or values_a[1] == values_b[1]:
+                    continue
+                (key, _), (other, _) = sorted((values_a, values_b), key=lambda v: not v[1])
+                inter = len(key & other)
+                shared = inter / len(other)
+                if (
+                    inter >= _MIN_VALUE_KEYS
+                    and shared >= _MIN_SHARED
+                    and inter / max(len(key), len(other)) >= _MIN_COVERAGE
+                    and (best is None or shared > best[0])
+                ):
+                    best = (shared, pair, len(key | other), a.id if values_a[1] else b.id)
+            if best is not None:
+                shared, pair, size, one = best
+                link = {
+                    "datasets": [a.id, b.id],
+                    "keys": [clean_text(n) for n in pair],
+                    "relation": "one_to_many",
+                    "one_row_per_key": one,
+                    "shared": round(shared, 2),
+                }
+                found.append((size, link))
+    return found
+
+
 def _asked_links(
     ask: Callable[[str, dict], dict | None],
     datasets: list[Dataset],
@@ -2724,6 +2798,7 @@ def _project_links(
     for d in datasets:
         wanted[d.id].update(_value_columns(d, usable[d.id]))
     keys: dict[tuple[int, str], tuple[set[str], bool] | None] = {}
+    pair_keys: dict[tuple[int, tuple[str, str]], tuple[set[str], bool] | None] = {}
     sampled = cut = False
     started = time.monotonic()
     for d in datasets:
@@ -2736,6 +2811,8 @@ def _project_links(
         sampled = sampled or was_sample
         for column in wanted[d.id]:
             keys[d.id, column] = _key_set(frame, column)
+        for pair in _key_pairs(d, datasets, usable, keys):
+            pair_keys[d.id, pair] = _key_tuples(frame, list(pair))
         del frame
     links = []
     examined = set()  # the pairs the names said to compare: the values judged them already
@@ -2758,6 +2835,7 @@ def _project_links(
                     link = _link(a, b, column_a, column_b, link_names.VALUES, found, key_ok)
                     if link is not None:
                         links.append((len(found[0][0] | found[1][0]), link))
+    links += _pair_links(datasets, usable, links, pair_keys)
     if ctx.ask_model is not None and not cut:
         # a dataset with no one-to-many link has none the names or the values show
         reached = {
@@ -2769,11 +2847,7 @@ def _project_links(
         asked = _asked_links(ctx.ask_model, datasets, usable, unlinked) if unlinked else []
         started += time.monotonic() - waiting  # the wait for the model is not the reading's
         linked = {
-            (
-                link["datasets"][0],
-                *(link.get("columns") or [link["column"]] * 2),
-                link["datasets"][1],
-            )
+            (link["datasets"][0], *_base_columns(link, link["datasets"][0]), link["datasets"][1])
             for _, link in links
         }
         # the values judged these columns by the rules for names that say nothing, which the
@@ -2981,7 +3055,10 @@ def _sides(link: dict) -> tuple[int, int]:
 
 
 def _base_columns(link: dict, base: int) -> tuple[str, str]:
-    """The key column of ``base`` in ``link``, and the key column of the other dataset."""
+    """The key column of ``base`` in ``link``, and the key column of the other dataset; the
+    columns of a key of two, comma-separated, as ``propose_join`` takes them."""
+    if "keys" in link:
+        return (", ".join(link["keys"]),) * 2
     column_base, column_other = link.get("columns") or [link["column"]] * 2
     if base == link["datasets"][0]:
         return column_base, column_other
