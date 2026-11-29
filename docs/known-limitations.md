@@ -203,7 +203,8 @@ What this release does not do, or does with a catch. Japanese summary at the end
   a random sample. A model has none when it was trained before they existed or imported
   without them, or when they could not be computed or took more than 256 KiB.
 - **Only exact leaks are unchecked.** A column identical to the column to predict, or whose
-  value determines it, is left out of the EasyML defaults (row IDs stay unchecked as IDs). A column that only scores high stays checked, with a warning: one that predicts
+  value determines it, is left out of the EasyML defaults and of the assistant's training proposal
+  (row IDs stay unchecked as IDs). A column that only scores high stays checked, with a warning: one that predicts
   the answer on its own, one whose order or gaps follow the answer, one with a
   near-perfect correlation (|r| ≥ 0.99), and one that holds nothing (or one value) on most rows
   and its other values on rows of one answer only, at least 20 rows and 10% of that answer's
@@ -374,7 +375,7 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - 診断（指標タブ）は学習時の out-of-fold 予測から作るため、CV のスコアと同じくやや楽観的です。20 万行を超えるとランダムサンプルから作ります。
 - モデルの診断には学習データの値が含まれます（クラスのラベルと、回帰では学習行から抜き出した最大 2,000 件の実際の値とその予測値）。プロジェクトを読めるすべての人に見え、モデルのエクスポートにも入り、学習データを削除しても残ります。保存した説明も、カテゴリやクラスのラベルをデータセット削除後も保持します（エクスポートはされません）。モデルファイルとサービング用ファイルには診断は入りません。
 - 診断を持つエクスポートは、診断の機能より前のインストールでは読み込めません（どちらもバージョン 20.0.0 で区別できません）。インポートは、有限でない数や float の範囲を超える整数（診断の中も含め、どこにあっても）、未知の項目や深すぎる入れ子を持つ診断を拒否するようになりました。
-- リークとして既定でチェックを外すのは完全なもの（予測する列と同じ列、値で答えが決まる列）だけです（行の ID の列はこれまでどおり ID としてチェックを外します）。スコアによる疑い（単独で答えをよく当てる列、並び順や欠損が答えに沿う列、相関 |r| ≥ 0.99 の列。相関の列は以前はチェックを外していました）は注意を出すだけで、チェックされたままです。
+- リークとして既定でチェックを外す（アシスタントの学習の提案でも除外する）のは完全なもの（予測する列と同じ列、値で答えが決まる列）だけです（行の ID の列はこれまでどおり ID としてチェックを外します）。スコアによる疑い（単独で答えをよく当てる列、並び順や欠損が答えに沿う列、相関 |r| ≥ 0.99 の列。相関の列は以前はチェックを外していました）は注意を出すだけで、チェックされたままです。
 - リークのスコアは注意であり、どちらの向きにも間違えます。強い正当な列が疑われることも、リークを見逃すこともあります。すでに 0.89〜0.95 の列がある場合は 0.99 以上だけが注意になり、値の 1% が違う答えのコピー（0.987）は報告されません。一方のクラスで常に 0 の列（もう一方の 80% だけ値がある金額など）は最大 0.90 で、報告されません。回帰のリークは約 5,000 行未満ではほとんど見逃します。101 クラス以上の目的変数にはスコアがなく、画面にもそう表示されません。200 行未満のデータセットは採点せず、3 秒で打ち切ると、採点しなかった列があることを表示します。
 - 予測する数値が、ある数値の列に、いくつかのカテゴリ列で決まる率を掛けたものに見える場合（通貨と期間で決まる率を掛けた金額など）は、提案と分析画面が注意を出します（0 より大きい数値の目的変数、カテゴリは 2〜300 種類で組み合わせごとに平均 20 行以上、カテゴリが比の変動の 90% 以上、目的変数の対数の変動の 99% 以上を説明し、カテゴリだけでは 90% 以下しか説明しない場合）。目的変数と相関の高い数値列から 15 列、最大 5 万行を 1 秒まで探し、時間で打ち切った結果は保存しません（非常に列の多い表は調べないことがあります）。差や和、ノイズが 20% 以上の率、3 列で決まる率は見つけません。列は自動では除外されず、分析画面でチェックを外すと注意が消えます。学習の実行中は調べません。
 - 予測する数値が、2 つの数値の列の積や比（の一定倍）に見える場合（面積あたりの価格に面積を掛けた価格など）は、提案と分析画面が注意を出します（値が 21 種類以上あり、中央値の 5% 以内の行が半分以下の目的変数で、3 つとも 0 より大きい行の 90% 以上が 5% 以内に収まり、その 3 つの値の組み合わせが 1,000 通り以上ある場合。単位は問いません）。目的変数と対数で相関の高い数値列から 15 列を組にし、最大 3 組を挙げます。最大 5 万行を 1 秒まで探します。どちらかの列だけで目的変数の一定倍に見える組（その行の半分以上）は挙げません。和や 3 列の積、ノイズが 5% 以上のものは見つけません。列は自動では除外されず、予測時にも分かる組（数量と単価から求めた金額など）も挙げます。分析画面では、組の両方の列がチェックされている間だけ注意を出します。学習の実行中は調べません。

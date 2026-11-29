@@ -542,14 +542,13 @@ def test_propose_training_config(env):
     assert TrainConfig.from_dict(config).validate()
     assert config["target"] == "label" and config["task"] == "classification"
     assert config["max_runtime_secs"] == 120
-    assert config["ignored_columns"] == ["ident", "const"]
+    assert config["ignored_columns"] == ["ident", "const", "leak"]
     suggested = {s["column"]: s["reason"] for s in result["ignored_suggestions"]}
     assert set(suggested) == {"ident", "const", "leak"}
     codes_of = {s["column"]: s["code"] for s in result["ignored_suggestions"]}
     assert codes_of["ident"] == "id" and codes_of["const"] == "constant"
     assert codes_of["leak"].startswith("leak_")
     assert all(f"analysis.reason.{c}" in i18n.catalog("ja") for c in codes_of.values())
-    assert "leak" not in config["ignored_columns"]
     assert any("leak" in w["message"] for w in result["warnings"])
     assert "leak_other" not in codes(result)  # every leak code has its translation
     regression = call(
@@ -591,6 +590,25 @@ def test_describe_dataset_marks_score_reasons(env, scored):
     assert SECRET not in dump(result)
 
 
+def test_a_session_that_fixes_the_answer_is_left_out_and_still_hinted_as_a_group(env):
+    rng = np.random.default_rng(0)
+    sessions = np.repeat(np.arange(40), 30)  # every session has one answer
+    frame = pd.DataFrame(
+        {
+            "session": sessions,
+            "x": rng.normal(size=1200),
+            "kind": np.array(list("abcde"))[sessions % 5],
+        }
+    )
+    ds = ingest.ingest_batches(
+        env.storage, env.conn, env.project.id, "sessions", DatasetType.TRAIN, [frame]
+    )
+    result = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "kind"})
+    assert result["config"]["ignored_columns"] == ["session"]
+    assert {"leak_determines", "repeated_id"} <= set(codes(result))
+    assert result["config"].get("cv_group_column") is None  # a hint, not a choice
+
+
 def test_describe_dataset_reports_a_partial_leak_check(env, scored, monkeypatch):
     original = profile.leak_check
     monkeypatch.setattr(
@@ -604,6 +622,7 @@ def test_proposal_does_not_suggest_ignoring_score_suspects(env, scored):
     result = call(env, "propose_training_config", {"dataset_id": scored.id, "target": "label"})
     suggested = {s["column"] for s in result["ignored_suggestions"]}
     assert suggested == {"copy"}  # the exact copy only
+    assert "copy" in result["config"]["ignored_columns"]  # left out, as on the analysis page
     assert NOISY not in result["config"]["ignored_columns"]
     found = next(w for w in result["warnings"] if "noisy copy" in w["message"])
     warning = found["message"]
