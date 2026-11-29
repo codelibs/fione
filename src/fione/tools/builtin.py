@@ -1593,6 +1593,14 @@ def _columns_empty_in_test(empty: list[str]) -> dict | None:
 # multi-label or multi-output table, which the rows to predict do not have.
 _INDEXED_NAME = re.compile(r"^(.*?[^\W\d_]|.*?[^\W\d_][_\-. ])(\d+)$")
 SIBLING_RANGE_SLACK = 0.5  # of the target's range a sibling's lowest and highest may lie beyond it
+# Other answers named apart (grades of one text on several measures) are told by their values:
+# a target of SIBLING_VALUES values, another column holding only values the target holds and at
+# least SIBLING_SHARE of them, and moving with it (|r| at least SIBLING_R). On the local tables'
+# real targets of 3 to 20 values this found the 5 other scores of each of 6 scores (r 0.64 to
+# 0.74) and nothing else; a column of the same scale that is an input is the risk, so it warns.
+SIBLING_VALUES = (3, 20)
+SIBLING_SHARE = 0.8
+SIBLING_R = 0.5
 
 
 def sibling_targets(profile: DatasetProfile, target: str) -> list[str]:
@@ -1610,6 +1618,50 @@ def sibling_targets(profile: DatasetProfile, target: str) -> list[str]:
         for c in profile.columns
         if c.name != target and named.match(c.name) and _alike(own, c)
     ]
+
+
+def valued_siblings(
+    storage, dataset: Dataset, profile: DatasetProfile, target: str, rows: int
+) -> list[str]:
+    """The other columns that hold the target's values (only values it holds, at least
+    ``SIBLING_SHARE`` of them; a target of ``SIBLING_VALUES`` values) and move with it (|r| at
+    least ``SIBLING_R``: the Pearson correlation of numbers, or of the categories' places in the
+    target's sorted values), on the sample the proposal reads; whatever their names."""
+    columns = {c.name: c for c in profile.columns}
+    own = columns.get(target)
+    low, high = SIBLING_VALUES
+    if own is None or not low <= own.n_unique <= high:
+        return []
+    candidates = [
+        c.name
+        for c in profile.columns
+        if c.name != target
+        and c.kind in ("numeric", "categorical")
+        and SIBLING_SHARE * own.n_unique <= c.n_unique <= own.n_unique
+    ]
+    if not candidates:
+        return []
+    frame = ingest.read_dataset_runs(storage, dataset, rows, [*candidates, target])
+    t = frame[target]
+    numeric = pd.api.types.is_numeric_dtype(t)
+    values = set(t.dropna().tolist() if numeric else t.dropna().astype(str))
+    places = {v: i for i, v in enumerate(sorted(values))}
+    found = []
+    for name in candidates:
+        s = frame[name]
+        if numeric != pd.api.types.is_numeric_dtype(s):
+            continue
+        own_values = set(s.dropna().tolist() if numeric else s.dropna().astype(str))
+        if not own_values <= values or len(own_values) < SIBLING_SHARE * len(values):
+            continue
+        if numeric:
+            pair = pd.concat([s.astype(float), t.astype(float)], axis=1).dropna()
+        else:
+            coded = [s.astype(str).map(places), t.astype(str).map(places)]
+            pair = pd.concat(coded, axis=1).dropna()
+        if len(pair) > 2 and abs(pair.corr().iloc[0, 1]) >= SIBLING_R:
+            found.append(name)
+    return found
 
 
 def _alike(target: ColumnProfile, other: ColumnProfile) -> bool:
@@ -1632,10 +1684,10 @@ def _sibling_warning(target: str, siblings: list[str]) -> dict | None:
     params = {"target": name, "columns": shown} | ({"more": more} if more > 0 else {})
     return _warning(
         "sibling_targets_more" if more > 0 else "sibling_targets",
-        f"the columns {shown}{tail} are named like '{name}' with another number and hold values "
-        "like its own: they look like other answers of the same question, which the rows to "
-        "predict will not have. If so, add them to ignored_columns (training on them scores "
-        "well in validation and badly on new rows)",
+        f"the columns {shown}{tail} hold values like those of '{name}' (named like it with "
+        "another number, or on its values and moving with it): they look like other answers of "
+        "the same question, which the rows to predict will not have. If so, add them to "
+        "ignored_columns (training on them scores well in validation and badly on new rows)",
         **params,
     )
 
@@ -2021,7 +2073,9 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
         other.type in (DatasetType.TEST, DatasetType.PREDICT)
         for other in projects.list_datasets(ctx.conn, dataset.project_id)
     ):
-        siblings = [n for n in sibling_targets(profile, target) if n not in ignored]
+        named = sibling_targets(profile, target)
+        valued = valued_siblings(ctx.storage, dataset, profile, target, rows)
+        siblings = [n for n in dict.fromkeys([*named, *valued]) if n not in ignored]
         if warning := _sibling_warning(target, siblings):
             warnings.append(warning)
     # A column the test data has but leaves empty cannot be predicted from either. Only the test
