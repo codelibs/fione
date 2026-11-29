@@ -90,6 +90,12 @@ What this release does not do, or does with a catch. Japanese summary at the end
   and a late candidate whose model would be over the size limit is not run.
 - **On a heavily loaded machine the time budget buys fewer boosting rounds**; CatBoost is
   affected most.
+- **Each model of the ensemble is kept to about 40 MB, and all of them to 90 MB.** A forest
+  over that is cut to its first trees and a boosting model (LightGBM, XGBoost, CatBoost,
+  LinearBoost) to its first rounds, at least a fifth of them; its CV scores are then measured
+  again with its fold models cut the same way, and the ensemble's weights chosen again. A model
+  that cannot be cut so is dropped, with a notice. With many classes a boosting model grows one
+  tree per class each round, so a long search on a large table may end with a cut model.
 - **Extra training data costs every fold.** Each fold fits the extra rows too, so a large extra
   data set leaves time for fewer trials (the later candidates, such as the character n-grams, may
   not get a first trial); the proposal's run time and the check on the size of the views count

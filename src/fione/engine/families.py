@@ -128,7 +128,9 @@ class FamilySpec:
     quantile_objective: ClassVar[bool] = False  # True: can learn a quantile of the target
     seeded: ClassVar[bool] = True  # False: the same fit gives the same model, whatever the seed
     median: ClassVar[bool] = False  # True: learns the median (level 0.5) unless a level is given
-    shrinkable: ClassVar[bool] = False  # True: the first trees of a fitted model are a model too
+    # True: the first trees (a forest) or boosting rounds of a fitted model are a model too, made
+    # by ``cut``; ``rounds`` counts them
+    shrinkable: ClassVar[bool] = False
     opt_in: ClassVar[bool] = False  # True: searched only when the settings ask for it
     probe_slack: ClassVar[float] = 1.0  # the probe's estimate may exceed a fold's time this much
 
@@ -238,6 +240,11 @@ class FamilySpec:
         """Boosting rounds the model predicts with (ExtraTrees: its trees)."""
         raise NotImplementedError
 
+    def cut(self, model, keep: int):
+        """A copy of ``model`` that predicts with its first ``keep`` rounds (or trees) only, as
+        a model of that many would; ``model`` is not changed. For ``shrinkable`` families."""
+        raise NotImplementedError
+
     def serving(self, model):
         """``model`` set up for the final artifact, where predictions must be reproducible."""
         return model
@@ -336,6 +343,7 @@ class LightGBM(FamilySpec):
     name = "LightGBM"
     view = "tree"
     quantile_objective = True
+    shrinkable = True
     defaults = {
         "learning_rate": 0.05,
         "num_leaves": 31,
@@ -390,6 +398,14 @@ class LightGBM(FamilySpec):
     def rounds(self, model) -> int:
         # best_iteration_ is 0 without early stopping; a deadline stop sets it to the rounds done.
         return int(model.best_iteration_ or model.booster_.current_iteration())
+
+    def cut(self, model, keep: int):
+        # boosting adds each round to the ones before: its first rounds are the model it was then
+        cut = copy.copy(model)
+        booster = lgb.Booster(model_str=model.booster_.model_to_string(num_iteration=keep))
+        booster.best_iteration = keep
+        cut._Booster, cut._best_iteration = booster, keep
+        return cut
 
     def size_bytes(self, model) -> int:
         return model.booster_.num_trees() * model.get_params()["num_leaves"] * 120
@@ -513,6 +529,9 @@ class LinearBoost(LightGBM):
     def rounds(self, model) -> int:
         return super().rounds(model.booster)
 
+    def cut(self, model, keep: int):
+        return OffsetBoost(model.linear, super().cut(model.booster, keep), self.classification)
+
     def size_bytes(self, model) -> int:
         return super().size_bytes(model.booster) + model.linear.coef_.size * 8 + 1024
 
@@ -538,6 +557,7 @@ class _XGBoostDeadline(xgb.callback.TrainingCallback):
 
 class XGBoost(FamilySpec):
     name = "XGBoost"
+    shrinkable = True
     view = "tree"
     quantile_objective = True
     defaults = {
@@ -602,6 +622,13 @@ class XGBoost(FamilySpec):
         except AttributeError:  # trained without early stopping
             return int(model.get_booster().num_boosted_rounds())
 
+    def cut(self, model, keep: int):
+        cut = copy.copy(model)
+        booster = model.get_booster()[:keep]  # a new booster of the first rounds
+        booster.set_attr(best_iteration=str(keep - 1))  # what predict and ``rounds`` read
+        cut._Booster = booster
+        return cut
+
     def size_bytes(self, model) -> int:
         trees = model.get_booster().num_boosted_rounds() * self._outputs
         leaves = min(2 ** model.get_params()["max_depth"], MAX_LEAVES)
@@ -623,6 +650,7 @@ class _CatBoostDeadline:
 
 class CatBoost(FamilySpec):
     name = "CatBoost"
+    shrinkable = True
     view = "catboost"
     quantile_objective = True
     defaults = {"learning_rate": 0.05, "depth": 6, "l2_leaf_reg": 3.0}
@@ -668,6 +696,11 @@ class CatBoost(FamilySpec):
 
     def rounds(self, model) -> int:
         return int(model.tree_count_)  # shrunk to the best iteration after early stopping
+
+    def cut(self, model, keep: int):
+        cut = model.copy()
+        cut.shrink(ntree_end=keep)  # in place, on the copy
+        return cut
 
     def size_bytes(self, model) -> int:
         leaves = 2 ** model.get_params()["depth"]

@@ -57,14 +57,19 @@ spec 5.1/5.7) and spends it in phases:
    includes ``fione.engine.diagnostics`` on the blended OOF predictions (at most 200,000 rows).
 
 Members whose final models are estimated (``FamilySpec.size_bytes``) above ``SIZE_CAP`` are
-cut when they are forests, to their first trees (at least ``MIN_TREE_SHARE`` of them, the
-same share in each of the member's models), and dropped otherwise or when that is not enough,
-with a ``notice`` that says what the member scored alone in CV and what the ensemble scored.
-Then the lightest-weighted ones are cut or dropped the same way until all together fit in
-``TOTAL_SIZE_CAP``, and the weights are renormalised; if that would drop every member, the
-heaviest-weighted one is kept. The weights are those chosen on the full forests' predictions,
-slightly off for a cut forest but still valid. ``cv_score``, ``cv_std`` and ``metrics`` come
-from the fold models' OOF predictions, blended with the final weights. The returned model
+cut, when their family can be (``FamilySpec.shrinkable``: forests to their first trees, boosting
+to its first rounds), to at least ``MIN_TREE_SHARE`` of them, the same share in each of the
+member's models, and dropped otherwise or when that is not enough, with a ``notice`` that says
+what the member scored alone in CV and what the ensemble scored. Then the lightest-weighted ones
+are cut or dropped the same way until all together fit in ``TOTAL_SIZE_CAP``, and the weights
+are renormalised; if that would drop every member, the heaviest-weighted one is kept. A member
+that was cut is scored again as it ships: each of its fold models predicts its validation rows
+with the same share of its trees or rounds, these OOF predictions replace the full models' ones,
+and the weights are chosen again among the members kept (on the first repeat's predictions; a
+member whose weight falls to 0 is dropped). When the time left does not allow that, the weights
+stay those of the full models and a ``notice`` says that the scores are the full models'.
+``cv_score``, ``cv_std`` and ``metrics`` come from the fold models' OOF predictions, blended with
+the final weights. The returned model
 holds neither the fold models nor the OOF arrays unless ``keep_cv_*`` asks;
 ``keep_cv_models`` keeps every family's fold models and so works against the artifact size
 goal (spec 5.2).
@@ -93,6 +98,7 @@ family's error and is chained to the last one when no family produced a model.
 advanced use).
 """
 
+import dataclasses
 import json
 import math
 import time
@@ -417,6 +423,7 @@ class AutoML:
             raise ConfigError(f"unknown families: {unknown}; choose from {known}")
         self.explicit = families is not None  # the caller named the families
         self._learned_share = 0.5  # of the rows a time-ordered fold learns from, on average
+        self._cut_shares: dict[str, float] = {}  # member -> share of its trees or rounds kept
         if config.quantile is not None:
             other = sorted(set(families or ()) - set(QUANTILE_FAMILIES))
             if other:
@@ -1721,6 +1728,9 @@ class AutoML:
         )
         if self.should_stop():
             stop_reason = "cancelled"
+        members = self._score_cut_members(
+            results, members, oof, X, prep, first_run, rows, y_valid, task, blend_metric, deadline
+        )
         final = {member.key: member.weight for member in members}
         blended = original(_blend(oof, final))
         if tuned or rating_cuts:
@@ -2206,15 +2216,15 @@ class AutoML:
         self._notice(f"{name} dropped from the ensemble: {why}", family=member.spec.name)
 
     def _cut(self, member: Member, size: int, budget: int, why: str) -> int | None:
-        """Cut a forest member to its first trees so that its models take at most ``budget``
-        bytes, the same share of the trees in each model. The member gets copies of its models:
-        the fold models and the models of the search stay whole. Returns the new size, or None
-        (and leaves the member as it is) when the member is not a forest or would keep less
-        than ``MIN_TREE_SHARE`` of its trees."""
+        """Cut a member to its first trees (a forest) or boosting rounds so that its models take
+        at most ``budget`` bytes, the same share of them in each model. The member gets copies of
+        its models: the fold models and the models of the search stay whole. Returns the new
+        size, or None (and leaves the member as it is) when its family cannot be cut or it would
+        keep less than ``MIN_TREE_SHARE`` of its trees or rounds."""
         spec, models = member.spec, member.models
         if not spec.shrinkable or budget <= 0:
             return None
-        cumulative = [np.cumsum(spec.tree_sizes(m)) for m in models]
+        cumulative = [_cumulative_sizes(spec, m) for m in models]
         share = budget / size
         for _ in range(20):  # the trees differ in size: look again at the size really kept
             keep = [max(1, int(len(c) * share)) for c in cumulative]
@@ -2230,16 +2240,73 @@ class AutoML:
             return None
         member.models = [spec.cut(m, k) for m, k in zip(models, keep, strict=True)]
         name = member.key or spec.name
+        self._cut_shares[name] = min(k / len(c) for c, k in zip(cumulative, keep, strict=True))
+        unit = "trees" if hasattr(spec, "tree_sizes") else "rounds"
         self._notice(
-            f"{name} was cut to {sum(keep)} of {sum(len(c) for c in cumulative)} trees "
+            f"{name} was cut to {sum(keep)} of {sum(len(c) for c in cumulative)} {unit} "
             f"to fit the size limit: {why}",
             family=spec.name,
         )
         return kept_size
 
+    def _score_cut_members(
+        self, results, members, oof, X, prep, folds, rows, y_valid, task, blend_metric, deadline
+    ):
+        """Score the members that were cut to fit the size limit as they ship: each fold model
+        predicts its validation rows with the share of its trees or rounds its member kept, and
+        these predictions replace the full models' ones in ``oof`` and in ``results`` (for the
+        leaderboard). The weights are then chosen again among ``members``; a member left at 0 is
+        dropped. Without the time for it, the members stay as they are and a notice says that
+        their scores are those of the full models. Returns the members."""
+        cut = [m for m in members if m.key in self._cut_shares]
+        if not cut:
+            return members
+        scored = {}
+        for member in cut:
+            result, spec, share = results[member.key], member.spec, self._cut_shares[member.key]
+            view = getattr(prep, spec.view)(X)
+            pred = np.array(result.oof, copy=True)
+            for model, (_, valid) in zip(result.models, folds, strict=False):
+                if deadline.expired() or self.should_stop():
+                    self._notice(
+                        f"{member.key} was cut to fit the size limit, and there was no time left "
+                        "to score it as cut: its CV scores are those of its full models",
+                        family=spec.name,
+                    )
+                    return members
+                keep = max(1, int(spec.rounds(model) * share))
+                pred[valid] = spec.predict(spec.cut(model, keep), view.iloc[valid])
+            scored[member.key] = pred
+        for name, pred in scored.items():
+            oof[name] = pred[rows]
+            results[name] = dataclasses.replace(results[name], oof=pred)
+        weights = caruana(
+            {m.key: oof[m.key] for m in members},
+            y_valid,
+            task,
+            metric=blend_metric,
+            quantile=self.config.quantile,
+        )
+        kept = []
+        for member in members:
+            member.weight = float(weights.get(member.key, 0.0))
+            if member.weight > 0:
+                kept.append(member)
+            else:
+                self._notice(
+                    f"{member.key} dropped from the ensemble: once cut to fit the size limit, "
+                    "it no longer improved the ensemble",
+                    family=member.spec.name,
+                )
+        total = sum(member.weight for member in kept)
+        for member in kept:
+            member.weight /= total
+        return sorted(kept, key=lambda m: -m.weight)
+
     def _members(self, results, weights, X, y, prep, clock, weight, stop_reason, ranked=None):
         """Final members, heaviest first, and the refit time per family. ``ranked`` is the ranking
         metric, each candidate's CV score and the ensemble's, for the notice of a dropped member."""
+        self._cut_shares = {}
         ahead = self.config.time_column is not None
         views: dict[str, pd.DataFrame] = {}
         chosen = sorted((n for n in results if weights[n] > 0), key=lambda n: -weights[n])
@@ -2396,6 +2463,15 @@ def _no_time_message(name: str, allowed: float, needed: float | None) -> str:
 
 def _mb(size: float) -> str:
     return f"{size / 2**20:.0f} MB"
+
+
+def _cumulative_sizes(spec: FamilySpec, model) -> np.ndarray:
+    """The bytes of the model's first 1, 2, ... trees (a forest) or boosting rounds (each round
+    as large as the first: one tree per class, of the same number of leaves)."""
+    if hasattr(spec, "tree_sizes"):
+        return np.cumsum(spec.tree_sizes(model))
+    first = spec.size_bytes(spec.cut(model, 1))
+    return first * np.arange(1, spec.rounds(model) + 1)
 
 
 def _refit(
