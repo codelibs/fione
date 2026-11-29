@@ -346,6 +346,11 @@ def test_hostile_names_escaped_on_the_card(setup):
                 "params": {"first": hostile, "second": hostile},
             },
             {
+                "code": "group_one_value_class",
+                "message": hostile,
+                "params": {"group": hostile, "n": 1, "classes": hostile, "condition": hostile},
+            },
+            {
                 "code": "single_row_class",
                 "message": hostile,
                 "params": {"n": 1, "classes": hostile, "condition": f"y != {hostile}"},
