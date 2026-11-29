@@ -401,6 +401,45 @@ def failure(conn, run_job, owner, project, dataset, storage, module_id, params=N
     return done
 
 
+def test_a_filter_of_a_dataset_over_the_cell_cap_returns_what_it_keeps(
+    conn, run_job, owner, project, dataset, storage, monkeypatch
+):
+    monkeypatch.setattr(registry, "MAX_OUTPUT_CELLS", 20)  # the dataset has 30 x 4 = 120 cells
+    done = run_job(submit(conn, owner, project, dataset, "rslice", {"row_conditions": "id < 25"}))
+    assert done.status is JobStatus.DONE, done.message
+    assert done.result["n_rows"] == 25
+    done = run_job(submit(conn, owner, project, dataset, "sort", {"column": "a"}))
+    assert done.status is JobStatus.DONE, done.message  # as many cells as it read
+
+
+def test_a_result_larger_than_the_cap_and_the_input_is_refused(
+    conn, run_job, admin, owner, project, dataset, storage, monkeypatch
+):
+    monkeypatch.setattr(registry, "MAX_OUTPUT_CELLS", 20)
+    upload(conn, storage, admin, "add_one", ADD_ONE)
+    done = failure(conn, run_job, owner, project, dataset, storage, "add_one")
+    assert done.message.startswith("the result has 150 cells; at most 120 cells are allowed")
+    grow = "def run(df, params, ctx):\n    df['plus'] = df['id'] + 1\n    return df"
+    upload(conn, storage, admin, "add_in_place", grow)  # the input grows with the result
+    done = failure(conn, run_job, owner, project, dataset, storage, "add_in_place")
+    assert done.message.startswith("the result has 150 cells; at most 120 cells are allowed")
+    # a second dataset does not raise the cap: only the dataset the module runs on counts
+    props = '{"other_dataset_id": {"type": "integer"}}'
+    upload(
+        conn,
+        storage,
+        admin,
+        "the_other",
+        "def run(df, params, ctx):\n    return ctx.other",
+        props=props,
+    )
+    small = add_dataset(conn, storage, project, pd.DataFrame({"y": [1, 2, 3]}), "small")
+    done = failure(
+        conn, run_job, owner, project, small, storage, "the_other", {"other_dataset_id": dataset.id}
+    )
+    assert done.message.startswith("the result has 120 cells; at most 20 cells are allowed")
+
+
 def test_a_module_error_is_a_plain_message(conn, run_job, owner, project, dataset, storage):
     done = failure(conn, run_job, owner, project, dataset, storage, "floor", {"columns": ["名前"]})
     assert done.message.startswith("columns are not numeric: ['名前']")
