@@ -1151,6 +1151,39 @@ def test_propose_does_not_warn_of_numbered_features_or_other_ranges(env):
     assert _siblings(_propose_frame(env, alone, "s2")) is None
 
 
+def _scored_essays(n=400, seed=8):
+    """Essays scored on several measures named apart, on one grid (1.0 to 5.0 in steps of 0.5)
+    and moving together, beside an input on the same grid that does not move with them."""
+    rng = np.random.default_rng(seed)
+    level = rng.normal(3, 0.6, n)
+    grid = lambda v: np.clip(np.round(v * 2) / 2, 1.0, 5.0)  # noqa: E731
+    frame = pd.DataFrame(
+        {
+            name: grid(level + rng.normal(0, 0.35, n))
+            for name in ("clarity", "structure", "spelling")
+        }
+    )
+    frame["rating_of_topic"] = grid(rng.uniform(1, 5, n))  # the same values, no relation
+    frame["text"] = [f"essay {i}" for i in range(n)]
+    return frame
+
+
+def test_propose_warns_of_other_answers_named_apart_by_their_values(env):
+    result = _propose_frame(env, _scored_essays(), "structure")
+    warning = _siblings(result)
+    assert warning is not None and warning["code"] in codes(result)
+    assert warning["params"] == {"target": "structure", "columns": "clarity, spelling"}
+    assert "clarity" not in result["config"]["ignored_columns"]  # a warning, not a choice
+
+
+def test_the_values_of_siblings_count_only_without_test_data_and_for_3_to_20_values(env):
+    frame = _scored_essays()
+    test = frame[["text"]].head(40)
+    assert _siblings(_propose_frame(env, frame, "structure", [(DatasetType.TEST, test)])) is None
+    binary = frame.assign(**{c: (frame[c] >= 3).astype(int) for c in ("clarity", "structure")})
+    assert _siblings(_propose_frame(env, binary, "structure")) is None  # two values: flags abound
+
+
 @pytest.mark.parametrize(
     ("code", "placeholders"),
     [
