@@ -542,7 +542,10 @@ models learn a score that grows with the time, and a prediction is that score: a
 longer time, and it is not a time in the target's units.
 The assistant's proposal takes `event_column` too (a column other than the target, of 0 and 1 on
 every row with at least one 1, for a target of 0 or more; `sort_metric` may then be `auto` or
-`concordance`), sets no `target_transform` and gives no skew warning then. When it is not given,
+`concordance`), sets no `target_transform` and gives no skew warning then. It also leaves out, with a
+warning, a column that gives the event away: the same 0s and 1s, or values that each come with one
+event value (the event written the other way round, as 1 for alive; the cause of the event, with
+a value for "no event"). When it is not given,
 the proposal warns that the target looks like a time when its name is one (`time`, `futime`,
 `duration`, `tenure`, `survival_time`, `time_to_failure`, ...) and a column of 0 and 1 without a
 missing value is named by a word like an event (`event`, `death`, `churn`, `failed`, ...; `status`

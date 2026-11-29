@@ -1778,6 +1778,48 @@ def test_propose_names_the_event_column_of_a_time_target_and_changes_nothing(env
     assert "survival_event" not in codes(other)
 
 
+def test_propose_leaves_out_the_columns_that_give_the_event_away(env):
+    frame = _survival_table()
+    rng = np.random.default_rng(5)
+    other_cause = rng.random(len(frame)) < 0.4
+    frame = frame.assign(
+        alive=1 - frame.death,  # the event written the other way round
+        copy=frame.death,
+        cause=np.where(frame.death == 0, "none", np.where(other_cause, "kind b", "kind a")),
+        stage=rng.integers(1, 4, len(frame)),  # an input that does not fix the event
+    )
+    ds = ingest.ingest_batches(
+        env.storage, env.conn, env.project.id, "ev_leaks", DatasetType.TRAIN, [frame]
+    )
+    args = {"dataset_id": ds.id, "target": "futime", "event_column": "death"}
+    result = call(env, "propose_training_config", args)
+    assert result["config"]["event_column"] == "death"
+    assert {"alive", "copy", "cause"} <= set(result["config"]["ignored_columns"])
+    assert "stage" not in result["config"]["ignored_columns"]
+    found = [w for w in result["warnings"] if w["code"] == "leak_event"]
+    assert {w["params"]["column"] for w in found} == {"alive", "copy", "cause"}
+    messages = {w["params"]["column"]: w["message"] for w in found}
+    assert "same values" in messages["copy"] and "one value of it" in messages["alive"]
+    assert all(w["params"]["event"] == "death" for w in found)
+    assert "leak_event" in codes(result)  # translated in both languages
+    codes_of = {s["column"]: s["code"] for s in result["ignored_suggestions"]}
+    assert codes_of["alive"] == codes_of["cause"] == "leak_event"
+    assert all(f"analysis.reason.{c}" in i18n.catalog("ja") for c in codes_of.values())
+    plain = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "futime"})
+    assert "leak_event" not in codes(plain)  # no event column: nothing to give away
+
+
+def test_an_event_column_past_the_columns_the_proposal_examines_is_checked(env, monkeypatch):
+    monkeypatch.setattr(builtin, "_PROPOSE_MAX_COLUMNS", 3)  # age, x, futime
+    frame = _survival_table().assign(alive=lambda d: 1 - d.death)
+    ds = ingest.ingest_batches(
+        env.storage, env.conn, env.project.id, "ev_wide", DatasetType.TRAIN, [frame]
+    )
+    args = {"dataset_id": ds.id, "target": "futime", "event_column": "death"}
+    result = call(env, "propose_training_config", args)
+    assert result["config"]["event_column"] == "death"
+
+
 def test_propose_refuses_an_event_column_with_missing_values_or_without_an_event(env):
     frame = _survival_table().assign(
         gaps=lambda d: d.death.astype(float).where(d.index > 5), none=0
