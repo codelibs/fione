@@ -64,7 +64,11 @@ FUNCTIONS = (
     "isnull",
     "clip",
     "days",
+    "number",
 )
+# The first number in a text: an optional sign, digits and an optional decimal part (or a decimal
+# part alone). A comma ends it, so thousands separators are not read ("1,200" is 1).
+_NUMBER_IN_TEXT = r"([-+]?(?:\d+(?:\.\d*)?|\.\d+))"
 
 
 def _glob(pattern: str):
@@ -228,6 +232,8 @@ class _Evaluator:
             return self.column(self.text(name, args))
         if name == "days":
             return self.days(args)
+        if name == "number":
+            return self.number_in_text(args)
         if name in _ROW_FUNCTIONS:
             return self.row_function(name, args, depth)
         count = {"where": 3, "clip": 3, "isnull": 1}.get(name, 2 if name in _TWO_FUNCTIONS else 1)
@@ -244,26 +250,47 @@ class _Evaluator:
             return np.where(_truth(values[0]), values[1], values[2])
         return self.finite(np.clip(values[0], values[1], values[2]))
 
-    def days(self, args: list) -> np.ndarray:
-        """The days since 1970-01-01 of the column named by the argument, with the time of day
-        as a fraction; a missing date is empty."""
+    def column_arg(self, function: str, args: list) -> str:
+        """The column a function that reads a column itself (``days``, ``number``) names: a
+        column name, or ``col("a b")``."""
         if len(args) != 1:
-            raise ModuleError("days() takes 1 argument")
+            raise ModuleError(f"{function}() takes 1 argument")
         arg = args[0]
         if isinstance(arg, ast.Call) and isinstance(arg.func, ast.Name) and arg.func.id == "col":
             label = self.text("col", arg.args)
             if label not in self.df.columns:
                 raise ModuleError(f"unknown column '{label}'")
-        elif isinstance(arg, ast.Name):
+            return label
+        if isinstance(arg, ast.Name):
             if (label := self.find(arg.id)) is None:
                 raise ModuleError(
                     f"unknown column '{arg.id}'; write a column name with spaces or symbols as"
                     f' col("{arg.id}")'
                 )
-        else:
-            raise ModuleError(
-                'days() takes a column name, such as days(ordered) or days(col("a b"))'
-            )
+            return label
+        example = "days(ordered)" if function == "days" else f"{function}(code)"
+        raise ModuleError(
+            f'{function}() takes a column name, such as {example} or {function}(col("a b"))'
+        )
+
+    def number_in_text(self, args: list) -> np.ndarray:
+        """The first number in each text value of the column named by the argument (see
+        ``_NUMBER_IN_TEXT``), empty where there is none or the value is missing; a column of
+        numbers as it is."""
+        label = self.column_arg("number", args)
+        series = self.df[label]
+        if pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(series):
+            return pd.to_numeric(series, errors="coerce").to_numpy(dtype="float64", na_value=np.nan)
+        kind = pd.api.types.infer_dtype(series, skipna=True)
+        if kind not in ("string", "empty", "mixed"):
+            raise ModuleError(f"column '{label}' holds {kind} values, not text or numbers")
+        found = series.astype("string").str.extract(_NUMBER_IN_TEXT, expand=False)
+        return pd.to_numeric(found, errors="coerce").to_numpy(dtype="float64", na_value=np.nan)
+
+    def days(self, args: list) -> np.ndarray:
+        """The days since 1970-01-01 of the column named by the argument, with the time of day
+        as a fraction; a missing date is empty."""
+        label = self.column_arg("days", args)
         if label not in self.dates:
             self.dates[label] = self.read_days(label)
         return self.dates[label]

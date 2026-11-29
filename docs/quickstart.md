@@ -461,6 +461,10 @@ An expression is built from:
   milliseconds between 2000 and 2100. The difference of two such columns is the days between them,
   and a column of other numbers is written without it. Text in another order (`7/1/2015`) is refused, since
   it could be read as two different days.
+- `number(column)` for the first number in each text value of a column (`number(seed)` is 16 for
+  `X16a`, -3.5 for `-3.5 kg`): an optional sign, digits and an optional decimal part. A comma ends
+  the number, so thousands separators are not read (`1,200` gives 1); a value without a number, or
+  a missing one, is empty, and a column of numbers is taken as it is.
 - `rowsum`, `rowmean` and `rowcount` of any number of values on one row, which skip the empty ones:
   `rowsum(a, b, c)`, or a pattern in quotes for every column whose name matches it (`*` for any
   characters, also none; it is the only wildcard), such as `rowsum("flag_*_on")`, which gives the number
