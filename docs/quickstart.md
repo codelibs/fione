@@ -456,8 +456,10 @@ An expression is built from:
   (`x` where the condition is true, `y` elsewhere).
 - `days(column)` for a column of dates, or of text written year-month-day (`2015-07-01`, with a time
   of day if you like): the days since 1970-01-01, with the time of day as a fraction, and empty
-  for a missing date. The difference of two such columns is the days between them, and a column
-  of plain numbers is written without it. Text in another order (`7/1/2015`) is refused, since
+  for a missing date. A column of whole numbers that training reads as dates is one too: dates
+  written as digits (`20150701`, `2015070113` with the hour, `20150701133000`) or Unix seconds or
+  milliseconds between 2000 and 2100. The difference of two such columns is the days between them,
+  and a column of other numbers is written without it. Text in another order (`7/1/2015`) is refused, since
   it could be read as two different days.
 - `rowsum`, `rowmean` and `rowcount` of any number of values on one row, which skip the empty ones:
   `rowsum(a, b, c)`, or a pattern in quotes for every column whose name matches it (`*` for any
