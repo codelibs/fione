@@ -22,6 +22,7 @@ import hashlib
 import importlib
 import json
 import os
+import re
 import threading
 import uuid
 from collections.abc import Callable, Sequence
@@ -37,6 +38,7 @@ CACHE_ENV = "FIONE_EMBEDDING_CACHE_DIR"
 MODEL_ENV = "FIONE_EMBEDDING_MODEL_DIR"
 CHUNK = 2048  # texts asked of a backend at a time; each chunk is written to the cache at once
 MAX_LENGTH = 8192
+LABEL = re.compile(r"[A-Za-z0-9._-]+")  # a model's label: a plain name, never a path
 
 
 class EmbeddingUnavailable(ConfigError):
@@ -61,8 +63,11 @@ class EmbeddingSpec:
     def validate(self) -> EmbeddingSpec:
         if self.backend not in BACKENDS:
             raise ConfigError(f"embedding_backend must be one of {sorted(BACKENDS)}")
-        if not isinstance(self.model, str) or not self.model.strip():
-            raise ConfigError("embedding_model must name the model (a label, not a path)")
+        if not plain_label(self.model):
+            raise ConfigError(
+                "embedding_model must name the model with letters, digits, '.', '_' and '-'"
+                " (a label, not a path)"
+            )
         layer = self.layer
         if not isinstance(layer, int | float) or isinstance(layer, bool) or not 0 < layer <= 1:
             raise ConfigError(f"embedding_layer must be above 0 and at most 1, got {layer!r}")
@@ -70,6 +75,12 @@ class EmbeddingSpec:
         if not isinstance(length, int) or isinstance(length, bool) or not 1 <= length <= MAX_LENGTH:
             raise ConfigError(f"embedding_max_length must be a whole number from 1 to {MAX_LENGTH}")
         return self
+
+
+def plain_label(label) -> bool:
+    """Whether ``label`` is a plain name (a directory under the models' directory, never a way
+    out of it)."""
+    return isinstance(label, str) and bool(LABEL.fullmatch(label)) and label not in (".", "..")
 
 
 class EmbeddingBackend(Protocol):

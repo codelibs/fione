@@ -126,6 +126,9 @@ def test_the_settings_are_checked():
     for bad in (
         {"embedding_backend": "nothing", "embedding_model": "toy"},
         {"embedding_backend": "fake", "embedding_model": " "},
+        {"embedding_backend": "fake", "embedding_model": "../models/other"},
+        {"embedding_backend": "fake", "embedding_model": ".."},
+        {"embedding_backend": "fake", "embedding_model": "/abs/model"},
         {"embedding_backend": "fake", "embedding_model": "toy", "embedding_layer": 0},
         {"embedding_backend": "fake", "embedding_model": "toy", "embedding_layer": 1.5},
         {"embedding_backend": "fake", "embedding_model": "toy", "embedding_max_length": 0},
