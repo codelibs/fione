@@ -1706,6 +1706,34 @@ def test_text_linear_words_keep_each_punctuation_mark_and_one_letter_words():
     assert chars.analyzer == "char_wb"  # the character n-grams read the text as it is
 
 
+def test_text_linear_reads_japanese_by_its_characters():
+    from fione.engine.families import TextLinear
+
+    texts = pd.Series(["iPhone5の新機能は、人々を驚かせた。ｶﾀｶﾅの記事"] * 2)
+    (words,) = TextLinear("classification", 3)._vectorizers(texts)
+    vocabulary = {w for w in words.vocabulary_ if " " not in w}
+    # Each kana or kanji is a word, and the word pairs are pairs of characters; a Latin word
+    # beside them stays whole.
+    assert {"iphone5", "の", "新", "機", "能", "人", "々", "ｶ", "記", "、", "。"} <= vocabulary
+    assert "新 機" in words.vocabulary_ and "iphone5 の" in words.vocabulary_
+    assert not any(len(w) > 1 and "の" in w and " " not in w for w in words.vocabulary_)
+
+
+def test_text_without_kana_or_kanji_is_read_as_runs_of_word_characters_and_single_marks():
+    import re
+
+    from fione.engine.families import TEXT_TOKEN
+
+    runs = r"(?u)\b\w+\b|[^\w\s]"
+    texts = [
+        "I am, a fool; 2 cats - don't ($5)!",
+        "Ünïcödé naïve café_au_lait 3.14 x²",
+        "Привет, мир",
+    ]
+    for text in texts:
+        assert re.findall(TEXT_TOKEN, text) == re.findall(runs, text)
+
+
 def test_text_linear_separates_texts_that_differ_only_in_punctuation():
     from fione.engine.families import TextLinear
     from fione.engine.prep import Prep
