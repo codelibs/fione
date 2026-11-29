@@ -328,3 +328,90 @@ def test_a_backend_another_thread_releases_is_not_used_after_it_closed(monkeypat
     for thread in threads:
         thread.join()
     assert not errors
+
+
+def test_the_torch_backend_copies_a_model_to_each_gpu_only_when_it_fits_on_each(tmp_path):
+    from fione import embedding_torch
+
+    (tmp_path / "model-1.safetensors").write_bytes(b"0" * 600)
+    (tmp_path / "model-2.safetensors").write_bytes(b"0" * 400)
+    (tmp_path / "config.json").write_text("{}")
+    weights = embedding_torch.weight_bytes(str(tmp_path))
+    assert weights == 1000
+    assert embedding_torch.copies_fit(weights, [2000, 2000])
+    assert not embedding_torch.copies_fit(weights, [2000, 1200])  # no room left on the smaller
+    assert not embedding_torch.copies_fit(weights, [2000])  # one GPU: nothing to copy to
+    assert not embedding_torch.copies_fit(0, [2000, 2000])  # weights not found: spread them
+
+
+def test_the_torch_backend_deals_batches_to_its_copies_and_puts_the_vectors_back_in_order():
+    from fione import embedding_torch
+
+    class Tokens(dict):
+        def __init__(self, texts):
+            super().__init__(texts=texts)
+
+    seen = {}
+
+    def run(model, batches):
+        seen[model] = seen.get(model, 0) + len(batches)
+        return [
+            (at, np.array([[len(t), model] for t in tokens["texts"]], float))
+            for at, tokens in batches
+        ]
+
+    backend = object.__new__(embedding_torch.TorchLMBackend)
+    backend.spec = embedding.EmbeddingSpec("torch_lm", "toy")
+    backend.tokenizer = lambda texts, **_: Tokens(texts)
+    backend.models = [0, 1]
+    backend._run = run
+    texts = ["x" * (i % 37) for i in range(200)]
+    out = backend.embed(texts)
+    assert out[:, 0].tolist() == [len(t or " ") for t in texts]
+    assert set(out[:, 1]) == {0.0, 1.0} and abs(seen[0] - seen[1]) <= 1
+    one = object.__new__(embedding_torch.TorchLMBackend)
+    one.__dict__.update(backend.__dict__, models=[0])
+    assert np.array_equal(one.embed(texts)[:, 0], out[:, 0])
+
+
+def test_the_torch_backend_spreads_a_model_whose_copies_do_not_fit_or_run_out_of_memory(
+    tmp_path,
+):
+    from types import SimpleNamespace
+
+    from fione import embedding_torch
+
+    (tmp_path / "model.safetensors").write_bytes(b"0" * 1000)
+
+    class OutOfMemory(RuntimeError):
+        pass
+
+    def backend(free, fail_on=None):
+        asked = []
+
+        class Model:
+            def __init__(self, device_map):
+                if device_map == {"": fail_on}:
+                    raise OutOfMemory
+                asked.append(device_map)
+
+            def eval(self):
+                return self
+
+        cuda = SimpleNamespace(
+            device_count=lambda: len(free),
+            mem_get_info=lambda i: (free[i], 9999),
+            OutOfMemoryError=OutOfMemory,
+            empty_cache=lambda: None,
+        )
+        made = object.__new__(embedding_torch.TorchLMBackend)
+        made.device, made._torch = "cuda", SimpleNamespace(cuda=cuda)
+        auto = SimpleNamespace(from_pretrained=lambda d, dtype, device_map, **_: Model(device_map))
+        return made._load(auto, str(tmp_path), None), asked
+
+    models, asked = backend([2000, 2000])
+    assert len(models) == 2 and asked == [{"": 0}, {"": 1}]
+    models, asked = backend([2000, 1000])  # too little free on the second
+    assert len(models) == 1 and asked == ["auto"]
+    models, asked = backend([2000, 2000], fail_on=1)  # the second copy runs out of memory
+    assert len(models) == 1 and asked == [{"": 0}, "auto"]
