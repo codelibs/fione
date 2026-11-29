@@ -1475,6 +1475,7 @@ def test_propose_hints_at_settings_that_suit_the_target(env):
     skewed = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "skewed"})
     assert any("log1p" in w["message"] for w in skewed["warnings"])
     assert "skewed_target" in codes(skewed)
+    assert skewed["config"]["target_transform"] == "none"  # a skewness of 8: a hint only
     rare = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "rare"})
     assert any("balanced" in w["message"] and "5.0%" in w["message"] for w in rare["warnings"])
     assert next(w for w in rare["warnings"] if w["code"] == "rare_class")["params"] == {
@@ -1540,6 +1541,43 @@ def test_propose_says_a_rare_class_under_a_tenth_of_a_percent_as_such(env):
     assert warning["params"] == {"share": "<0.1"}
     assert "under 0.1%" in warning["message"]
     assert "single_row_class" not in codes(found)
+
+
+def test_propose_learns_a_very_skewed_target_as_log1p_and_says_how_to_undo_it(env):
+    rng = np.random.default_rng(0)
+    frame = pd.DataFrame({"x": rng.normal(size=3000), "price": rng.lognormal(0, 2.5, 3000)})
+    ds = ingest.ingest_batches(
+        env.storage, env.conn, env.project.id, "prices", DatasetType.TRAIN, [frame]
+    )
+    found = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "price"})
+    assert found["config"]["target_transform"] == "log1p"
+    assert found["config"]["sort_metric"] == "auto"  # the ranking metric stays
+    warning = next(w for w in found["warnings"] if w["code"] == "log1p_target")
+    assert float(warning["params"]["skew"]) > 10 and "'none'" in warning["message"]
+    assert "log1p_target" in codes(found) and "skewed_target" not in codes(found)
+    raw = call(
+        env,
+        "propose_training_config",
+        {"dataset_id": ds.id, "target": "price", "target_transform": "none"},
+    )
+    assert raw["config"]["target_transform"] == "none"  # what the user names wins
+    assert "skewed_target" in codes(raw) and "log1p_target" not in codes(raw)
+    named = call(
+        env,
+        "propose_training_config",
+        {"dataset_id": ds.id, "target": "price", "target_transform": "log1p"},
+    )
+    assert named["config"]["target_transform"] == "log1p"
+    assert "skewed_target" not in codes(named)  # no hint to set what is set
+    for metric in ("rmse", "rmsle"):  # a named metric says how the user is scored
+        scored = call(
+            env,
+            "propose_training_config",
+            {"dataset_id": ds.id, "target": "price", "sort_metric": metric},
+        )
+        assert scored["config"]["target_transform"] == "none"
+        assert scored["config"]["sort_metric"] == metric
+        assert "skewed_target" in codes(scored) and "log1p_target" not in codes(scored)
 
 
 def test_a_class_is_rare_against_an_even_share_of_the_classes():
