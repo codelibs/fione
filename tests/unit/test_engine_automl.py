@@ -988,6 +988,40 @@ def test_scoring_a_member_again_at_its_whole_share_gives_its_own_predictions(mon
     assert seen and all(np.allclose(b, a) for b, a in seen.values())
 
 
+def _rated_codes(n=3000, seed=0):
+    """A binary target whose rate follows a repeated number: the target rates of its values
+    are kept as derived features (cross-fitted, so the folds see other folds' rates)."""
+    rng = np.random.default_rng(seed)
+    code = rng.integers(0, 60, n)
+    df = pd.DataFrame({"code": code, "x": rng.normal(size=n), "day": np.arange(n)})
+    return df.assign(y=(rng.random(n) < rng.random(60)[code]).astype(int))
+
+
+@pytest.mark.parametrize("config", [{}, {"time_column": "day"}])
+def test_whole_share_predictions_hold_with_target_rates_and_time_ordered_folds(monkeypatch, config):
+    members, score = AutoML._members, AutoML._score_cut_members
+    seen = {}
+
+    def marked(self, results, *args, **kw):
+        kept, secs = members(self, results, *args, **kw)
+        self._cut_shares = {m.key: 1.0 for m in kept}
+        return kept, secs
+
+    def compared(self, results, kept, oof, *args):
+        before = {name: np.array(results[name].oof, copy=True) for name in self._cut_shares}
+        out = score(self, results, kept, oof, *args)
+        seen.update({n: (b, results[n].oof) for n, b in before.items()})
+        return out
+
+    monkeypatch.setattr(AutoML, "_members", marked)
+    monkeypatch.setattr(AutoML, "_score_cut_members", compared)
+    model = _fit(_rated_codes(), families=["LightGBM"], target="y", max_models=1, **config)
+    if not config:  # (time-ordered folds search no derived features)
+        kept = [f["group"] for f in model.features if f["adopted"]]
+        assert "target rates of number values" in kept
+    assert seen and all(np.allclose(b, a) for b, a in seen.values())
+
+
 @pytest.mark.parametrize("family", ["LightGBM", "LinearBoost", "XGBoost", "CatBoost"])
 @pytest.mark.parametrize("task", ["classes", "binary", "regression"])
 def test_a_boosted_model_cut_to_its_first_rounds_predicts_as_those_rounds(family, task):
@@ -1056,6 +1090,36 @@ def test_a_boosted_member_over_the_size_limit_is_cut_to_its_first_rounds(monkeyp
     assert not any("dropped" in n for n in notes)
     proba = model.predict_proba(df).to_numpy()
     assert np.allclose(proba.sum(axis=1), 1) and np.isfinite(proba).all()
+
+
+def test_without_time_to_score_it_a_cut_member_ships_with_its_full_scores(monkeypatch):
+    """When the run has no time left to score a cut member again, it still ships cut (a
+    boosting model of fewer rounds beats none), with the weights and CV scores of the full
+    models, and a notice says so."""
+    monkeypatch.setattr(automl_module, "BAG_EXTRA", 0)
+    df = _classes(800, 4)
+    kwargs = {
+        "families": ["LightGBM"],
+        "target": "y",
+        "max_models": 1,
+        "feature_engineering": False,
+    }
+    full = _fit(df, **kwargs)
+    (whole,) = full.members[0].models
+    monkeypatch.setattr(
+        automl_module, "SIZE_CAP", int(full.members[0].spec.size_bytes(whole) * 0.6)
+    )
+    score = AutoML._score_cut_members
+    monkeypatch.setattr(
+        AutoML, "_score_cut_members", lambda self, *a: score(self, *a[:-1], Deadline(0))
+    )
+    events = []
+    model = _fit(df, events, **kwargs)
+    (member,) = model.members
+    assert member.spec.rounds(member.models[0]) < full.members[0].spec.rounds(whole)
+    assert member.weight == pytest.approx(1.0)
+    notes = [e.data["message"] for e in events if e.type == "notice"]
+    assert any("no time left to score it as cut" in n for n in notes)
 
 
 def test_a_cut_member_is_scored_as_it_ships(monkeypatch):

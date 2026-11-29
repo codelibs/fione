@@ -2266,7 +2266,14 @@ class AutoML:
             result, spec, share = results[member.key], member.spec, self._cut_shares[member.key]
             view = getattr(prep, spec.view)(X)
             pred = np.array(result.oof, copy=True)
-            for model, (_, valid) in zip(result.models, folds, strict=False):
+            if len(result.models) != len(folds):  # no fold model for each fold: none to score
+                self._notice(
+                    f"{member.key} was cut to fit the size limit and cannot be scored as cut: its "
+                    "CV scores are those of its full models",
+                    family=spec.name,
+                )
+                return members
+            for model, (_, valid) in zip(result.models, folds, strict=True):
                 if deadline.expired() or self.should_stop():
                     self._notice(
                         f"{member.key} was cut to fit the size limit, and there was no time left "
