@@ -246,6 +246,18 @@ What this release does not do, or does with a catch. Japanese summary at the end
   is named by the exact checks). They read at most 100,000 rows and stop after a second; they see no
   triple of columns, a combination with fewer than 20 rows, or a rule with noise, and add nothing
   to `ignored_columns`. A training run does not look.
+- **A number target that two number columns multiply or divide to is named, not left out.** When
+  the target varies (more than 20 values, at most half of the rows within 5% of its median), the
+  proposal and the analysis page pair the 15 number columns most correlated with it in logarithms
+  and warn that it looks like one column times the other, or one divided by the other (times a
+  fixed number, so units do not matter), when 90% or more of the rows that hold all three above 0
+  are within 5% of that, on 1,000 rows or more that differ in the three values (a price per area
+  recorded on a third of the sales is enough). Up to 3 such pairs are named; a column that is a
+  fixed multiple of the target alone (on half of those rows or more) is left to the exact checks. They read at most 50,000 rows and
+  stop after a second; they do not see a sum, a product of three columns or one with noise of 5%
+  or more, add nothing to `ignored_columns`, and name a pair that is known at prediction time
+  too (an amount as a quantity times a unit price). The analysis page notes a pair while both of
+  its columns are checked. A training run does not look.
 - **A training run names the columns the same check flags**, in a notice before the search:
   at most 5 of them, with the reason, and it never stops the run. The check runs on at most
   10,000 rows of the columns the models will read, within 5% of the time and 3 s, so on a table
@@ -365,6 +377,7 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - リークとして既定でチェックを外すのは完全なもの（予測する列と同じ列、値で答えが決まる列）だけです（行の ID の列はこれまでどおり ID としてチェックを外します）。スコアによる疑い（単独で答えをよく当てる列、並び順や欠損が答えに沿う列、相関 |r| ≥ 0.99 の列。相関の列は以前はチェックを外していました）は注意を出すだけで、チェックされたままです。
 - リークのスコアは注意であり、どちらの向きにも間違えます。強い正当な列が疑われることも、リークを見逃すこともあります。すでに 0.89〜0.95 の列がある場合は 0.99 以上だけが注意になり、値の 1% が違う答えのコピー（0.987）は報告されません。一方のクラスで常に 0 の列（もう一方の 80% だけ値がある金額など）は最大 0.90 で、報告されません。回帰のリークは約 5,000 行未満ではほとんど見逃します。101 クラス以上の目的変数にはスコアがなく、画面にもそう表示されません。200 行未満のデータセットは採点せず、3 秒で打ち切ると、採点しなかった列があることを表示します。
 - 予測する数値が、ある数値の列に、いくつかのカテゴリ列で決まる率を掛けたものに見える場合（通貨と期間で決まる率を掛けた金額など）は、提案と分析画面が注意を出します（0 より大きい数値の目的変数、カテゴリは 2〜300 種類で組み合わせごとに平均 20 行以上、カテゴリが比の変動の 90% 以上、目的変数の対数の変動の 99% 以上を説明し、カテゴリだけでは 90% 以下しか説明しない場合）。目的変数と相関の高い数値列から 15 列、最大 5 万行を 1 秒まで探し、時間で打ち切った結果は保存しません（非常に列の多い表は調べないことがあります）。差や和、ノイズが 20% 以上の率、3 列で決まる率は見つけません。列は自動では除外されず、分析画面でチェックを外すと注意が消えます。学習の実行中は調べません。
+- 予測する数値が、2 つの数値の列の積や比（の一定倍）に見える場合（面積あたりの価格に面積を掛けた価格など）は、提案と分析画面が注意を出します（値が 21 種類以上あり、中央値の 5% 以内の行が半分以下の目的変数で、3 つとも 0 より大きい行の 90% 以上が 5% 以内に収まり、その 3 つの値の組み合わせが 1,000 通り以上ある場合。単位は問いません）。目的変数と対数で相関の高い数値列から 15 列を組にし、最大 3 組を挙げます。最大 5 万行を 1 秒まで探します。どちらかの列だけで目的変数の一定倍に見える組（その行の半分以上）は挙げません。和や 3 列の積、ノイズが 5% 以上のものは見つけません。列は自動では除外されず、予測時にも分かる組（数量と単価から求めた金額など）も挙げます。分析画面では、組の両方の列がチェックされている間だけ注意を出します。学習の実行中は調べません。
 - 学習は、同じチェックで疑われた列を、探索の前の通知で挙げます（最大 5 列、理由つき）。学習は止めません。チェックは、モデルが読む列の最大 10,000 行を、時間の 5%（最大 3 秒）以内で調べます。数千列の表では、後ろの列を警告なしに調べないことがあります。ここで挙げた列は、ほぼ満点のスコアの通知では重ねて挙げません。
 - 負荷の高いマシンでは、同じ時間予算で学習できるブースティングの回数が減ります。いちばん影響を受けるのは CatBoost です。
 - API トークンに有効期限はなく、最後に使われた日時も記録しません。不要なトークンは無効にしてください。

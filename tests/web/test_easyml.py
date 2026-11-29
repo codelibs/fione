@@ -20,7 +20,7 @@ from api_helpers import ASSISTANT_OFF, add_user, connect, iris_csv, iris_frame, 
 from fione import i18n
 from fione.auth import service as auth
 from fione.auth.roles import Role
-from fione.data.profile import DerivedTarget, PairedTarget
+from fione.data.profile import DerivedTarget, PairedTarget, ProductTarget
 from fione.engine.artifact import save_model
 from fione.engine.automl import AutoML
 from fione.engine.config import TrainConfig
@@ -776,6 +776,27 @@ def test_the_pro_form_names_a_target_that_may_be_computed_from_columns(owner):
     )
 
 
+def test_the_pro_form_names_two_number_columns_whose_product_or_ratio_the_target_is(owner):
+    rng = np.random.default_rng(0)
+    n = 3000
+    frame = pd.DataFrame(
+        {
+            "area": np.exp(rng.normal(5, 0.8, n)),
+            "unit_price": np.exp(rng.normal(9, 0.5, n)),
+            "minutes": rng.integers(1, 60, n).astype(float),
+        }
+    )
+    frame["price"] = (frame.area * frame.unit_price).round()
+    page = owner[0].get(pro_form(owner, frame) + "?target=price").text
+    assert "multiplied by the number in" in page and "“unit_price”" in page and "“area”" in page
+    ratio = frame.assign(price=frame.unit_price / frame.area * 1000)
+    page = owner[0].get(pro_form(owner, ratio) + "?target=price").text
+    assert "divided by the number in" in page
+    plain = frame.assign(price=np.exp(rng.normal(9, 1, n)))
+    page = owner[0].get(pro_form(owner, plain) + "?target=price").text
+    assert "multiplied by the number in" not in page and "divided by the number in" not in page
+
+
 def test_the_derived_target_note_goes_when_its_columns_are_unchecked():
     found = types.SimpleNamespace(
         y=pd.Series(np.arange(1.0, 200.0)),
@@ -786,6 +807,7 @@ def test_the_derived_target_note_goes_when_its_columns_are_unchecked():
             leak_partial=False,
             derived=DerivedTarget("quantity", ("category", "tier"), 0.999),
             paired=None,
+            products=[],
         ),
     )
     dataset = types.SimpleNamespace(type=DatasetType.TRAIN, n_cols=5, n_rows=199)
@@ -801,6 +823,13 @@ def test_the_derived_target_note_goes_when_its_columns_are_unchecked():
     found.profile.paired = PairedTarget("decision", "decision_other", 1.0)
     assert "analysis.warn.leak_pair" in codes({"decision", "noise"})  # one of them is checked
     assert "analysis.warn.leak_pair" not in codes({"noise"})
+    found.profile.products = [
+        ProductTarget("unit_price", "area", "*", 0.95, 1500),
+        ProductTarget("mass", "volume", "/", 0.97, 1200),
+    ]
+    assert "analysis.warn.leak_product" in codes({"unit_price", "area"})
+    assert "analysis.warn.leak_product" not in codes({"area"})  # unchecking one breaks the product
+    assert "analysis.warn.leak_ratio" in codes({"mass", "volume"})
 
 
 def test_the_pro_form_run_time_follows_the_size_of_the_data(owner, monkeypatch):

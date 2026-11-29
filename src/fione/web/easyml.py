@@ -286,13 +286,17 @@ def _leak_check(request: Request, dataset: Dataset, target: str):
             found.profile.derived_cut,
             found.profile.paired,
             found.profile.paired_cut,
+            found.profile.products,
+            found.profile.products_cut,
         )
         return check, found.task
 
     entry = request.app.state.ui_leaks.get(
         (dataset.id, target),
         compute,
-        keep=lambda e: not (e[0].partial or e[0].derived_cut or e[0].paired_cut),
+        keep=lambda e: (
+            not (e[0].partial or e[0].derived_cut or e[0].paired_cut or e[0].products_cut)
+        ),
     )
     return (made[0] if made else None), entry
 
@@ -388,6 +392,11 @@ def _warnings(dataset: Dataset, found, task: str, inputs: set[str]) -> list[tupl
         out.append(
             ("warning", "analysis.warn.leak_pair", {"first": paired.first, "second": paired.second})
         )
+    for product in found.profile.products:
+        if {product.first, product.second} <= inputs:
+            code = "leak_product" if product.op == "*" else "leak_ratio"
+            params = {"first": product.first, "second": product.second}
+            out.append(("warning", f"analysis.warn.{code}", params))
     if found.profile.leak_partial:
         out.append(("info", "analysis.warn.leak_partial", {}))
     classes = class_count(found.y, task)

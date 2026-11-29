@@ -337,6 +337,7 @@ def test_the_profile_names_the_pair_of_columns_that_fix_the_target_and_a_cut_sea
     found = client.get(f"{url}?target=match", headers=owner).json()
     assert found["paired"]["first"] == "decision" and found["paired"]["second"] == "decision_other"
     assert found["paired_cut"] is False
+    assert found["products"] == [] and found["products_cut"] is False
     assert client.get(url, headers=owner).json()["paired"] is None  # no target, no check
     calls = []
     real = routes_datasets.leak_check
@@ -350,6 +351,35 @@ def test_the_profile_names_the_pair_of_columns_that_fix_the_target_and_a_cut_sea
     for _ in range(2):
         cut = client.get(f"{url}?target=decision", headers=owner).json()
         assert cut["paired_cut"] is True and cut["paired"] is None
+    assert len(calls) == 2  # cut: checked again
+
+
+def test_the_profile_names_the_number_columns_whose_product_the_target_is(
+    client, owner, project, monkeypatch
+):
+    rng = np.random.default_rng(0)
+    n = 3000
+    frame = pd.DataFrame(
+        {"area": np.exp(rng.normal(5, 0.8, n)), "unit": np.exp(rng.normal(9, 0.5, n))}
+    )
+    frame["price"] = (frame.area * frame.unit).round()
+    dataset = upload(client, project, frame.to_csv(index=False).encode(), headers=owner).json()
+    url = f"{base(project)}/{dataset['id']}/profile?target=price"
+    (found,) = client.get(url, headers=owner).json()["products"]
+    assert {found["first"], found["second"]} == {"area", "unit"} and found["op"] == "*"
+    calls = []
+    real = routes_datasets.leak_check
+
+    def spy(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(routes_datasets, "leak_check", spy)
+    monkeypatch.setattr(profile_module, "_PRODUCT_SECS", -1.0)
+    cut_url = f"{base(project)}/{dataset['id']}/profile?target=area"
+    for _ in range(2):
+        cut = client.get(cut_url, headers=owner).json()
+        assert cut["products_cut"] is True and cut["products"] == []
     assert len(calls) == 2  # cut: checked again
 
 

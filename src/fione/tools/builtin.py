@@ -1429,6 +1429,8 @@ def propose(
             derived_cut=check.derived_cut,
             paired=check.paired,
             paired_cut=check.paired_cut,
+            products=check.products,
+            products_cut=check.products_cut,
         )
     # the whole target column (one column) decides the task, not a sample
     y = ingest.read_dataset(storage, dataset, [target])[target]
@@ -2044,6 +2046,19 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
                 f"the target looks fixed by the columns '{first}' and '{second}' together (each "
                 "combination of their values has one target value). If the rows to predict will "
                 "not have them, add them to ignored_columns",
+                first=first,
+                second=second,
+            )
+        )
+    for product in profile.products:
+        first, second = clean_text(product.first), clean_text(product.second)
+        how = "multiplied by" if product.op == "*" else "divided by"
+        warnings.append(
+            _warning(
+                "leak_product" if product.op == "*" else "leak_ratio",
+                f"the target looks like the number column '{first}' {how} the number column "
+                f"'{second}' (times a fixed number) on the rows that have both. If the rows to "
+                "predict will not have them, add them to ignored_columns",
                 first=first,
                 second=second,
             )
