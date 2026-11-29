@@ -250,7 +250,10 @@ sales gets its stores' columns). A link on the column to predict itself is left 
 holds a row for each class would hand the answer to the join. A dataset that a Join job made takes the
 place of the datasets it was made from: the next proposal starts from it and leaves out the
 datasets already joined into it, so tables are joined one after another; when every link a join
-can follow is joined (or the joined dataset is past the 8 datasets the search reads), it says so. A pair of datasets the person names is proposed with
+can follow is joined (or the joined dataset is past the 8 datasets the search reads), it says so. A dataset that a module made
+from another with the same rows and all of its columns (a column added with Calc, say) takes that
+dataset's place too (and takes no place among the 8 the search reads), so the join brings what
+was added. A pair of datasets the person names is proposed with
 `propose_join`. The same first join needs no assistant: the **Propose a join** button of the project's
 dashboard and **Datasets** page proposes it for the column chosen there (see
 [Joining datasets](quickstart.md#joining-datasets)), and MCP clients call `propose_first_join`.

@@ -2844,12 +2844,13 @@ def _asked_links(
 
 
 def _project_links(
-    ctx: ToolContext, project_id: str
+    ctx: ToolContext, project_id: str, skip: set[int] = frozenset()
 ) -> tuple[list[dict], list[Dataset], list[Dataset], bool, bool]:
     """The links to show for a project, ranked, with the datasets examined and all of them, and
-    whether any was sampled and whether the time ran out."""
+    whether any was sampled and whether the time ran out. The datasets in ``skip`` are not
+    examined and take no place among the ``_LINK_DATASETS`` read."""
     every = projects.list_datasets(ctx.conn, project_id)
-    datasets = every[:_LINK_DATASETS]
+    datasets = [d for d in every if d.id not in skip][:_LINK_DATASETS]
     # a column stored as a float cannot be a key (the file's types are in the schema)
     usable = {
         d.id: {clean_text(n).lower(): n for n, kind in d.schema if kind not in _FLOAT_TYPES}
@@ -3156,14 +3157,23 @@ def _base_columns(link: dict, base: int) -> tuple[str, str]:
     return column_other, column_base
 
 
-def _joined_into(ctx: ToolContext, dataset_id: int) -> set[int]:
+def _joined_into(
+    ctx: ToolContext, dataset_id: int, by_id: dict[int, Dataset] | None = None
+) -> set[int]:
     """The datasets that Join jobs joined into the dataset: the base each started from and the
-    dataset it added, and theirs in turn."""
+    dataset it added, and theirs in turn; through a dataset a module made fuller (``_source``,
+    with ``by_id``), the dataset it was made from and what was joined into that."""
     joined: set[int] = set()
     waiting = [dataset_id]
     while waiting:
-        job = store.join_of(ctx.conn, waiting.pop())
+        current = waiting.pop()
+        job = store.join_of(ctx.conn, current)
         if job is None:
+            made = by_id.get(current) if by_id else None
+            source = _source(ctx, made, by_id) if made is not None else None
+            if source is not None and source.id not in joined and source.id != dataset_id:
+                joined.add(source.id)
+                waiting.append(source.id)
             continue
         for found in (job.payload["dataset_id"], job.payload["params"]["other_dataset_id"]):
             if found not in joined and found != dataset_id:
@@ -3172,8 +3182,37 @@ def _joined_into(ctx: ToolContext, dataset_id: int) -> set[int]:
     return joined
 
 
+def _source(ctx: ToolContext, dataset: Dataset, by_id: dict[int, Dataset]) -> Dataset | None:
+    """The dataset that module jobs made ``dataset`` from, through any made in between and since
+    deleted, when ``dataset`` holds its rows and every one of its columns (a column added with
+    Calc, lags, ...) and is of its type; else None."""
+    found, seen = store.made_from(ctx.conn, dataset.id), set()
+    while found is not None and found not in by_id and found not in seen:
+        seen.add(found)
+        found = store.made_from(ctx.conn, found)
+    source = by_id.get(found)
+    if (
+        source is not None
+        and source.type == dataset.type
+        and source.n_rows == dataset.n_rows
+        and {n for n, _ in source.schema} <= {n for n, _ in dataset.schema}
+    ):
+        return source
+    return None
+
+
+def _enriched(ctx: ToolContext, every: list[Dataset]) -> set[int]:
+    """The datasets of ``every`` that a module job made a fuller one from (``_source``): a join
+    takes that one in their place, so what the user added is not left behind."""
+    by_id = {d.id: d for d in every}
+    return {source.id for d in every if (source := _source(ctx, d, by_id)) is not None}
+
+
 def _first_join(
-    links: list[dict], holders: set[int], target: str, joined: dict[int, set[int]]
+    links: list[dict],
+    holders: set[int],
+    target: str,
+    joined: dict[int, set[int]],
 ) -> tuple[dict, int] | None:
     """The best link of a dataset in ``holders`` (those with the column to predict) that a join
     can follow, and the base: the dataset of ``holders`` it links. A link where both sides
@@ -3196,7 +3235,6 @@ def _first_join(
 def _propose_first_join(ctx: ToolContext, args: dict) -> dict:
     project_id = args["project_id"]
     _authorize(ctx, project_id)
-    links, datasets, every, *_ = _project_links(ctx, project_id)
     if not args.get("target"):
         raise ToolError(
             "the first join depends on the column to predict: ask the user which column it is, "
@@ -3204,20 +3242,30 @@ def _propose_first_join(ctx: ToolContext, args: dict) -> dict:
             code="no_target",
         )
     wanted = args["target"].lower()
-    holders = {d.id for d in datasets if any(n.lower() == wanted for n, _ in d.schema)}
-    if not holders:
+    # A dataset a module made fuller (a column added with Calc) takes the place of the one it
+    # was made from, unless no link a join can follow starts from it: then the search runs again
+    # on the datasets as they are.
+    replaced = _enriched(ctx, projects.list_datasets(ctx.conn, project_id))
+    for skip in (replaced, frozenset()) if replaced else (frozenset(),):
+        links, datasets, every, *_ = _project_links(ctx, project_id, skip)
+        holders = {d.id for d in datasets if any(n.lower() == wanted for n, _ in d.schema)}
+        # A dataset a join made takes the place of the datasets it was made from: the next join
+        # starts from it and does not add them again. Every dataset with the column counts, so a
+        # joined dataset past those the search reads still keeps its base from being joined
+        # again.
+        made = {d.id for d in every if any(n.lower() == wanted for n, _ in d.schema)}
+        by_id = {d.id: d for d in every}
+        joined = {d: _joined_into(ctx, d, by_id) for d in made}
+        holders -= {d for each in made for d in joined[each]}
+        chosen = _first_join(links, holders, wanted, joined) if holders else None
+        if chosen is not None:
+            break
+    if not made:
         raise ToolError(
             f"no dataset of the project has a column named {args['target']!r}",
             code="no_target_column",
         )
-    # A dataset a join made takes the place of the datasets it was made from: the next join
-    # starts from it and does not add them again. Every dataset with the column counts, so a
-    # joined dataset past those the search reads still keeps its base from being joined again.
-    made = {d.id for d in every if any(n.lower() == wanted for n, _ in d.schema)}
-    joined = {d: _joined_into(ctx, d) for d in made}
-    holders -= {d for each in made for d in joined[each]}
-    chosen = _first_join(links, holders, wanted, joined)
-    if chosen is None and any(joined.values()):
+    if chosen is None and any(store.join_of(ctx.conn, d) for d in made):
         raise ToolError(
             "the links that a join can follow from the datasets with that column are joined "
             "already; train on the joined dataset, or add another table with propose_join, "
