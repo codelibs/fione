@@ -1,4 +1,5 @@
 import json
+import pickle
 import time
 
 import joblib
@@ -6,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from sklearn.datasets import load_breast_cancer, load_iris, make_classification, make_friedman1
-from sklearn.metrics import r2_score, roc_auc_score
+from sklearn.metrics import log_loss, r2_score, roc_auc_score
 from sklearn.model_selection import train_test_split
 
 from fione.data import frames
@@ -954,6 +955,201 @@ def test_the_fold_models_the_members_were_cut_from_stay_whole(monkeypatch):
     assert len(member.models) == 5 and all(len(m.estimators_) < 100 for m in member.models)
     folds = model.cv_models["ExtraTrees"]
     assert all(len(m.estimators_) == m.n_estimators == 100 for m in folds)  # as scored in CV
+
+
+def _classes(n=1500, k=6, seed=0):
+    X, y = make_classification(n, 8, n_informative=6, n_classes=k, random_state=seed)
+    df = pd.DataFrame(X, columns=[f"x{i}" for i in range(8)])
+    df["y"] = [f"c{v}" for v in y]
+    return df
+
+
+@pytest.mark.parametrize("family", ["LightGBM", "LinearBoost", "XGBoost", "CatBoost", "ExtraTrees"])
+def test_scoring_a_member_again_at_its_whole_share_gives_its_own_predictions(monkeypatch, family):
+    """The OOF predictions made again from the fold models are the search's own: a member
+    marked as cut at its whole share gets the same predictions back."""
+    members, score = AutoML._members, AutoML._score_cut_members
+    seen = {}
+
+    def marked(self, results, *args, **kw):
+        kept, secs = members(self, results, *args, **kw)
+        self._cut_shares = {m.key: 1.0 for m in kept}
+        return kept, secs
+
+    def compared(self, results, kept, oof, *args):
+        before = {name: np.array(results[name].oof, copy=True) for name in self._cut_shares}
+        out = score(self, results, kept, oof, *args)
+        seen.update({n: (b, results[n].oof) for n, b in before.items()})
+        return out
+
+    monkeypatch.setattr(AutoML, "_members", marked)
+    monkeypatch.setattr(AutoML, "_score_cut_members", compared)
+    _fit(_classes(800, 4), families=[family], target="y", max_models=1)  # derived features on
+    assert seen and all(np.allclose(b, a) for b, a in seen.values())
+
+
+def _rated_codes(n=3000, seed=0):
+    """A binary target whose rate follows a repeated number: the target rates of its values
+    are kept as derived features (cross-fitted, so the folds see other folds' rates)."""
+    rng = np.random.default_rng(seed)
+    code = rng.integers(0, 60, n)
+    df = pd.DataFrame({"code": code, "x": rng.normal(size=n), "day": np.arange(n)})
+    return df.assign(y=(rng.random(n) < rng.random(60)[code]).astype(int))
+
+
+@pytest.mark.parametrize("config", [{}, {"time_column": "day"}])
+def test_whole_share_predictions_hold_with_target_rates_and_time_ordered_folds(monkeypatch, config):
+    members, score = AutoML._members, AutoML._score_cut_members
+    seen = {}
+
+    def marked(self, results, *args, **kw):
+        kept, secs = members(self, results, *args, **kw)
+        self._cut_shares = {m.key: 1.0 for m in kept}
+        return kept, secs
+
+    def compared(self, results, kept, oof, *args):
+        before = {name: np.array(results[name].oof, copy=True) for name in self._cut_shares}
+        out = score(self, results, kept, oof, *args)
+        seen.update({n: (b, results[n].oof) for n, b in before.items()})
+        return out
+
+    monkeypatch.setattr(AutoML, "_members", marked)
+    monkeypatch.setattr(AutoML, "_score_cut_members", compared)
+    model = _fit(_rated_codes(), families=["LightGBM"], target="y", max_models=1, **config)
+    if not config:  # (time-ordered folds search no derived features)
+        kept = [f["group"] for f in model.features if f["adopted"]]
+        assert "target rates of number values" in kept
+    assert seen and all(np.allclose(b, a) for b, a in seen.values())
+
+
+@pytest.mark.parametrize("family", ["LightGBM", "LinearBoost", "XGBoost", "CatBoost"])
+@pytest.mark.parametrize("task", ["classes", "binary", "regression"])
+def test_a_boosted_model_cut_to_its_first_rounds_predicts_as_those_rounds(family, task):
+    df = {"classes": _classes(600, 4), "binary": _binary(), "regression": _friedman(600)}[task]
+    model = _fit(df, families=[family], target="y", max_models=1, feature_engineering=False)
+    (member,) = model.members
+    spec, (whole,) = member.spec, member.models
+    view = getattr(model.prep, spec.view)(df.drop(columns="y"))
+    rounds = spec.rounds(whole)
+    keep = max(1, rounds // 2)
+    cut = spec.cut(whole, keep)
+    assert spec.rounds(cut) == keep and spec.rounds(whole) == rounds  # the whole one unchanged
+    assert spec.size_bytes(cut) < spec.size_bytes(whole)
+    again = pickle.loads(pickle.dumps(cut))  # as the artifact keeps it
+    expected = _first_rounds(spec, whole, keep, view)
+    assert np.allclose(spec.predict(cut, view), expected)
+    assert np.allclose(spec.predict(again, view), expected)
+
+
+def _friedman(n=1500):
+    X, y = make_friedman1(n, noise=1.0, random_state=0)
+    return pd.DataFrame(X, columns=[f"x{i}" for i in range(X.shape[1])]).assign(y=y)
+
+
+def _first_rounds(spec, model, keep, view):
+    """What ``model`` predicts with its first ``keep`` rounds, asked of the library itself."""
+    if spec.name == "LinearBoost":
+        base = spec.predict(spec.cut(model, keep), view)  # checked through the inner booster:
+        inner = model.booster.predict(view, raw_score=True, num_iteration=keep)
+        cut_inner = spec.cut(model, keep).booster.predict(view, raw_score=True)
+        assert np.allclose(inner, cut_inner)
+        return base
+    if spec.name == "LightGBM":
+        options = {"num_iteration": keep}
+    elif spec.name == "XGBoost":
+        options = {"iteration_range": (0, keep)}
+    else:
+        options = {"ntree_end": keep}
+    if spec.classification:
+        return model.predict_proba(view, **options)
+    return model.predict(view, **options)
+
+
+def test_a_boosted_member_over_the_size_limit_is_cut_to_its_first_rounds(monkeypatch):
+    monkeypatch.setattr(automl_module, "BAG_EXTRA", 0)
+    df = _classes(800, 4)
+    kwargs = {
+        "families": ["LightGBM"],
+        "target": "y",
+        "max_models": 1,
+        "feature_engineering": False,
+    }
+    (full,) = _fit(df, **kwargs).members
+    (whole,) = full.models
+    size, rounds = full.spec.size_bytes(whole), full.spec.rounds(whole)
+    monkeypatch.setattr(automl_module, "SIZE_CAP", int(size * 0.6))
+    events = []
+    model = _fit(df, events, **kwargs)
+    (member,) = model.members
+    (cut,) = member.models
+    k = member.spec.rounds(cut)
+    assert rounds * 0.4 < k < rounds * 0.6 + 1
+    assert member.spec.size_bytes(cut) <= automl_module.SIZE_CAP
+    notes = [e.data["message"] for e in events if e.type == "notice"]
+    assert any(n.startswith(f"LightGBM was cut to {k} of {rounds} rounds to fit") for n in notes)
+    assert not any("dropped" in n for n in notes)
+    proba = model.predict_proba(df).to_numpy()
+    assert np.allclose(proba.sum(axis=1), 1) and np.isfinite(proba).all()
+
+
+def test_without_time_to_score_it_a_cut_member_ships_with_its_full_scores(monkeypatch):
+    """When the run has no time left to score a cut member again, it still ships cut (a
+    boosting model of fewer rounds beats none), with the weights and CV scores of the full
+    models, and a notice says so."""
+    monkeypatch.setattr(automl_module, "BAG_EXTRA", 0)
+    df = _classes(800, 4)
+    kwargs = {
+        "families": ["LightGBM"],
+        "target": "y",
+        "max_models": 1,
+        "feature_engineering": False,
+    }
+    full = _fit(df, **kwargs)
+    (whole,) = full.members[0].models
+    monkeypatch.setattr(
+        automl_module, "SIZE_CAP", int(full.members[0].spec.size_bytes(whole) * 0.6)
+    )
+    score = AutoML._score_cut_members
+    monkeypatch.setattr(
+        AutoML, "_score_cut_members", lambda self, *a: score(self, *a[:-1], Deadline(0))
+    )
+    events = []
+    model = _fit(df, events, **kwargs)
+    (member,) = model.members
+    assert member.spec.rounds(member.models[0]) < full.members[0].spec.rounds(whole)
+    assert member.weight == pytest.approx(1.0)
+    notes = [e.data["message"] for e in events if e.type == "notice"]
+    assert any("no time left to score it as cut" in n for n in notes)
+
+
+def test_a_cut_member_is_scored_as_it_ships(monkeypatch):
+    """With a cap that leaves a fifth of the rounds, the CV scores are those of fold models of a
+    fifth of their rounds: worse than the full model's, as the holdout of the cut model is."""
+    monkeypatch.setattr(automl_module, "BAG_EXTRA", 0)
+    df = _classes(1600, 4)
+    train, hold = df.iloc[:1200], df.iloc[1200:]
+    kwargs = {
+        "families": ["LightGBM"],
+        "target": "y",
+        "max_models": 1,
+        "sort_metric": "logloss",
+        "feature_engineering": False,
+    }
+    full = _fit(train, **kwargs)
+    (whole,) = full.members[0].models
+    monkeypatch.setattr(
+        automl_module, "SIZE_CAP", int(full.members[0].spec.size_bytes(whole) * 0.21)
+    )
+    cut = _fit(train, **kwargs)
+
+    def loss(model):
+        proba = model.predict_proba(hold.drop(columns="y"))
+        return log_loss(hold["y"], proba.to_numpy(), labels=list(proba.columns))
+
+    assert cut.metrics["logloss"] > full.metrics["logloss"]
+    assert loss(cut) > loss(full)
+    row = cut.leaderboard.set_index("family").loc["LightGBM"]
+    assert row["cv_score"] == pytest.approx(cut.metrics["logloss"])
 
 
 def test_a_forest_already_cut_is_dropped_rather_than_cut_again(monkeypatch):
