@@ -1016,7 +1016,11 @@ TEXT_CHARS = 100_000  # character n-grams kept per text column in TextLinearChar
 # punctuation mark or symbol alone. Commas, semicolons, dashes, quotes and one-letter words tell
 # how a sentence is written (the author of a line, a shouting tweet); sklearn's own pattern
 # (``(?u)\b\w\w+\b``) drops them. An apostrophe splits a word ("don't" is "don", "'", "t").
-TEXT_TOKEN = r"(?u)\b\w+\b|[^\w\s]"
+# Japanese and Chinese are written without spaces: a run of them would be one "word" up to the
+# next punctuation mark (a whole clause, seen in one text only), so each kana or kanji is a word
+# of its own, and the word pairs are pairs of characters.
+_CJK = "\u3005-\u3007\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f"
+TEXT_TOKEN = rf"(?u)[{_CJK}]|[^\W{_CJK}]+|[^\w\s]"
 TEXT_CHAR_BUDGET = 5_000_000  # characters of text above which TextLinearChar is not tried
 # Mean characters per space-separated token above which a column counts as written without
 # spaces: a sentence is then one "word" and the character n-grams are far too many.
