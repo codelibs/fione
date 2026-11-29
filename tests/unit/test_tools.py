@@ -618,6 +618,28 @@ def test_describe_dataset_reports_a_partial_leak_check(env, scored, monkeypatch)
     assert result["leak_check_partial"] is True
 
 
+def test_propose_leaves_out_a_column_of_hashes_as_an_id(env):
+    import hashlib
+
+    hashes = [hashlib.md5(str(i).encode()).hexdigest() for i in range(1000)]
+    rng = np.random.default_rng(0)
+    frame = pd.DataFrame(
+        {
+            "purchase": hashes[:950] + hashes[:50],  # a few on two rows
+            "x": rng.normal(size=1000),
+            "y": rng.normal(size=1000),
+        }
+    )
+    ds = ingest.ingest_batches(
+        env.storage, env.conn, env.project.id, "purchases", DatasetType.TRAIN, [frame]
+    )
+    result = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "y"})
+    assert "purchase" in result["config"]["ignored_columns"]
+    assert {"column": "purchase", "reason": "id column", "code": "id"} in result[
+        "ignored_suggestions"
+    ]
+
+
 def test_proposal_does_not_suggest_ignoring_score_suspects(env, scored):
     result = call(env, "propose_training_config", {"dataset_id": scored.id, "target": "label"})
     suggested = {s["column"] for s in result["ignored_suggestions"]}
