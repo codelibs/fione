@@ -925,7 +925,8 @@ _op(
                 " == != < <= > >= & | ~ (give 1 or 0); abs sqrt log log1p exp floor sin cos"
                 " radians min2 max2 mod2 atan2 clip isnull where(cond, x, y); rowsum rowmean"
                 ' rowcount of values and quoted patterns ("flag_*"); days(date column) for the'
-                " days since 1970-01-01; nan. An infinite result is empty."
+                " days since 1970-01-01; number(text column) for the first number in the text;"
+                " nan. An infinite result is empty."
             ),
         },
     },

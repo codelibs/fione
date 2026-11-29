@@ -2716,6 +2716,38 @@ def test_calc_days_reads_whole_numbers_that_training_reads_as_dates():
     assert (hours_ahead - np.floor(days_of(stamps[:2]) * 24 + 0.5)).tolist() == [3, 3]
 
 
+def test_calc_number_reads_the_first_number_in_a_text():
+    df = pd.DataFrame(
+        {
+            "seed": ["W01", "X16a", "Y11b", None, "Z08"],
+            "other": ["X16b", "W01", "Z04", "Y02", None],
+            "text": ["-3.5 kg", "1,200", "no digits", ".5 left", "v2.0.1"],
+            "n": [1.5, np.nan, 3.0, 4.0, 5.0],
+            "a b": ["#7", "8th", "+9", "x", ""],
+            "d": pd.to_datetime(["2020-01-01"] * 5),
+        }
+    )
+    np.testing.assert_allclose(calc("number(seed)", df), [1, 16, 11, np.nan, 8])
+    # the sign and the decimal point belong to the number, a comma ends it (no thousands)
+    np.testing.assert_allclose(calc("number(text)", df), [-3.5, 1, np.nan, 0.5, 2.0])
+    np.testing.assert_allclose(calc("number(n)", df), [1.5, np.nan, 3, 4, 5])  # as it is
+    np.testing.assert_allclose(calc('number(col("a b"))', df), [7, 8, 9, np.nan, np.nan])
+    np.testing.assert_allclose(
+        calc("number(seed) - number(other)", df), [-15, 15, 7, np.nan, np.nan]
+    )
+    with pytest.raises(ModuleError, match="column 'd' holds"):
+        calc("number(d)", df)
+    for text, message in (
+        ("number(1)", "takes a column name"),
+        ('number("seed")', "takes a column name"),
+        ("number()", "takes 1 argument"),
+        ("number(seed, other)", "takes 1 argument"),
+        ("number(nope)", "unknown column 'nope'"),
+    ):
+        with pytest.raises(ModuleError, match=message):
+            calc(text, df)
+
+
 def test_calc_days_refuses_what_is_not_a_date_and_leaves_numbers_as_they_are():
     df = pd.DataFrame(
         {
