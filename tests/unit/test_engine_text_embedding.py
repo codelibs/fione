@@ -278,6 +278,11 @@ def test_the_torch_backend_finds_each_model_in_a_directory_of_models(monkeypatch
         tmp_path / "small"
     )
     assert embedding_torch.model_directory(EmbeddingSpec("torch_lm", "big")) == str(tmp_path)
+    (tmp_path.parent / "outside").mkdir(exist_ok=True)
+    (tmp_path.parent / "outside" / "config.json").write_text("{}")
+    for label in ("../outside", "..", str(tmp_path.parent / "outside")):
+        with pytest.raises(embedding.EmbeddingUnavailable, match="plain name"):
+            embedding_torch.model_directory(EmbeddingSpec("torch_lm", label))
 
 
 def test_an_extra_model_without_a_label_is_a_config_error_that_names_the_entry():

@@ -11,17 +11,20 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from fione.engine.embedding import MODEL_ENV, EmbeddingSpec, EmbeddingUnavailable
+from fione.engine.embedding import MODEL_ENV, EmbeddingSpec, EmbeddingUnavailable, plain_label
 
 BATCH = 16
 
 
 def model_directory(spec: EmbeddingSpec) -> str:
     """``FIONE_EMBEDDING_MODEL_DIR`` itself, or its subdirectory named like the model's label when
-    that holds a model (so that several models can sit side by side)."""
+    that holds a model (so that several models can sit side by side). The label is a plain name,
+    so the model read is always one in that directory."""
     base = os.environ.get(MODEL_ENV)
     if not base:
         raise EmbeddingUnavailable(f"set {MODEL_ENV} to the directory of the model")
+    if not plain_label(spec.model):
+        raise EmbeddingUnavailable("the model's label must be a plain name, not a path")
     sub = os.path.join(base, spec.model)
     return sub if os.path.isfile(os.path.join(sub, "config.json")) else base
 
@@ -64,12 +67,18 @@ class TorchLMBackend:
         another device, or where ``accelerate`` is missing, all on the one device."""
         if self.device == "cuda":
             try:
-                model = auto_model.from_pretrained(directory, dtype=dtype, device_map="auto")
+                model = auto_model.from_pretrained(
+                    directory, dtype=dtype, device_map="auto", use_safetensors=True
+                )
                 self.device = model.device
                 return model.eval()
             except (ImportError, ValueError):
                 pass
-        return auto_model.from_pretrained(directory, dtype=dtype).to(self.device).eval()
+        return (
+            auto_model.from_pretrained(directory, dtype=dtype, use_safetensors=True)
+            .to(self.device)
+            .eval()
+        )
 
     def close(self) -> None:
         """Free the model's memory (on the GPU too)."""
