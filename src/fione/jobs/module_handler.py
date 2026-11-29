@@ -213,8 +213,9 @@ def module(ctx: JobContext) -> None:
             if ctx.should_stop():
                 return
             try:
+                read = frame.size  # the main input, not other; before a module can grow it
                 output = _run(mod, frame, params, ModuleContext(other, state))
-                result = validate_output(output.df)
+                result = validate_output(output.df, read)
                 state_bytes = _encode_state(mod, output)
             except ModuleError as e:
                 raise JobUserError(str(e)) from e

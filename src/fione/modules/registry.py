@@ -18,8 +18,9 @@ from fione.projects.ingest import unique_names
 
 MODULE_ID = re.compile(r"[a-z][a-z0-9_]{0,39}")
 KINDS = ("frame", "train", "predict")
-# The most cells (rows times columns) a module may return: a memory ceiling (about 1.2 GB of
-# float64), checked before a result is built where its size can be estimated.
+# The most cells (rows times columns) a module may return, unless the dataset it ran on has more: a
+# memory ceiling (about 1.2 GB of float64), checked before a result is built where its size can be
+# estimated.
 MAX_OUTPUT_CELLS = 150_000_000
 # A predict module only accepts a state made by its train module.
 TRAIN_FOR = {
@@ -122,19 +123,22 @@ def redact(text: str) -> str:
     return _PATH.sub("<path>", text)
 
 
-def check_cells(rows: int, columns: int) -> None:
-    """``ModuleError`` if a result of ``rows`` x ``columns`` would be over the cell cap."""
-    cells = rows * columns
-    if cells > MAX_OUTPUT_CELLS:
+def check_cells(rows: int, columns: int, read: int = 0) -> None:
+    """``ModuleError`` if a result of ``rows`` x ``columns`` would be over the cell cap: the
+    larger of ``MAX_OUTPUT_CELLS`` and ``read``, the cells of the input already in memory (a
+    filter of a larger dataset returns no more than it read)."""
+    cells, allowed = rows * columns, max(MAX_OUTPUT_CELLS, read)
+    if cells > allowed:
         raise ModuleError(
-            f"the result has {cells} cells; at most {MAX_OUTPUT_CELLS} cells are allowed."
+            f"the result has {cells} cells; at most {allowed} cells are allowed."
             " Keep fewer columns first (for example with the Slice columns module) or use fewer"
             " rows"
         )
 
 
-def validate_output(df) -> pd.DataFrame:
-    """The module's result, checked and with its column names normalized like an import's."""
+def validate_output(df, read: int = 0) -> pd.DataFrame:
+    """The module's result, checked (its cells against ``check_cells`` with ``read``, the cells of
+    the dataset it ran on) and with its column names normalized like an import's."""
     if not isinstance(df, pd.DataFrame):
         raise ModuleError(f"the module must return a DataFrame, not {type(df).__name__}")
     names = list(df.columns)
@@ -145,7 +149,7 @@ def validate_output(df) -> pd.DataFrame:
     duplicates = sorted({n for n in names if names.count(n) > 1})
     if duplicates:
         raise ModuleError(f"duplicate column names: {duplicates}")
-    check_cells(len(df), len(names))
+    check_cells(len(df), len(names), read)
     return df.set_axis(unique_names(names), axis=1)
 
 
