@@ -102,6 +102,18 @@ def join_of(conn: sqlite3.Connection, dataset_id: int) -> Job | None:
     return None if row is None else _job(row)
 
 
+def made_from(conn: sqlite3.Connection, dataset_id: int) -> int | None:
+    """The dataset a finished module job made the dataset from (its input), or None for a
+    dataset no module made."""
+    row = conn.execute(
+        "SELECT json_extract(payload_json, '$.dataset_id') FROM jobs WHERE kind = 'module'"
+        " AND status = 'done' AND json_extract(result_json, '$.dataset_id') = ?"
+        " ORDER BY id DESC LIMIT 1",
+        (dataset_id,),
+    ).fetchone()
+    return None if row is None or row[0] is None else int(row[0])
+
+
 def list_jobs(
     conn: sqlite3.Connection,
     project_id: str | None,

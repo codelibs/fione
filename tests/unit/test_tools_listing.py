@@ -924,6 +924,94 @@ def test_propose_first_join_goes_on_from_the_joined_dataset(env):
     assert found["config"]["key"] == "customer_id" and found["config"]["other_key"] == "id"
 
 
+def _made(env, module_id, source_id, frame, name, kind=DatasetType.TRAIN):
+    """The dataset a done module job made from ``source_id``, holding ``frame``."""
+    made = ingest.ingest_batches(env.storage, env.conn, env.b.id, name, kind, [frame])
+    payload = {"module_id": module_id, "dataset_id": source_id, "params": {}}
+    job = store.enqueue(env.conn, "module", env.b.id, env.users.owner.id, payload)
+    assert store.claim_job(env.conn, job.id, "token")
+    store.finish_job(env.conn, job.id, JobStatus.DONE, result={"dataset_id": made.id})
+    return made.id
+
+
+def _cases(env):
+    cases = pd.DataFrame({"case_id": range(60), "kind": ["a", "b", "c"] * 20})
+    steps = pd.DataFrame(
+        {"case_id": [i % 60 for i in range(600)], "level": [i / 600 for i in range(600)]}
+    )
+    return cases, steps, _ingest(env, env.b, cases=cases, steps=steps)
+
+
+def test_propose_first_join_takes_the_dataset_a_module_added_columns_to(env):
+    cases, steps, by_name = _cases(env)
+    found = call(env, "propose_first_join", {"project_id": env.b.id, "target": "kind"})
+    assert found["config"]["other_dataset_id"] == by_name["steps"]
+    # a column added with Calc, then another: the join takes the last, with both
+    double = _made(env, "calc", by_name["steps"], steps.assign(d=steps.level * 2), "double")
+    both = steps.assign(d=steps.level * 2, t=steps.level * 3)
+    triple = _made(env, "calc", double, both, "triple")
+    found = call(env, "propose_first_join", {"project_id": env.b.id, "target": "kind"})
+    assert found["dataset_id"] == by_name["cases"]
+    assert found["config"]["other_dataset_id"] == triple
+    # a part of the rows (Slice rows, Split) does not take the place of the whole
+    _made(env, "rslice", triple, both.iloc[:300], "first_half")
+    found = call(env, "propose_first_join", {"project_id": env.b.id, "target": "kind"})
+    assert found["config"]["other_dataset_id"] == triple
+    # and the base with a column added is the base
+    odd = _made(env, "calc", by_name["cases"], cases.assign(odd=cases.case_id % 2), "odd")
+    found = call(env, "propose_first_join", {"project_id": env.b.id, "target": "kind"})
+    assert (found["dataset_id"], found["config"]["other_dataset_id"]) == (odd, triple)
+
+
+def test_the_dataset_a_module_added_columns_to_counts_past_a_deleted_step(env):
+    _, steps, by_name = _cases(env)
+    double = _made(env, "calc", by_name["steps"], steps.assign(d=steps.level), "double")
+    triple = _made(env, "calc", double, steps.assign(d=steps.level, t=steps.level), "triple")
+    projects.delete_dataset(env.conn, env.storage, double)
+    found = call(env, "propose_first_join", {"project_id": env.b.id, "target": "kind"})
+    assert found["config"]["other_dataset_id"] == triple
+
+
+def test_the_datasets_a_module_replaced_take_no_place_in_the_search(env, monkeypatch):
+    monkeypatch.setattr(builtin, "_LINK_DATASETS", 3)  # the first dataset, cases and one of steps
+    _, steps, by_name = _cases(env)
+    double = _made(env, "calc", by_name["steps"], steps.assign(d=steps.level), "double")
+    triple = _made(env, "calc", double, steps.assign(d=steps.level, t=steps.level), "triple")
+    found = call(env, "propose_first_join", {"project_id": env.b.id, "target": "kind"})
+    assert found["config"]["other_dataset_id"] == triple
+
+
+def test_a_prediction_with_the_same_rows_does_not_take_the_place_of_its_input(env):
+    _, steps, by_name = _cases(env)
+    _made(
+        env, "kmeans_predict", by_name["steps"], steps.assign(c=0), "clusters", DatasetType.PREDICT
+    )
+    found = call(env, "propose_first_join", {"project_id": env.b.id, "target": "kind"})
+    assert found["config"]["other_dataset_id"] == by_name["steps"]
+
+
+def test_a_join_then_a_column_added_goes_on_to_the_next_table(env):
+    by_name = _shop(env)
+    items = pd.DataFrame({"order_id": [100 + i % 120 for i in range(300)], "qty": range(300)})
+    joined = items.assign(customer_id=lambda d: (d.order_id - 100) % 60 + 1)
+    made = _joined(env, by_name["items"], by_name["orders"], joined, "items_orders")
+    more = _made(env, "calc", made, joined.assign(half=joined.qty / 2), "items_orders_half")
+    found = call(env, "propose_first_join", {"project_id": env.b.id, "target": "qty"})
+    # the fuller joined dataset is the base, and the customers come next, not the orders again
+    assert found["dataset_id"] == more
+    assert found["config"]["other_dataset_id"] == by_name["customers"]
+
+
+def test_a_fuller_dataset_that_links_nowhere_leaves_the_join_to_the_one_it_came_from(env):
+    _, steps, by_name = _cases(env)
+    # the key is gone from the copy (a dataset made with the same rows keeps every column; here
+    # the copy holds its key under a name no link matches, as a rename would leave it)
+    copy = steps.rename(columns={"case_id": "zz"}).assign(case_id=-1, d=1.0)
+    _made(env, "calc", by_name["steps"], copy, "copy")
+    found = call(env, "propose_first_join", {"project_id": env.b.id, "target": "kind"})
+    assert found["config"]["other_dataset_id"] == by_name["steps"]
+
+
 def test_a_joined_dataset_the_search_does_not_read_still_keeps_its_base_from_a_rejoin(
     env, monkeypatch
 ):

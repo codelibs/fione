@@ -313,7 +313,11 @@ can edit the project presses **Create the joined dataset**, which starts a Join 
 it. Fione checks the proposal again before the job starts. The result is a new dataset, and the
 base dataset stays as it is. Press **Propose a join** again to join the next table: the proposal
 starts from the joined dataset and does not add a dataset joined into it again, and says when
-every link is joined. Join only what is known when the model predicts.
+every link is joined. A dataset made from another by a module with the same rows and all of its
+columns (a column added with **Calc**, say) is joined in place of it, so what you added comes
+along, and the one it replaces does not count among the datasets the search reads; when the fuller
+dataset links to nothing a join can follow, the one it was made from is joined. Join only what is
+known when the model predicts.
 
 The search reads the 8 oldest datasets of the project, whose columns the list offers, and stops
 after 30 seconds; two searches run at once on the server, and another is asked to wait;
