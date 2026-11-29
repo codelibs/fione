@@ -2697,11 +2697,31 @@ def test_calc_days_of_nothing_is_empty_and_of_an_empty_table_is_an_empty_column(
         assert calc("days(d)", empty).shape == (0,)
 
 
+def test_calc_days_reads_whole_numbers_that_training_reads_as_dates():
+    hours = pd.date_range("2009-07-01", periods=40, freq="7h")
+    stamps = [*hours.strftime("%Y-%m-%d %H:%M"), None]
+    df = pd.DataFrame(
+        {
+            "hourly": pd.array([*hours.strftime("%Y%m%d%H").astype(int), None], dtype="Int64"),
+            "unix": pd.array(
+                [*((hours - pd.Timestamp(0)) // pd.Timedelta(seconds=1)), None], dtype="Int64"
+            ),
+            "text": stamps,
+        }
+    )
+    expected = days_of(stamps)  # as for the same dates written as text; a missing one is empty
+    np.testing.assert_allclose(calc("days(hourly)", df), expected)
+    np.testing.assert_allclose(calc("days(unix)", df), expected)
+    hours_ahead = calc("floor(days(hourly) * 24 + 0.5) + 3", df)[:2]
+    assert (hours_ahead - np.floor(days_of(stamps[:2]) * 24 + 0.5)).tolist() == [3, 3]
+
+
 def test_calc_days_refuses_what_is_not_a_date_and_leaves_numbers_as_they_are():
     df = pd.DataFrame(
         {
             "n": [1.0, 2.0],
             "i": [1, 2],
+            "count": [20090701, 2],  # a number of 8 digits, but not every value a date
             "flag": [True, False],
             "first": ["7/1/2015", "7/2/2015"],
             "word": ["a", "b"],
@@ -2709,7 +2729,7 @@ def test_calc_days_refuses_what_is_not_a_date_and_leaves_numbers_as_they_are():
             "d": pd.to_datetime(["2020-01-01", "2020-01-02"]),
         }
     )
-    for name in ("n", "i", "flag"):  # a number is not a date, even as nanoseconds from 1970
+    for name in ("n", "i", "count", "flag"):  # a number is not a date, even as nanoseconds
         with pytest.raises(ModuleError, match=f"column '{name}' holds numbers, not dates"):
             calc(f"days({name})", df)
     with pytest.raises(ModuleError, match="column 'first' has text that is not a date written"):

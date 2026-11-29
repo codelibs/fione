@@ -14,6 +14,7 @@ import unicodedata
 import numpy as np
 import pandas as pd
 
+from fione.engine.prep import _integer_dates, integer_date_format
 from fione.modules import registry
 from fione.modules.registry import ModuleError, check_cells
 
@@ -270,10 +271,17 @@ class _Evaluator:
     def read_days(self, label) -> np.ndarray:
         series = self.df[label]
         if pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(series):
-            raise ModuleError(f"column '{label}' holds numbers, not dates; use it without days()")
-        if pd.api.types.infer_dtype(series, skipna=True) == "empty":
+            # whole numbers that read as dates, as training reads them (20141021, 2014102115, Unix
+            # seconds), are dates; any other number is not
+            if (fmt := integer_date_format(series)) is None:
+                raise ModuleError(
+                    f"column '{label}' holds numbers, not dates; use it without days()"
+                )
+            stamps = _integer_dates(series, fmt)
+        elif pd.api.types.infer_dtype(series, skipna=True) == "empty":
             return np.full(self.rows, np.nan)
-        stamps = registry.read_dates(series, f"column '{label}'")
+        else:
+            stamps = registry.read_dates(series, f"column '{label}'")
         # in the unit of the dates: a date far from 1970 is out of range in nanoseconds
         epoch = pd.Timestamp(0).as_unit(stamps.dt.unit)
         spans = (stamps - epoch) / pd.Timedelta(days=1)
