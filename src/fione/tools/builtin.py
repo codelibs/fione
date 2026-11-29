@@ -60,7 +60,13 @@ from fione.engine import metrics
 from fione.engine.automl import FEATURE_MAX_COLUMNS, _event_flags, _time_values
 from fione.engine.config import ConfigError, TrainConfig
 from fione.engine.explain import PD_GRID
-from fione.engine.prep import MAX_PROSE, _sorted_labels, infer_task, validate_target
+from fione.engine.prep import (
+    MAX_PROSE,
+    _sorted_labels,
+    infer_task,
+    too_many_classes,
+    validate_target,
+)
 from fione.engine.search import make_time_folds
 from fione.jobs import store
 from fione.jobs.store import JobStatus
@@ -724,6 +730,7 @@ RARE_CLASS_SHARE = 0.10  # below this share of the rows, suggest decision="balan
 # ... and only when the class is also under this fraction of an even share (1 / classes): with
 # many classes every one of them is under RARE_CLASS_SHARE, rare or not.
 RARE_CLASS_EVEN = 0.5
+_SINGLE_ROW_NAMED = 5  # single-row classes a proposal names
 # A classification target of whole numbers in a row, from 0 or 1 up, between these many classes (a
 # rating of 1 to 5, a grade of 0 to 4), may be ordered: suggest the quadratic weighted kappa. A
 # measure that few values cover (an age of 17 to 24, a year) does not start there.
@@ -959,6 +966,16 @@ def rare_class_share(y: pd.Series, task: str) -> float | None:
     share = float(y.value_counts(normalize=True).min())
     rare = share < RARE_CLASS_SHARE and share < RARE_CLASS_EVEN / y.nunique()
     return share if rare else None
+
+
+def single_row_classes(y: pd.Series, task: str) -> list:
+    """The classes of a classification target that only 1 row holds, which training refuses
+    (``validate_target``), in label order; none when training refuses the target for its many
+    classes first."""
+    if task != "classification" or too_many_classes(y.nunique(), len(y)):
+        return []
+    counts = y.value_counts()
+    return [label for label in _sorted_labels(y.dropna()) if counts[label] == 1]
 
 
 def recommended_metric(y: pd.Series, task: str) -> str:
@@ -2079,13 +2096,33 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
                 "(such as RMSLE), target_transform 'log1p' may help",
             )
         )
-    if (share := rare_class_share(found.y, task)) is not None:
+    singles = single_row_classes(found.y, task)
+    if singles:
+        column = clean_text(target)
+        named = [clean_text(label) for label in singles[:_SINGLE_ROW_NAMED]]
+        condition = " & ".join(f"{column} != {label}" for label in named)
+        warnings.append(
+            _warning(
+                "single_row_class",
+                f"these classes of the target have only 1 row each: {', '.join(named)} "
+                f"({len(singles)} in all), which training refuses: each class needs at least 2 "
+                "rows. Remove those rows with the Slice rows module and a condition such as "
+                f"'{condition}'",
+                n=len(singles),
+                classes=", ".join(named),
+                condition=condition,
+            )
+        )
+    kept = found.y[~found.y.isin(singles)]  # the rarest class besides those
+    if (share := rare_class_share(kept, task)) is not None:
+        tiny = share < 0.001  # 0.0% would read as no row
         warnings.append(
             _warning(
                 "rare_class",
-                f"the rarest class is {share:.1%} of the rows; if the score treats every class "
-                "alike (such as balanced accuracy or macro F1), decision 'balanced' may help",
-                share=f"{max(share * 100, 0.1):.1f}",
+                f"the rarest class is {'under 0.1%' if tiny else f'{share:.1%}'} of the rows; "
+                "if the score treats every class alike (such as balanced accuracy or macro F1), "
+                "decision 'balanced' may help",
+                share="<0.1" if tiny else f"{share * 100:.1f}",
             )
         )
     ordered = ordered_classes(found.y, task)

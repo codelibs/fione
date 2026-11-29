@@ -23,6 +23,7 @@ from fione.jobs import explain_handler, store
 from fione.jobs.store import JobStatus
 from fione.models import explanations, live
 from fione.models import service as models
+from fione.modules.frame_ops import row_mask
 from fione.projects import ingest
 from fione.projects import service as projects
 from fione.projects.service import DatasetType
@@ -1436,6 +1437,53 @@ def test_propose_hints_at_settings_that_suit_the_target(env):
         {"dataset_id": ds.id, "target": "rare", "sort_metric": "auto"},
     )
     assert explicit["config"]["sort_metric"] == "auto"
+
+
+def test_propose_names_the_classes_of_one_row_and_how_to_remove_them(env):
+    rng = np.random.default_rng(0)
+    frame = pd.DataFrame({"x": rng.normal(size=352), "y": ["a"] * 200 + ["b"] * 150 + ["c", "d"]})
+    ds = ingest.ingest_batches(
+        env.storage, env.conn, env.project.id, "singles", DatasetType.TRAIN, [frame]
+    )
+    found = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "y"})
+    assert "single_row_class" in codes(found)
+    warning = next(w for w in found["warnings"] if w["code"] == "single_row_class")
+    assert warning["params"] == {"n": 2, "classes": "c, d", "condition": "y != c & y != d"}
+    kept = frame[row_mask(frame, warning["params"]["condition"])]
+    assert kept["y"].value_counts().min() == 150  # the condition removes just those rows
+    assert "rare_class" not in codes(found)  # the classes left are not rare
+
+
+def test_propose_names_at_most_five_classes_of_one_row():
+    y = pd.Series([0] * 300 + [1] * 200 + list(range(2, 9)))  # 7 classes of 1 row
+    assert builtin.single_row_classes(y, "classification") == [2, 3, 4, 5, 6, 7, 8]
+    assert builtin.single_row_classes(y, "regression") == []
+    ids = pd.Series([f"u{i}" for i in range(300)] + ["a"] * 100)  # refused for its many classes
+    assert builtin.single_row_classes(ids, "classification") == []
+
+
+def test_propose_gives_a_condition_on_numbered_classes(env):
+    frame = pd.DataFrame({"x": np.arange(507.0), "y": [0] * 300 + [1] * 200 + list(range(2, 9))})
+    ds = ingest.ingest_batches(
+        env.storage, env.conn, env.project.id, "numbered", DatasetType.TRAIN, [frame]
+    )
+    found = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "y"})
+    params = next(w for w in found["warnings"] if w["code"] == "single_row_class")["params"]
+    assert params["n"] == 7 and params["classes"] == "2, 3, 4, 5, 6"
+    stored = ingest.read_dataset(env.storage, projects.get_dataset(env.conn, ds.id))
+    assert set(stored[row_mask(stored, params["condition"])]["y"]) == {0, 1, 7, 8}
+
+
+def test_propose_says_a_rare_class_under_a_tenth_of_a_percent_as_such(env):
+    frame = pd.DataFrame({"x": np.arange(3002.0), "y": ["a"] * 3000 + ["b"] * 2})
+    ds = ingest.ingest_batches(
+        env.storage, env.conn, env.project.id, "tiny", DatasetType.TRAIN, [frame]
+    )
+    found = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "y"})
+    warning = next(w for w in found["warnings"] if w["code"] == "rare_class")
+    assert warning["params"] == {"share": "<0.1"}
+    assert "under 0.1%" in warning["message"]
+    assert "single_row_class" not in codes(found)
 
 
 def test_a_class_is_rare_against_an_even_share_of_the_classes():
