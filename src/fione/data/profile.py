@@ -418,21 +418,54 @@ def _leak_reason(
             r = abs(float(np.corrcoef(x, y)[0, 1]))
             if r >= _LEAK_CORRELATION:
                 return CORRELATED, r
-    n_values = int(s.notna().sum())
-    if n_values >= _LEAK_MIN_ROWS and 2 <= col.n_unique <= 0.5 * n_values and tp.nunique() >= 2:
-        pairs = pd.DataFrame({"value": sp.to_numpy(), "target": tp.to_numpy()})
-        once = ~pairs["value"].duplicated(keep=False)
-        repeated = pairs[~once].drop_duplicates()
-        if repeated["value"].is_unique and (
-            # a value seen on 2+ rows that fixes the target is the evidence; so is a value
-            # seen on one row only when, on every such row, the target is not its usual one
-            # (a column that holds the target on the few rows where it is not 0)
-            repeated["target"].nunique() >= 2 or _only_unusual_targets(pairs["target"][once], tp)
-        ):
-            return DETERMINES, 1.0
+    if _determines(col, s, sp, tp):
+        return DETERMINES, 1.0
     if infer_task(t.dropna()) == "classification" and (share := _one_class_share(s, t)):
         return ONE_CLASS, share
     return None
+
+
+def _determines(col: ColumnProfile, s: pd.Series, sp: pd.Series, tp: pd.Series) -> bool:
+    """Whether each value of the column (``sp``, on the rows ``tp`` of the target also holds)
+    comes with one target value: a value seen on 2+ rows that fixes the target is the evidence;
+    so is a value seen on one row only when, on every such row, the target is not its usual one
+    (a column that holds the target on the few rows where it is not 0)."""
+    n_values = int(s.notna().sum())
+    if not (
+        n_values >= _LEAK_MIN_ROWS and 2 <= col.n_unique <= 0.5 * n_values and tp.nunique() >= 2
+    ):
+        return False
+    pairs = pd.DataFrame({"value": sp.to_numpy(), "target": tp.to_numpy()})
+    once = ~pairs["value"].duplicated(keep=False)
+    repeated = pairs[~once].drop_duplicates()
+    return bool(
+        repeated["value"].is_unique
+        and (repeated["target"].nunique() >= 2 or _only_unusual_targets(pairs["target"][once], tp))
+    )
+
+
+def exact_suspects(
+    df: pd.DataFrame, columns: list[ColumnProfile], target: str, skip: tuple[str, ...] = ()
+) -> list[LeakSuspect]:
+    """The columns of ``df`` that give ``target`` away exactly: the same values (``IDENTICAL``)
+    or a value that fixes it (``DETERMINES``); the scores and the correlation are not looked at.
+    For a column the proposal checks besides the target, such as the event of a survival time
+    (a column of 1 - event, or of the cause of the event). ``skip``: columns not to check."""
+    t = df[target]
+    suspects = []
+    for col in columns:
+        if col.name in (target, *skip) or col.kind in ("id", "constant"):
+            continue
+        s = df[col.name]
+        paired = (s.notna() & t.notna()).to_numpy()
+        if not paired.any():
+            continue
+        sp, tp = s[paired], t[paired]
+        if paired.sum() >= min(_LEAK_MIN_ROWS, int(t.notna().sum())) and _same_values(sp, tp):
+            suspects.append(LeakSuspect(col.name, IDENTICAL, 1.0))
+        elif _determines(col, s, sp, tp):
+            suspects.append(LeakSuspect(col.name, DETERMINES, 1.0))
+    return suspects
 
 
 def _value_suspects(

@@ -46,11 +46,13 @@ from fione.auth.roles import ProjectAccess, Role, can_access_project, project_ac
 from fione.data.frames import is_counter_name, is_day_first, is_time_counter, parse_datetimes
 from fione.data.profile import (
     DETERMINES,
+    IDENTICAL,
     PREDICTS_ALONE,
     SCORE_REASONS,
     ColumnProfile,
     DatasetProfile,
     LeakCheck,
+    exact_suspects,
     leak_check,
     leak_code,
     profile_dataset,
@@ -2170,6 +2172,34 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
         suggestions.append({"column": name, "reason": reason, "code": code})
         warnings.append(_warning(code, f"column '{name}': {reason}", column=name))
         if _is_plain(suspect.column):  # however many ids are listed
+            ignored.append(suspect.column)
+    if event is not None:
+        # the event of a survival time is no input, nor a column that gives it away (1 - event,
+        # the cause of the event): the rows to predict have neither
+        examined = [c.name for c in profile.columns]
+        sample = ingest.read_dataset_runs(
+            ctx.storage, dataset, rows, examined if event in examined else [*examined, event]
+        )
+        for suspect in exact_suspects(sample, profile.columns, event, skip=(target,)):
+            if suspect.column in set(ignored) or not _is_plain(suspect.column):
+                continue
+            name, flag = clean_text(suspect.column), clean_text(event)
+            how = (
+                "holds the same values"
+                if suspect.reason == IDENTICAL
+                else "has values that each come with one value of it"
+            )
+            reason = f"gives the event column '{flag}' away ({how})"
+            suggestions.append({"column": name, "reason": reason, "code": "leak_event"})
+            warnings.append(
+                _warning(
+                    "leak_event",
+                    f"column '{name}' {reason}, so it is left out: the rows to predict will not "
+                    "know whether the event happened",
+                    column=name,
+                    event=flag,
+                )
+            )
             ignored.append(suspect.column)
     skewness = target_skewness(found.y, task) if event is None else None
     # a target_transform or a sort_metric named in the call (how the user is scored) is theirs
