@@ -448,7 +448,9 @@ An expression is built from:
 - `+ - * / **` and parentheses (`nan` is an empty value, unless a column has that name).
 - comparisons `== != < <= > >=`, which give 1 or 0 (a comparison with an empty value gives 0, and
   `!=` gives 1), and `&`, `|`, `~` for "and", "or", "not" on such values, which also give 1 or 0 (an
-  empty value is false). Put each comparison in parentheses: `(a > 0) & (b > 0)`.
+  empty value is false). Put each comparison in parentheses: `(a > 0) & (b > 0)`. A text column is
+  compared with text in quotes by `==` or `!=` in the same way: `team == "home"` or
+  `col("play side") != "left"` (a column of numbers or dates is not compared with text).
 - `abs`, `sqrt`, `log`, `log1p`, `exp`, `floor`, `sin`, `cos` and `radians` (an angle in degrees to radians:
   `sin(radians(lat))`), `atan2(y, x)` (the angle of the point `(x, y)` in radians, from -pi to pi),
   `min2(x, y)` and `max2(x, y)` (the smaller and larger of two values), `mod2(x, y)` (the remainder of `x` over `y`, with the sign of `y`; empty for a `y` of 0:
@@ -541,6 +543,26 @@ monotone transform). One model learns one quantile: a band between two levels is
 share of held-out rows below a model's predictions is the check to make on it: it is close to the
 quantile with plenty of rows, and falls short of it in the tails (0.1 and 0.9, say) on a small
 table.
+
+## Predicting a distribution
+
+To predict how likely each outcome is (the chance that a delivery takes at most n days, the whole
+spread of a score) rather than one value or one quantile, predict whole-number bins as classes:
+
+1. Add the bin with **Add a calculated column**: `clip(floor(days), 0, 30)` puts each row in a
+   bin from 0 to 30, and the outcomes beyond the ends in the end bins. Keep the bins to the range
+   where most rows fall: a bin with few rows is learned from few rows, and a bin with a single row
+   stops the training (each class needs two rows or more).
+2. Train with the bin as the column to predict, the prediction type set to classification (a
+   target of more than 20 whole numbers is read as a regression otherwise), and the column the
+   bins came from left out of the inputs.
+3. Predictions have a probability column for each bin that the training rows hold, named after
+   it (`p_3.0`, since Calc writes decimal numbers); a bin no training row holds has none, and its
+   probability is 0. Adding up those columns yourself, from the lowest bin up, gives the
+   probability that the outcome is at most each bin: the cumulative distribution, which a score of
+   the whole distribution (such as CRPS) reads. Fione does not add them up for you.
+
+One training run gives every level this way; a quantile model (above) gives one level per run.
 
 ## A time that may be cut short
 
