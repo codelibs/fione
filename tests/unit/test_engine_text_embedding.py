@@ -415,3 +415,91 @@ def test_the_torch_backend_spreads_a_model_whose_copies_do_not_fit_or_run_out_of
     assert len(models) == 1 and asked == ["auto"]
     models, asked = backend([2000, 2000], fail_on=1)  # the second copy runs out of memory
     assert len(models) == 1 and asked == [{"": 0}, "auto"]
+
+
+def test_the_torch_backend_stops_the_run_at_the_layer_it_reads():
+    from types import SimpleNamespace
+
+    from fione import embedding_torch
+
+    ran = []
+
+    class Layer:
+        def __init__(self, number):
+            self.number, self.hooks = number, []
+
+        def register_forward_hook(self, hook):
+            self.hooks.append(hook)
+            return SimpleNamespace(remove=lambda: self.hooks.remove(hook))
+
+        def __call__(self, value):
+            ran.append(self.number)
+            out = (value + self.number,)
+            for hook in list(self.hooks):
+                hook(self, (value,), out)
+            return out
+
+    class Model:
+        embeddings_first = True  # hidden_states[0] is the input, [k] the output of layer k
+
+        def __init__(self):
+            self.layers = [Layer(n) for n in (1, 2, 3, 4)]
+
+        def __call__(self, output_hidden_states=False, value=None):
+            states = [value]
+            for layer in self.layers:
+                states.append(layer(states[-1])[0])
+            if not self.embeddings_first:
+                states = states[1:]
+            return SimpleNamespace(hidden_states=states if output_hidden_states else None)
+
+    backend = object.__new__(embedding_torch.TorchLMBackend)
+    model, tokens = Model(), {"value": np.array([10, 20])}
+    backend.layer = 2
+    assert backend._states(model, tokens).tolist() == [13, 23]
+    ran.clear()  # the numbering is checked once; after that only the layers up to the read one run
+    assert backend._states(model, tokens).tolist() == [13, 23] and ran == [1, 2]
+    assert all(not layer.hooks for layer in model.layers)  # the hook is taken off again
+    ran.clear()
+    backend.layer = 4  # the last layer: the whole run, as the model gives it
+    assert backend._states(model, tokens).tolist() == [20, 30] and ran == [1, 2, 3, 4]
+    other = Model()
+    other.embeddings_first = False  # numbered otherwise: the whole run, read as the model gives it
+    backend.layer = 2
+    assert backend._states(other, tokens).tolist() == [16, 26]
+
+    class Skipping(Model):  # its run does not pass through its layers
+        def __call__(self, output_hidden_states=False, value=None):
+            return SimpleNamespace(hidden_states=[value + k for k in range(5)])
+
+    assert backend._states(Skipping(), tokens).tolist() == [12, 22]  # no hook fires: the whole run
+
+
+def test_the_torch_backend_reads_a_batch_too_large_for_the_gpu_in_halves():
+    from types import SimpleNamespace
+
+    from fione import embedding_torch
+
+    class OutOfMemory(RuntimeError):
+        pass
+
+    sizes, emptied = [], []
+
+    def pool(model, tokens):
+        sizes.append(len(tokens["input_ids"]))
+        if len(tokens["input_ids"]) > 4 or model == "tiny":
+            raise OutOfMemory
+        return tokens["input_ids"][:, :1].astype(float)
+
+    backend = object.__new__(embedding_torch.TorchLMBackend)
+    backend._torch = SimpleNamespace(
+        cuda=SimpleNamespace(OutOfMemoryError=OutOfMemory, empty_cache=lambda: emptied.append(1))
+    )
+    backend._pool = pool
+    ids = np.arange(16).reshape(16, 1)
+    tokens = {"input_ids": ids, "attention_mask": np.ones_like(ids)}
+    out = backend._vectors("model", tokens)
+    assert out[:, 0].tolist() == list(range(16))  # every row, in order
+    assert sizes == [16, 8, 4, 4, 8, 4, 4] and len(emptied) == 3
+    with pytest.raises(OutOfMemory):  # one text that does not fit: the error stands
+        backend._vectors("tiny", {"input_ids": ids[:1], "attention_mask": ids[:1]})
