@@ -531,6 +531,28 @@ A regression target with no value below 0 (a price, a count) never gets a predic
 scores of the training are those of the predictions before this, and the explanation of a row
 shows the prediction it adds up to.
 
+## Quantities that multiply
+
+When the target is a product, a ratio or a power of the inputs (a force from two charges and their
+distance, a pressure from an amount, a temperature and a volume, an area from its sides), every
+model family learns it well within the range of the training rows and misses beyond it: trees stay
+flat past the largest value they saw, and the others bend away. The validation cannot show it,
+since its rows lie within that range too. Taking logarithms turns such a relation into a sum,
+which the linear models follow anywhere:
+
+1. With **Add a calculated column**, add `log(x)` for each input of the relation (each must be
+   above 0; `log` of 0 or less is empty) and `log(y)` for the target.
+2. Train on `log(y)` with the logarithms as inputs, leaving the original columns out.
+3. Predict the rows (with the same calculated columns), and turn each prediction back with
+   `exp(predict)` (**Add a calculated column** on the predictions) or in a spreadsheet.
+
+"Learning the target" *Logarithm* (above) is close to step 1 for the target alone when its
+values are well above 1, and gives the predictions back in its own units; the inputs still need
+their logarithms. Do not do this when the relation is a sum of terms, a difference (a distance
+between two points), an angle (a sine) or an average, nor for inputs that can be 0 or less: the
+logarithm makes those harder to learn. Compare the two on rows beyond the training range, held
+out by hand, when that is where the model will be used.
+
 ## Predicting a quantile
 
 A regression predicts the mean of the target. To predict a quantile instead (the level a target stays under
