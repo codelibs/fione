@@ -226,6 +226,7 @@
   "upload.error.invalid": "Fione could not use this file. Check that it is a CSV or JSON file and try again.",
   "upload.error.json_parse": "Fione could not read the file as JSON. Check that it is an array of objects, or one object per line.",
   "upload.error.json_large": "This JSON array is too large to read at once. Save it as JSON Lines (one object per line) or as CSV and upload that.",
+  "upload.error.json_keyed": "This JSON is one object whose values are lists or objects, one for each ID, so it would be one row with a column per ID. Write one object per row instead: JSON Lines (one object per line, holding an ID and its values) or an array of such objects.",
   "upload.error.detail": "Details: {detail}",
   "analysis.title": "Data analysis",
   "analysis.lead": "Tell Fione what to predict in “{name}” and which columns to learn from.",

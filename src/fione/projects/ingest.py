@@ -629,16 +629,37 @@ def _json_cell(value, dtype: pa.DataType):
     return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
 
 
+def _keyed_rows(record: dict) -> bool:
+    """Whether a lone object holds rows keyed by an id (``{"7": [...], "12": [...]}``): two keys
+    or more, every key a whole number and every value a list or an object. Named keys are
+    columns: one row of lists is a row to predict as well."""
+    return (
+        len(record) >= 2
+        and all(key.strip().isdigit() for key in record)
+        and all(isinstance(value, (list, dict)) for value in record.values())
+    )
+
+
 def _convert_json(path: Path, out: Path, form: str) -> tuple[int, pa.Schema]:
     """JSON (an array of objects, or JSON Lines) to Parquet: a column for each top-level key, in
     the order first seen. Read twice, once for the keys and their types and once to write, so
     JSON Lines is never held whole."""
     kinds: dict[str, set[str]] = {}
+    first, count = None, 0
     for record in _json_records(path, form):
+        count += 1
+        first = record if count == 1 else first
         for key, value in record.items():
             found = kinds.setdefault(key, set())
             if (kind := _json_kind(value)) is not None:
                 found.add(kind)
+    if count == 1 and _keyed_rows(first):
+        raise IngestError(
+            f"the JSON is one object whose {len(first)} values are lists or objects, one for each "
+            "id: it would be one row of that many columns. Write one object per "
+            'row instead: JSON Lines (an object such as {"id": 1, "values": [...]} on each '
+            "line) or an array of such objects"
+        )
     keys = list(kinds)
     names = unique_names(keys)
     schema = pa.schema(

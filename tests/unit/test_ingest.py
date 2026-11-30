@@ -836,6 +836,35 @@ def test_a_json_array_of_objects_is_read_like_json_lines(conn, storage, project)
     pd.testing.assert_frame_equal(from_array, from_lines)
 
 
+@pytest.mark.parametrize(
+    "data",
+    [
+        b'{"2098": [1765, 3047], "47": [3001], "1674": [12, 13, 14]}',  # rows keyed by an id
+        b'{"7": {"x": 1}, "12": {"x": 2}}\n',
+        b'[{"1": [1, 2], "2": {"k": 1}}]',  # the same as the only object of an array
+    ],
+)
+def test_one_json_object_of_rows_keyed_by_an_id_is_refused_with_the_forms_that_work(
+    conn, storage, project, data
+):
+    with pytest.raises(IngestError, match="one row of that many columns") as caught:
+        load(conn, storage, project, data)
+    assert "JSON Lines" in str(caught.value) and "array of such objects" in str(caught.value)
+    assert storage.list("projects/") == []
+
+
+def test_one_json_object_of_named_columns_or_plain_values_is_still_one_row(conn, storage, project):
+    for data, rows in (
+        (b'{"a": 1, "b": [1, 2]}', 1),
+        (b'{"a": [1, 2]}', 1),
+        (b'{"a": [1]}\n{"a": [2]}', 2),
+        (b'[{"emb": [1, 2], "pos": {"x": 1}}]', 1),  # a row of named list columns, to predict
+        (b'{"7": [1], "12": 3}', 1),
+    ):
+        ds, _ = load(conn, storage, project, data)
+        assert ds.n_rows == rows
+
+
 def test_a_json_array_over_the_cap_points_to_json_lines(conn, storage, project, monkeypatch):
     monkeypatch.setattr(ingest, "JSON_ARRAY_MAX_BYTES", 10)
     with pytest.raises(IngestError, match="JSON Lines"):
