@@ -694,12 +694,37 @@ def test_without_columns_an_id_and_a_column_of_one_value_are_left_out_and_named(
 
 def test_kmeans_needs_numbers_and_says_which_columns_are_not():
     df = blobs().assign(flag=True, when=pd.Timestamp("2024-01-01"))
+    named = {"columns": ["a", "label", "flag", "when"], "k": 2}
     with pytest.raises(ModuleError, match=r"not numeric: \['label', 'flag', 'when'\]"):
-        run_op("kmeans_train", df, {"k": 2})
+        run_op("kmeans_train", df, named)
     out, _ = run_op("kmeans_train", df, {"columns": ["a", "b"], "k": 2})
     assert len(out) == len(df)
-    with pytest.raises(ModuleError, match="'columns' parameter"):
-        run_op("kmeans_train", df, {"k": 2})
+
+
+@pytest.mark.parametrize("op", ["kmeans_train", "gmm_train", "lowrank_train"])
+def test_without_columns_only_the_number_columns_are_used_beside_text_flags_and_dates(op):
+    names = [f"n{i}" for i in range(60)]
+    df = blobs().assign(flag=True, when=pd.Timestamp("2024-01-01"), name=names)
+    params = {"k": 3} if op == "kmeans_train" else {}
+    out, state = run_op(op, df, params)
+    assert state["columns"] == ["a", "b"] and len(out) == len(df)
+    with_id = df.assign(id=range(60))  # an id left out, and the text still not read
+    assert run_op(op, with_id, params)[1]["columns"] == ["a", "b"]
+    with pytest.raises(ModuleError, match="no number columns"):
+        run_op(op, df[["label", "name"]], params)
+
+
+def test_without_columns_the_note_names_the_columns_that_are_not_numbers():
+    module = get_builtin("lowrank_train")
+    params = validate_args(module.params, {})
+    texts = {f"t{i}": ["7"] * 60 for i in range(12)}  # numbers written as text
+    out = module.run(blobs().assign(**texts), params, ModuleContext())
+    (note,) = out.notes
+    assert note["kind"] == "columns_not_numbers" and note["more"] == 3
+    assert note["columns"] == ["label", *[f"t{i}" for i in range(9)]]
+    assert "label, t0," in note["message"] and "t8 and 3 more" in note["message"]
+    assert "number(column)" in note["message"]
+    assert module.run(blobs().drop(columns="label"), params, ModuleContext()).notes == ()
 
 
 @pytest.mark.parametrize(
@@ -792,7 +817,11 @@ def test_gmm_tells_the_cluster_sizes_and_the_bic():
     ("df", "params", "message"),
     [
         (blobs(), {"n_components": 100, "columns": ["a"]}, "n_components=100"),
-        (blobs().assign(flag=True), {"n_components": 2}, "not numeric: ['label', 'flag']"),
+        (
+            blobs().assign(flag=True),
+            {"n_components": 2, "columns": ["a", "label", "flag"]},
+            "not numeric: ['label', 'flag']",
+        ),
         (expect(a=[np.nan, np.nan]), {"n_components": 1}, "no values"),
         (
             pd.DataFrame(np.zeros((60, 200))).add_prefix("c"),
@@ -854,7 +883,7 @@ def test_lowrank_keeps_requested_columns_and_fills_gaps():
         (low_rank(), {"method": "nmf", "n_components": 2, "columns": ["a"]}, "at most 1"),
         (low_rank(), {"n_components": 7}, "at most 6"),
         (low_rank().assign(a=lambda d: d["a"] - 5), {"method": "nmf"}, "negative"),
-        (low_rank().assign(s="x"), {}, "not numeric: ['s']"),
+        (low_rank().assign(s="x"), {"columns": ["a", "s"]}, "not numeric: ['s']"),
     ],
 )
 def test_lowrank_rejects_unusable_input(df, params, message):
