@@ -851,8 +851,10 @@ validation (the "Add derived features" option, `feature_engineering` in the API,
 - pairs of text columns: with two or more text columns, for each pair among three of them
   (running texts first), such as a question and its candidate duplicate or a title and a
   description: how many words they share, their share of all the words and of the shorter text,
-  the difference and ratio of the word counts, and whether the first word, the last word, the
-  numbers or all the words are the same;
+  the difference and ratio of the word counts, whether the first word, the last word, the
+  numbers or all the words are the same, the cosine of their TF-IDF word weights (fitted on the
+  training texts, so a rare word shared counts more than a common one) and the share of their
+  three-letter pieces in common (so a word spelt slightly differently still counts);
 - categories: how common each is, and how common each pair is; with two or more columns that
   have more than 50 distinct values and where at least 30 % of the rows share their value with
   another row (a customer number, a surname, a balance that repeats with the customer), how

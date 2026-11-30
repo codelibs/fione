@@ -438,10 +438,13 @@ class TextTokens(Group):
 class TextPairs(Group):
     """How much two text columns share, for each pair of a few: words in common, their share of
     all the words and of the shorter text, the difference and ratio of the word counts, whether
-    the first or the last word and the set of numbers are the same, and whether the words are
-    equal. A tree model cannot compare two texts, but it can split on these."""
+    the first or the last word and the set of numbers are the same, whether the words are
+    equal, the cosine of their TF-IDF word weights (a rare word shared counts more than a common
+    one; the weights are fitted on the training texts of the compared columns) and the share of
+    their character 3-grams in common (a word spelt alike counts). A tree model cannot compare
+    two texts, but it can split on these."""
 
-    _PARTS = (
+    _WORD_PARTS = (
         "common",
         "jaccard",
         "shorter_share",
@@ -452,6 +455,8 @@ class TextPairs(Group):
         "same_numbers",
         "equal",
     )
+    _PARTS = (*_WORD_PARTS, "tfidf_cosine", "char3_jaccard")
+    _tfidf = None  # class-level default: groups pickled before the weights existed still load
 
     def __init__(self, columns: list[str]):
         self.label, self.columns = "similarity of texts", tuple(columns)
@@ -459,6 +464,17 @@ class TextPairs(Group):
 
     def _fit(self, X):
         self._sources = {f"{a} ~ {b}__{p}": (a, b) for a, b in self._pairs for p in self._PARTS}
+        samples = []
+        for c in self.columns:  # the weights are read from every compared column alike
+            s = _as_str(X[c]).dropna()
+            samples.append(s.sample(TOPIC_ROWS, random_state=0) if len(s) > TOPIC_ROWS else s)
+        try:
+            self._tfidf = TfidfVectorizer(
+                sublinear_tf=True, max_features=TOPIC_WORDS, dtype=np.float32
+            ).fit(pd.concat(samples))
+            self._tfidf.stop_words_ = None  # the words left out: not needed to transform, and big
+        except ValueError:  # no words at all
+            self._tfidf = None
 
     @staticmethod
     def _stats(one, other):
@@ -484,16 +500,37 @@ class TextPairs(Group):
 
     def _block(self, df):
         # each column is read once, however many pairs it is in
-        words = {c: _as_str(df[c]).str.lower().str.findall(_WORD) for c in self.columns}
+        texts = {c: _as_str(df[c]) for c in self.columns}
+        words = {c: s.str.lower().str.findall(_WORD) for c, s in texts.items()}
+        grams = {c: s.str.lower().map(_char3, na_action="ignore") for c, s in texts.items()}
+        weights = {}
+        if self._tfidf is not None and len(df):  # TF-IDF refuses no rows
+            weights = {c: self._tfidf.transform(s.fillna("")) for c, s in texts.items()}
         out = {}
         for a, b in self._pairs:
-            stats = np.full((len(df), len(self._PARTS)), np.nan)
+            stats = np.full((len(df), len(self._WORD_PARTS)), np.nan)
             for i, (one, other) in enumerate(zip(words[a], words[b], strict=True)):
                 if isinstance(one, list) and isinstance(other, list):
                     stats[i] = self._stats(one, other)
-            for i, part in enumerate(self._PARTS):
+            for i, part in enumerate(self._WORD_PARTS):
                 out[f"{a} ~ {b}__{part}"] = stats[:, i]
+            either = (texts[a].isna() | texts[b].isna()).to_numpy()
+            cosine = np.full(len(df), np.nan)
+            if weights:  # the rows are unit vectors: their dot product is the cosine
+                cosine = np.asarray(weights[a].multiply(weights[b]).sum(axis=1)).ravel()
+            out[f"{a} ~ {b}__tfidf_cosine"] = np.where(either, np.nan, cosine)
+            out[f"{a} ~ {b}__char3_jaccard"] = [
+                len(x & y) / max(len(x | y), 1)
+                if isinstance(x, set) and isinstance(y, set)
+                else np.nan
+                for x, y in zip(grams[a], grams[b], strict=True)
+            ]
         return pd.DataFrame(out, index=df.index)
+
+
+def _char3(text: str) -> set[str]:
+    """The character 3-grams of ``text`` (the text itself when it is shorter)."""
+    return {text[i : i + 3] for i in range(max(len(text) - 2, 1))}
 
 
 class TextTopics(Group):

@@ -486,6 +486,31 @@ def test_text_pairs_compare_the_words_of_two_columns():
     assert group.sources == [("a", "b")] * len(TextPairs._PARTS)
 
 
+def test_text_pairs_weigh_a_rare_shared_word_and_a_word_spelt_alike():
+    common = [f"the cat sat {i}" for i in range(20)]  # "the" is in nearly every text: low weight
+    X = pd.DataFrame(
+        {
+            "a": ["a quokka smiles", "the dog runs", "the colour red", "same text", None, *common],
+            "b": ["one quokka here", "the bird flies", "the color red", "same text", "x", *common],
+        }
+    )
+    group = TextPairs(["a", "b"]).fit(X)
+    out = group.transform(X).set_axis(TextPairs._PARTS, axis=1)
+    rare, frequent = out.loc[0, "tfidf_cosine"], out.loc[1, "tfidf_cosine"]
+    assert out.loc[0, "common"] == out.loc[1, "common"] == 1  # one word shared in each
+    assert rare > frequent  # but a rare one says more
+    assert out.loc[3, "tfidf_cosine"] == pytest.approx(1) and out.loc[3, "char3_jaccard"] == 1
+    assert out.loc[2, "char3_jaccard"] > out.loc[2, "jaccard"]  # colour and color share letters
+    assert np.isnan(out.loc[4, "tfidf_cosine"]) and np.isnan(out.loc[4, "char3_jaccard"])
+    new = pd.DataFrame({"a": ["zebra fish"], "b": ["zebra fish"]})  # words no training text has
+    assert group.transform(new).set_axis(TextPairs._PARTS, axis=1).loc[0, "tfidf_cosine"] == 0
+    old = pickle.loads(pickle.dumps(group))  # noqa: S301 - a group this test built
+    del old.__dict__["_tfidf"]  # as a group saved before the weights existed
+    kept = old.transform(X).set_axis(TextPairs._PARTS, axis=1)
+    assert kept["tfidf_cosine"].isna().all()
+    pd.testing.assert_series_equal(kept["char3_jaccard"], out["char3_jaccard"])
+
+
 def test_text_pairs_do_not_depend_on_how_many_rows_are_read_at_once(monkeypatch):
     X = pd.DataFrame(
         {
