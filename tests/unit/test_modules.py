@@ -62,7 +62,8 @@ def test_the_built_in_ids_and_kinds():
     modules = registry.builtin_modules()
     ids = [m.id for m in modules]
     frame_ops = (
-        "calc cbind concat cor cslice fillna floor join lag pivot rank rbind replace rolling rslice"
+        "calc cbind concat cor cslice fillna floor join lag pivot rank rbind rename replace rolling"
+        " rslice"
         " sort split tokenize unpivot"
     )
     assert ids == sorted(frame_ops.split()) + [
@@ -344,7 +345,8 @@ def test_concat_of_rows_names_the_columns_one_side_only_has():
     assert note["message"] == (
         "2 columns are filled on one side only (only this dataset has Total score; only the"
         " other dataset has Score); the other side's rows leave them empty. If two columns hold"
-        " the same thing under different names, give them one name before stacking."
+        " the same thing under different names, give them one name with Rename columns before"
+        " stacking."
     )
     assert (note["kind"], note["columns_this"], note["columns_other"]) == (
         "concat_one_side", ["Total score"], ["Score"]
@@ -356,6 +358,58 @@ def test_concat_of_rows_names_the_columns_one_side_only_has():
     side = validate_args(module.params, {"other_dataset_id": 1})
     out = module.run(old, side, ModuleContext(pd.DataFrame({"Score": [7.0, 6.0]}), None))
     assert out.notes == ()  # side by side: every row has every column
+
+
+def test_rename_gives_columns_new_names_and_can_swap_two():
+    df = pd.DataFrame({"Total score": [7.1], "Country or region": ["a"], "year": [2019]})
+    out, _ = run_op(
+        "rename",
+        df,
+        {"columns": ["Total score", "Country or region"], "names": ["Score", "Country "]},
+    )
+    assert list(out.columns) == ["Score", "Country", "year"]
+    assert out.iloc[0].tolist() == [7.1, "a", 2019]
+    swapped, _ = run_op(
+        "rename", df, {"columns": ["year", "Total score"], "names": ["Total score", "year"]}
+    )
+    assert list(swapped.columns) == ["year", "Country or region", "Total score"]
+    assert swapped["year"].tolist() == [7.1]
+
+
+def test_rename_lets_files_with_changed_names_stack_and_new_rows_combine():
+    old = pd.DataFrame({"Total score": [7.1, 6.2], "year": [2015, 2015]})
+    new = pd.DataFrame({"Score": [7.0], "year": [2019]})
+    renamed, _ = run_op("rename", old, {"columns": ["Total score"], "names": ["Score"]})
+    module = get_builtin("concat")
+    params = validate_args(module.params, {"other_dataset_id": 1, "axis": 0})
+    stacked = module.run(renamed, params, ModuleContext(new, None))
+    assert list(stacked.df.columns) == ["Score", "year"] and stacked.notes == ()
+    assert stacked.df["Score"].tolist() == [7.1, 6.2, 7.0]
+    # a mirrored copy: computed under a new name, the original dropped, the name given back
+    games = pd.DataFrame({"diff": [3, -2], "won": [1, 0]})
+    mirrored, _ = run_op("calc", games, {"name": "n_diff", "expression": "-diff"})
+    mirrored, _ = run_op("cslice", mirrored, {"columns": ["n_diff", "won"]})
+    mirrored, _ = run_op("rename", mirrored, {"columns": ["n_diff"], "names": ["diff"]})
+    both, _ = run_op("rbind", games, {"other_dataset_id": 1}, other=mirrored)
+    assert both["diff"].tolist() == [3, -2, -3, 2]
+
+
+@pytest.mark.parametrize(
+    ("columns", "names", "message"),
+    [
+        (["year"], [], "as many new names"),
+        ([], [], "as many new names"),
+        (["nope"], ["x"], "unknown columns"),
+        (["year", "year"], ["a", "b"], "renamed once"),
+        (["year"], [" "], "cannot be empty"),
+        (["year", "Total score"], ["x", "x"], "differ from each other"),
+        (["year"], ["Total score"], "already have the names ['Total score']"),
+    ],
+)
+def test_rename_refuses_names_that_do_not_fit(columns, names, message):
+    df = pd.DataFrame({"Total score": [7.1], "year": [2019]})
+    with pytest.raises(ModuleError, match=re.escape(message)):
+        run_op("rename", df, {"columns": columns, "names": names})
 
 
 def test_cor_pearson_and_spearman():
