@@ -791,6 +791,7 @@ The training proposal sets the column itself when the project has a test dataset
 most 10% of the test rows have a value the training rows hold (it warns instead when 90% or more do).
 Of several repeated columns named like an identifier (`id`, `user_id`, or an id fused to the initial of what it numbers: `iid`, `pid`, `uid`), it takes the first whose values the test data does not repeat, as a person's `iid` against a subject number `id` that restarts in every block of the data; if none is, the first.
 It proposes a repeated column that the project's test datasets all lack as well (and leaves it out of the inputs): the test rows cannot be matched to the training rows by it.
+Failing a column named like an identifier, it proposes, and leaves out of the inputs, a column of categories or text whose test values are new in the same way (10 or more values on 2 rows or more each on average, and at most 10% of the test rows with a value the training rows hold), such as a job title that no training row has (of the five such columns with the most values, the first whose test values are new): as an input, a value it has not seen would be read as its rarest one. The analysis page does not show this one.
 A training run says so when such a column holds codes (values of 8 characters or more with a digit
 and no space) on about 3 rows or more each, and holds at least 5% of what the model relies on. It also says so when the group
 column, of any kind of values, is an input that holds at least 5% of what the model relies on: groups next to each other in a number
