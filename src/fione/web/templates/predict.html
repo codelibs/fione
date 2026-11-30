@@ -21,9 +21,9 @@
   <div class="alert alert-danger" role="alert" id="upload-error" tabindex="-1" autofocus>
     {{ icon("alert") }}
     <div class="stack-tight">
-      <p><strong>{{ t('predict.error.missing', n=missing|length) }}</strong></p>
+      <p><strong>{{ t('predict.error.missing_dataset' if from_dataset else 'predict.error.missing', n=missing|length) }}</strong></p>
       <ul class="error-list">{% for name in missing %}<li><code>{{ name }}</code></li>{% endfor %}</ul>
-      <p>{{ t('predict.error.missing_hint') }}</p>
+      <p>{{ t('predict.error.missing_dataset_hint' if from_dataset else 'predict.error.missing_hint') }}</p>
     </div>
   </div>
   {% endif %}
@@ -40,6 +40,19 @@
       <button type="submit" class="btn btn-primary btn-lg"><span class="spinner" aria-hidden="true"></span>{{ icon("upload") }}{{ t('predict.upload') }}</button>
     </div>
   </form>
+  {% if choices %}
+  <form class="card card-padded stack" method="get" action="{{ base }}/predict">
+    <div class="field">
+      <label class="field__label" for="predict-dataset">{{ t('predict.pick') }}</label>
+      <div class="cluster">
+        <select class="input" id="predict-dataset" name="dataset" required>
+          {% for d in choices %}<option value="{{ d.id }}">{{ d.name }} ({{ t('predict.pick_rows', rows="{:,}".format(d.n_rows)) }})</option>{% endfor %}
+        </select>
+        <button type="submit" class="btn btn-secondary">{{ t('predict.pick_button') }}</button>
+      </div>
+    </div>
+  </form>
+  {% endif %}
   {% else %}
   {% if detail %}
   <div class="alert alert-danger" role="alert" tabindex="-1" autofocus>{{ icon("alert") }}<div class="stack-tight"><p><strong>{{ t('predict.error.run') }}</strong></p><p class="alert__detail">{{ t('upload.error.detail', detail=detail) }}</p></div></div>

@@ -967,16 +967,25 @@ def _predict_view(
     ctx: Ctx,
     record: ModelRecord,
     *,
+    conn=None,
     dataset: Dataset | None = None,
     status: int = 200,
     problem=None,
     missing=None,
+    from_dataset: bool = False,
     detail: str | None = None,
 ) -> Response:
     columns = _model_columns(request, record)
-    extra = []
+    extra, choices = [], []
     if dataset is not None and columns is not None:
         extra = [n for n in _names(dataset) if n not in set(columns[0])]
+    if dataset is None and columns is not None and conn is not None:
+        # the datasets of the project that hold every input of the model, newest first
+        choices = [
+            d
+            for d in projects.list_datasets(conn, ctx.project.id)[::-1]
+            if set(columns[0]) <= set(_names(d))
+        ]
     here = f"/projects/{ctx.project.id}/models/{record.id}/predict"  # for the language switch
     here += f"?dataset={dataset.id}" if dataset is not None else ""
     return _view(
@@ -989,9 +998,11 @@ def _predict_view(
         columns=columns,
         dataset=dataset,
         extra=extra,
+        choices=choices,
         limit=_size(request.app.state.settings.max_upload_bytes),
         problem=problem,
         missing=missing,
+        from_dataset=from_dataset,
         detail=detail,
     )
 
@@ -1000,11 +1011,20 @@ def _predict_view(
 def predict_page(
     request: Request, conn: Conn, pid: str, mid: str, dataset: str | None = None
 ) -> Response:
-    """Upload a CSV to predict on, then (``?dataset=``) choose the columns of the result."""
+    """Upload a CSV, or choose a dataset of the project, to predict on, then (``?dataset=``)
+    choose the columns of the result. A dataset that lacks an input of the model is refused,
+    as an upload is."""
     ctx = _page(request, conn, pid, "write")
     record = _model(conn, ctx, mid)
     chosen = None if dataset is None else _dataset(conn, ctx, dataset)
-    return _predict_view(request, ctx, record, dataset=chosen)
+    columns = _model_columns(request, record)
+    if chosen is not None and columns is not None:
+        missing = [c for c in columns[0] if c not in set(_names(chosen))]
+        if missing:
+            return _predict_view(
+                request, ctx, record, conn=conn, status=422, missing=missing, from_dataset=True
+            )
+    return _predict_view(request, ctx, record, conn=conn, dataset=chosen)
 
 
 @router.post("/projects/{pid}/models/{mid}/predict")
@@ -1017,12 +1037,14 @@ async def predict_upload(request: Request, conn: Conn, pid: str, mid: str) -> Re
     try:
         dataset = await _receive_csv(request, conn, ctx, DatasetType.TEST)
     except _UploadProblem as problem:
-        return _predict_view(request, ctx, record, status=problem.status, problem=problem)
+        return _predict_view(
+            request, ctx, record, conn=conn, status=problem.status, problem=problem
+        )
     names = set(_names(dataset))
     missing = [c for c in columns[0] if c not in names]
     if missing:  # nothing to predict on: the upload is not kept
         projects.delete_dataset(conn, _storage(request), dataset.id)
-        return _predict_view(request, ctx, record, status=422, missing=missing)
+        return _predict_view(request, ctx, record, conn=conn, status=422, missing=missing)
     return RedirectResponse(f"/projects/{pid}/models/{record.id}/predict?dataset={dataset.id}", 303)
 
 
@@ -1032,10 +1054,16 @@ def predict_run(request: Request, conn: Conn, pid: str, mid: str, form: Posted) 
         ctx = _page(request, conn, pid, "write")
         record = _model(conn, ctx, mid)
         problem = _UploadProblem(422, "analysis.error.too_many_fields")
-        return _predict_view(request, ctx, record, status=422, problem=problem)
+        return _predict_view(request, ctx, record, conn=conn, status=422, problem=problem)
     ctx = _action(request, conn, pid, _text(form, "csrf_token"))
     record = _model(conn, ctx, mid)
     dataset = _dataset(conn, ctx, _text(form, "dataset_id"))
+    columns = _model_columns(request, record)
+    missing = [c for c in (columns[0] if columns else []) if c not in set(_names(dataset))]
+    if missing:
+        return _predict_view(
+            request, ctx, record, conn=conn, status=422, missing=missing, from_dataset=True
+        )
     try:
         job = models.submit_batch_predict(
             conn,
