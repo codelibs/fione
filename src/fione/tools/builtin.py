@@ -766,6 +766,9 @@ TIME_DATE_VALUES = 20
 TIME_DATE_ROWS = 300
 TIME_DATE_DAYS = 30
 TIME_DATE_MAX_DAYS = 365 * 50  # a column of dates over more years is an attribute, not a series
+# Fewer dates or days order the rows too when every date is on this share of the rows or more: a
+# period (the week or the month of each row), not the few dates of some events
+TIME_PERIOD_SHARE = 0.01
 # A column of birth dates is an attribute of the rows, not the time they are in.
 _BIRTH_NAME = re.compile(r"(?i)birth|dob|born|生年|誕生")
 # An id fused to the initial of what it numbers (iid, pid, uid, cid, sid, oid, gid, tid), as the
@@ -1250,10 +1253,11 @@ def date_time_column(
 ) -> tuple[str, pd.Series] | None:
     """The first plain-named column of dates other than ``target`` with no missing
     value, ``TIME_DATE_VALUES`` or more different dates and ``TIME_DATE_DAYS`` or more days from
-    the first to the last, in a dataset of ``TIME_DATE_ROWS`` rows or more: the column that may
-    order the rows in time, which ``time_column`` can use (its name and its dates); else None.
-    A column of birth dates or of dates over more than ``TIME_DATE_MAX_DAYS`` days is left out.
-    Each candidate is read whole."""
+    the first to the last, or two or more dates each on ``TIME_PERIOD_SHARE`` of the rows or more
+    (a period, such as the week of each row), in a dataset of ``TIME_DATE_ROWS`` rows or more:
+    the column that may order the rows in time, which ``time_column`` can use (its name and its
+    dates); else None. A column of birth dates or of dates over more than ``TIME_DATE_MAX_DAYS``
+    days is left out. Each candidate is read whole."""
     if dataset.n_rows < TIME_DATE_ROWS:
         return None
     for col in profile.columns:
@@ -1261,16 +1265,21 @@ def date_time_column(
             col.name == target
             or col.kind != "datetime"
             or col.missing_rate > 0
-            or col.n_unique < TIME_DATE_VALUES
+            or col.n_unique < 2
             or not _is_plain(col.name)
             or _BIRTH_NAME.search(col.name)
         ):
             continue
         values = ingest.read_dataset(ctx.storage, dataset, [col.name])[col.name]
         dates = parse_datetimes(values)  # as the engine reads a time column (``_order_codes``)
-        if dates.isna().any() or dates.nunique() < TIME_DATE_VALUES:
+        if dates.isna().any() or dates.nunique() < 2:
             continue
-        if TIME_DATE_DAYS <= (dates.max() - dates.min()).days <= TIME_DATE_MAX_DAYS:
+        days = (dates.max() - dates.min()).days
+        if days > TIME_DATE_MAX_DAYS:
+            continue
+        if dates.nunique() >= TIME_DATE_VALUES and days >= TIME_DATE_DAYS:
+            return col.name, dates
+        if dates.value_counts(normalize=True).min() >= TIME_PERIOD_SHARE:
             return col.name, dates
     return None
 
