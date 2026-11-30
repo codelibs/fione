@@ -95,7 +95,45 @@ def rbind(df, params, ctx):
 
 def concat(df, params, ctx):
     other = _other(ctx)
-    return _side_by_side(df, other) if params["axis"] == 1 else _stacked(df, other)
+    if params["axis"] == 1:
+        return _side_by_side(df, other)
+    return ModuleOutput(_stacked(df, other), notes=_one_side_notes(df, other))
+
+
+_COLUMNS_NAMED = 10  # columns of one side only that a note names, per side
+
+
+def _one_side_notes(df: pd.DataFrame, other: pd.DataFrame) -> tuple[dict, ...]:
+    """What to tell about the columns only one of two stacked datasets has: the other's rows leave
+    them empty, so the same quantity under two names (a column renamed between files) ends up
+    split over two half-empty columns."""
+    mine = [str(c) for c in df.columns if c not in other.columns]
+    theirs = [str(c) for c in other.columns if c not in df.columns]
+    if not mine and not theirs:
+        return ()
+
+    def listed(names: list[str]) -> str:
+        more = len(names) - _COLUMNS_NAMED
+        return ", ".join(names[:_COLUMNS_NAMED]) + (f" and {more} more" if more > 0 else "")
+
+    sides = [f"only this dataset has {listed(mine)}"] if mine else []
+    sides += [f"only the other dataset has {listed(theirs)}"] if theirs else []
+    count = len(mine) + len(theirs)
+    note = (
+        f"{count} {'column is' if count == 1 else 'columns are'} filled on one side only"
+        f" ({'; '.join(sides)}); the other side's rows leave "
+        f"{'it' if count == 1 else 'them'} empty. If two columns hold the same thing under"
+        " different names, give them one name before stacking."
+    )
+    return (
+        {
+            "message": note,
+            "kind": "concat_one_side",
+            "columns_this": mine[:_COLUMNS_NAMED],
+            "columns_other": theirs[:_COLUMNS_NAMED],
+            "columns_one_side": count,
+        },
+    )
 
 
 _SUMMARIES = ("mean", "min", "max", "sum", "std", "last")
