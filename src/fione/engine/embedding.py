@@ -48,12 +48,12 @@ class EmbeddingUnavailable(ConfigError):
 @dataclass(frozen=True)
 class EmbeddingSpec:
     """What is embedded: the backend, a name for the model, the layer (a fraction of the depth,
-    0.75: the layer three quarters of the way up) and the longest text read (in tokens). The
+    0.667: the layer two thirds of the way up) and the longest text read (in tokens). The
     vector of a text is the mean over its tokens of that layer's hidden states."""
 
     backend: str
     model: str
-    layer: float = 0.75
+    layer: float = 0.667
     max_length: int = 384
 
     @property

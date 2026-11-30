@@ -164,7 +164,7 @@ class TrainConfig:
     # the cross-validation decides whether it helps); without one it is not tried.
     embedding_backend: str | None = None
     embedding_model: str = ""
-    embedding_layer: float = 0.75
+    embedding_layer: float = 0.667
     embedding_max_length: int = 384
     # More models whose vectors are read the same way (up to ``MAX_EXTRA_EMBEDDINGS``), each
     # ``{"model": label, "layer": fraction}`` (the layer defaults to ``embedding_layer``). Each

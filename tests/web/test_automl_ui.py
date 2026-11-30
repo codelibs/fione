@@ -460,7 +460,7 @@ def test_every_training_parameter_round_trips_into_the_job(world):
         "extra_weight": 1.0,  # not on the form
         "embedding_backend": None,  # not on the form
         "embedding_model": "",  # not on the form
-        "embedding_layer": 0.75,  # not on the form
+        "embedding_layer": 0.667,  # not on the form
         "embedding_max_length": 384,  # not on the form
         "embedding_extra": [],  # not on the form
         "cost_miss": None,  # not on the form

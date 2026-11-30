@@ -121,7 +121,7 @@ def test_extract_needs_a_cache_directory(monkeypatch):
 
 def test_the_settings_are_checked():
     ok = TrainConfig(target="y", embedding_backend="fake", embedding_model="toy")
-    assert ok.embedding == SPEC.__class__("fake", "toy", 0.75, 384) and ok.validate()
+    assert ok.embedding == SPEC.__class__("fake", "toy", 0.667, 384) and ok.validate()
     assert TrainConfig(target="y").embedding is None
     for bad in (
         {"embedding_backend": "nothing", "embedding_model": "toy"},
