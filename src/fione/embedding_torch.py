@@ -156,13 +156,79 @@ class TorchLMBackend:
 
     def _run(self, model, batches: list) -> list:
         """``(rows, vectors)`` of each batch, read by one copy of the model."""
+        return [(at, self._vectors(model, dict(tokens.to(model.device)))) for at, tokens in batches]
+
+    def _vectors(self, model, tokens: dict) -> np.ndarray:
+        """The vectors of one batch; a batch too large for the GPU's memory is read in halves
+        (down to one text at a time)."""
+        cuda = getattr(self._torch, "cuda", None)
+        out_of_memory = getattr(cuda, "OutOfMemoryError", ())
+        try:
+            return self._pool(model, tokens)
+        except out_of_memory:
+            if len(tokens["input_ids"]) == 1:
+                raise
+        gc.collect()  # here, once the failed run's memory is no longer held
+        cuda.empty_cache()
+        half = len(tokens["input_ids"]) // 2
+        return np.concatenate(
+            [
+                self._vectors(model, {k: v[:half] for k, v in tokens.items()}),
+                self._vectors(model, {k: v[half:] for k, v in tokens.items()}),
+            ]
+        )
+
+    def _pool(self, model, tokens: dict) -> np.ndarray:
+        """The mean over each text's tokens of the layer read."""
         torch = self._torch
-        parts = []
-        for at, tokens in batches:
-            tokens = tokens.to(model.device)
-            with torch.no_grad():
-                states = model(**tokens, output_hidden_states=True).hidden_states[self.layer]
+        with torch.no_grad():
+            states = self._states(model, tokens)
             mask = tokens["attention_mask"].unsqueeze(-1).to(states.device, torch.float32)
             mean = (states.float() * mask).sum(1) / mask.sum(1).clamp(min=1)
-            parts.append((at, mean.cpu().numpy()))
-        return parts
+        return mean.cpu().numpy()
+
+    def _states(self, model, tokens):
+        """The hidden states of the layer read. Where the model's layers are a list, the layer
+        read is not the last, and stopping there was seen to give what the model gives (checked
+        once per copy, on one text), the run stops at that layer: the layers above it are not
+        run, and the states of the layers below it are not kept."""
+        layers = getattr(model, "layers", None)
+        if layers is None or not 0 < self.layer < len(layers) or not self._stops(model, tokens):
+            return model(**tokens, output_hidden_states=True).hidden_states[self.layer]
+        return self._stopped(model, tokens, self.layer)
+
+    def _stops(self, model, tokens) -> bool:
+        """Whether the states caught at layer 1 are the model's ``hidden_states[1]``, the
+        numbering the layer read assumes."""
+        seen = self.__dict__.setdefault("_stops_seen", {})
+        if id(model) not in seen:
+            one = {k: v[:1] for k, v in tokens.items()}
+            full = model(**one, output_hidden_states=True).hidden_states[1]
+            caught = self._stopped(model, one, 1)
+            seen[id(model)] = (
+                caught is not None
+                and getattr(caught, "shape", None) == getattr(full, "shape", ())
+                and bool((caught == full).all())
+            )
+        return seen[id(model)]
+
+    @staticmethod
+    def _stopped(model, tokens, layer: int):
+        caught = []
+
+        def catch(module, args, output):
+            caught.append(output[0] if isinstance(output, tuple) else output)
+            raise _Reached
+
+        hook = model.layers[layer - 1].register_forward_hook(catch)
+        try:
+            model(**tokens)
+        except _Reached:
+            pass
+        finally:
+            hook.remove()
+        return caught[0] if caught else None  # None: the layer was not run
+
+
+class _Reached(Exception):
+    """Raised from the read layer's hook to end the run there."""
