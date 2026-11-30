@@ -333,6 +333,31 @@ def test_frame_ops(op, params, other, df, expected):
     assert list(out.columns) == list(expected.columns)
 
 
+def test_concat_of_rows_names_the_columns_one_side_only_has():
+    module = get_builtin("concat")
+    params = validate_args(module.params, {"other_dataset_id": 1, "axis": 0})
+    old = pd.DataFrame({"Country": ["a", "b"], "Total score": [7.1, 6.2], "year": [2015] * 2})
+    new = pd.DataFrame({"Country": ["a"], "Score": [7.0], "year": [2019]})
+    out = module.run(old, params, ModuleContext(new, None))
+    assert out.df["Score"].isna().sum() == 2 and out.df["Total score"].isna().sum() == 1
+    (note,) = out.notes
+    assert note["message"] == (
+        "2 columns are filled on one side only (only this dataset has Total score; only the"
+        " other dataset has Score); the other side's rows leave them empty. If two columns hold"
+        " the same thing under different names, give them one name before stacking."
+    )
+    assert (note["kind"], note["columns_this"], note["columns_other"]) == (
+        "concat_one_side", ["Total score"], ["Score"]
+    )  # fmt: skip
+    wide = pd.DataFrame({f"c{i}": [1] for i in range(12)})
+    (note,) = module.run(old, params, ModuleContext(wide, None)).notes
+    assert "c9 and 2 more);" in note["message"] and note["columns_one_side"] == 15
+    assert module.run(old, params, ModuleContext(old.iloc[:1], None)).notes == ()
+    side = validate_args(module.params, {"other_dataset_id": 1})
+    out = module.run(old, side, ModuleContext(pd.DataFrame({"Score": [7.0, 6.0]}), None))
+    assert out.notes == ()  # side by side: every row has every column
+
+
 def test_cor_pearson_and_spearman():
     df = expect(a=[1.0, 2, 3, 4, 5], b=[1.0, 8, 27, 64, 125], c=[5.0, 4, 3, 2, 1])
     # frame_cor.py: the correlation matrix of the columns, in their order, without labels
