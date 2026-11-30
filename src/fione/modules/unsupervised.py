@@ -45,10 +45,14 @@ def _schema(properties: dict, required: tuple[str, ...] = ()) -> dict:
     return {"type": "object", "properties": properties, "required": list(required)}
 
 
+_LISTED_COLUMNS = 10  # columns a note names, the others counted
+
+
 def _chosen(df: pd.DataFrame, names: list[str]) -> tuple[list[str], np.ndarray, tuple[dict, ...]]:
-    """The columns to use as a float matrix, and a note naming the number columns left out: with
-    no ``names``, an id or a column of one value says nothing of which rows are alike (and an id
-    would group the rows by their order). Named columns are used as they are."""
+    """The columns to use as a float matrix, and notes naming the columns left out: with no
+    ``names``, only the number columns are read, and of those an id or a column of one value says
+    nothing of which rows are alike (and an id would group the rows by their order). Named
+    columns are used as they are."""
     if names:
         return (*numeric_matrix(df, names), ())
     numbers = [
@@ -56,20 +60,48 @@ def _chosen(df: pd.DataFrame, names: list[str]) -> tuple[list[str], np.ndarray, 
         for c in df.columns
         if pd.api.types.is_numeric_dtype(df[c]) and not pd.api.types.is_bool_dtype(df[c])
     ]
+    if not numbers:
+        raise ModuleError("the dataset has no number columns, and only number columns are read")
     left_out = []
     for c in numbers:
         values = df[c].dropna()
         kind = _infer_kind(values, int(values.nunique()), int(df[c].isna().sum()), c)
         if len(values) and kind in ("id", "constant"):
             left_out.append(c)
+    notes = _not_numbers_note(df, numbers)
     if not left_out or len(left_out) == len(numbers):  # none left to use: the data is as it is
-        return (*numeric_matrix(df, []), ())
-    columns, matrix = numeric_matrix(df.drop(columns=left_out), [])
+        return (*numeric_matrix(df, numbers), notes)
+    dropped = set(left_out)
+    columns, matrix = numeric_matrix(df, [c for c in numbers if c not in dropped])
     message = (
         f"left out {', '.join(left_out)}: an id or a column of one value says nothing of which "
         "rows are alike; name the columns in 'columns' to use them"
     )
-    return columns, matrix, ({"message": message, "kind": "columns_left_out", "columns": left_out},)
+    note = {"message": message, "kind": "columns_left_out", "columns": left_out}
+    return columns, matrix, (note, *notes)
+
+
+def _not_numbers_note(df: pd.DataFrame, numbers: list[str]) -> tuple[dict, ...]:
+    """A note naming the columns that are not numbers (the first ``_LISTED_COLUMNS``), which the
+    default leaves out: a number written as text would otherwise drop out unseen."""
+    read = set(numbers)
+    others = [str(c) for c in df.columns if c not in read]
+    if not others:
+        return ()
+    more = len(others) - _LISTED_COLUMNS
+    named = ", ".join(others[:_LISTED_COLUMNS]) + (f" and {more} more" if more > 0 else "")
+    message = (
+        f"only number columns are read, so {named} were not: a number written as text is read "
+        "once it is turned into a number column (Calc with number(column))"
+    )
+    return (
+        {
+            "message": message,
+            "kind": "columns_not_numbers",
+            "columns": others[:_LISTED_COLUMNS],
+            "more": max(more, 0),
+        },
+    )
 
 
 def _fill_gaps(columns: list[str], matrix: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
