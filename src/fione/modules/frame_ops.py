@@ -123,7 +123,7 @@ def _one_side_notes(df: pd.DataFrame, other: pd.DataFrame) -> tuple[dict, ...]:
         f"{count} {'column is' if count == 1 else 'columns are'} filled on one side only"
         f" ({'; '.join(sides)}); the other side's rows leave "
         f"{'it' if count == 1 else 'them'} empty. If two columns hold the same thing under"
-        " different names, give them one name before stacking."
+        " different names, give them one name with Rename columns before stacking."
     )
     return (
         {
@@ -952,6 +952,25 @@ def replace(df, params, ctx):
     return df
 
 
+def rename(df, params, ctx):
+    """Give the columns ``columns`` the names ``names``, in the same order; the other columns and
+    the values stay. Two columns can swap their names."""
+    old, new = params["columns"], [n.strip() for n in params["names"]]
+    if not old or len(old) != len(new):
+        raise ModuleError("name the columns to rename and as many new names, in the same order")
+    pick_columns(df, old)
+    if len(set(old)) != len(old):
+        raise ModuleError("each column can be renamed once")
+    if not all(new):
+        raise ModuleError("a new name cannot be empty")
+    if len(set(new)) != len(new):
+        raise ModuleError("the new names must differ from each other")
+    taken = [n for n in new if n in df.columns and n not in old]
+    if taken:
+        raise ModuleError(f"other columns already have the names {taken}")
+    return df.rename(columns=dict(zip(old, new, strict=True)))
+
+
 def rslice(df, params, ctx):
     return df[row_mask(df, params["row_conditions"])]
 
@@ -1127,6 +1146,7 @@ _op(
     unpivot,
 )
 _op("rbind", "Combine rows", {"other_dataset_id": _OTHER}, ("other_dataset_id",), rbind)
+_op("rename", "Rename columns", {"columns": _NAMES, "names": _NAMES}, ("columns", "names"), rename)
 _op(
     "rank",
     "Add the rank within a group",

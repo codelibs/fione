@@ -339,6 +339,12 @@ names the values of each that the other dataset does not have at all (a country 
 differently, counted over all its years). A key written another way in the two tables can so be
 found and fixed.
 
+To stack files of one table whose column names changed from one file to the next (a yearly
+release, say), give the columns one name with **Rename columns** (`rename`: the `columns` and
+their new `names`, in the same order) and then stack the rows with **Concatenate datasets**
+(`concat`, `axis` 0). Concatenate keeps a column that only one file has, empty in the other's
+rows, and its job names such columns.
+
 ## Data with one column per time
 
 Sales kept as one column per day (`d_1`, `d_2`, ...) have a column for every time and no column
