@@ -901,3 +901,16 @@ def test_an_empty_cell_is_missing_alike_in_csv_and_json(conn, storage, project):
     )
     assert csv_df.isna().equals(json_df.isna())
     assert csv_df.dtypes.tolist() == json_df.dtypes.tolist()
+
+
+def test_a_cell_longer_than_the_csv_modules_limit_is_read_in_its_columns(conn, storage, project):
+    long = "word " * 40_000  # 200,000 characters: over the csv module's default limit
+    tsv = "id\ttext\tlabel\n" + "".join(
+        f"{i}\t{long if i == 0 else 'short text'}\t{i % 2}\n" for i in range(20)
+    )
+    ds, df = load(conn, storage, project, tsv.encode())
+    assert list(df.columns) == ["id", "text", "label"] and ds.n_rows == 20
+    assert df["text"].iloc[0] == long and df["label"].tolist() == [i % 2 for i in range(20)]
+    padded = "id,text,label\n" + f'0,"{long}",1\n' + "1,short\n"  # a short row to pad
+    ds, df = load(conn, storage, project, padded.encode())
+    assert ds.n_rows == 2 and df["text"].iloc[0] == long and pd.isna(df["label"].iloc[1])

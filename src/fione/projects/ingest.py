@@ -25,6 +25,11 @@ from fione.storage import Storage
 
 log = logging.getLogger(__name__)
 
+# The longest cell the csv module reads, where it detects the delimiter and pads short rows: its
+# own limit (131,072 characters) would stop those at one long text; this one still bounds what
+# a quote left open to the end of a file holds in memory before the file is refused.
+csv.field_size_limit(1 << 26)
+
 _SAMPLE_SIZE = 1 << 20
 _COPY_CHUNK = 1 << 20
 _BLOCK_SIZE = 1 << 20
@@ -139,7 +144,7 @@ def _quoted_line_break(text: str, delimiter: str) -> bool:
             for row in csv.reader(io.StringIO(text), delimiter=delimiter)
             for cell in row
         )
-    except csv.Error:  # a cell longer than the csv module takes: read it as one that may
+    except csv.Error:  # a sample the csv module cannot read: read it as one that may
         return True
 
 
@@ -479,7 +484,7 @@ def _pad_short_rows(path: Path, out: Path, encoding: str, delimiter: str) -> int
     trailing separator), and with them the empty cells at the end of a row; a shorter row gets
     empty cells at its end, as a spreadsheet reads it. A row longer than the header is refused:
     where its extra cells belong cannot be told. Raises ``csv.Error`` for a file the csv module
-    does not read strictly (an unterminated quote, a cell over its size limit)."""
+    does not read strictly (an unterminated or stray quote)."""
     short = 0
     with (
         path.open(encoding=encoding, newline="") as source,
