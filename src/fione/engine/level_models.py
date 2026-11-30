@@ -315,7 +315,9 @@ def _screen(group: LevelDiscriminant, rows: pd.DataFrame, y: np.ndarray, seed: i
         return False
     own = LevelDiscriminant(group.column, list(group.features)).fit(sample, labels)
     one = LevelDiscriminant(group.column, list(group.features))
-    one.fit(sample.assign(**{group.column: 0.0}), labels)  # every row has the one value
+    same = sample.copy(deep=False)
+    same[group.column] = 0.0  # every row has the one value (any name: assign() takes "self")
+    one.fit(same, labels)
     a, b = own._oof, one._oof
     ok = np.isfinite(a) & np.isfinite(b)
     if ok.sum() < 200 or labels[ok].min() == labels[ok].max():

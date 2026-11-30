@@ -324,7 +324,7 @@ def lag(df, params, ctx):
         wide = wide.astype(
             "Int64" if isinstance(wide.dtype, pd.api.extensions.ExtensionDtype) else "int64"
         )
-    df = df.assign(**{time: wide})
+    df = _with_column(df, time, wide)
     keys = [*by, time]
     grouped = df.groupby(keys)[columns]
     # a group and time whose values are all missing stays empty (a sum would give 0)
@@ -584,7 +584,15 @@ def rank(df, params, ctx):
     name = unique_names(
         [str(c) for c in df.columns] + [f"{column}_{'dense_' if dense else ''}rank"]
     )
-    return df.assign(**{name[-1]: values})
+    return _with_column(df, name[-1], values)
+
+
+def _with_column(df: pd.DataFrame, name: str, values) -> pd.DataFrame:
+    """``df`` with the column ``name`` set to ``values``, as a new frame that does not copy the
+    other columns; unlike ``df.assign(**{name: values})``, any name works ("self" too)."""
+    out = df.copy(deep=False)
+    out[name] = values
+    return out
 
 
 def calc(df, params, ctx):
@@ -597,7 +605,7 @@ def calc(df, params, ctx):
         raise ModuleError(f"column '{name}' already exists")
     check_cells(len(df), len(df.columns) + 1)
     values, infinite = evaluate(params["expression"], df)
-    out = df.assign(**{name: values})  # not a copy of the other columns
+    out = _with_column(df, name, values)
     return ModuleOutput(out, notes=_calc_notes(infinite, len(df)))
 
 

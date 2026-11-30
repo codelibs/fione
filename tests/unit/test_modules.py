@@ -17,7 +17,7 @@ from fione import db
 from fione.auth import service as auth
 from fione.auth.roles import ProjectAccess, Role
 from fione.jobs import store
-from fione.modules import expression, registry, service, unsupervised
+from fione.modules import expression, frame_ops, registry, service, unsupervised
 from fione.modules.registry import ModuleContext, ModuleError, get_builtin, validate_output
 from fione.projects import ingest
 from fione.projects import service as projects
@@ -1825,6 +1825,24 @@ def test_calc_refuses_a_missing_empty_or_existing_name():
         calc("1", name="a")
     with pytest.raises(ModuleError, match="column 'a' already exists"):
         calc("1", name=" a ")
+
+
+def test_calc_and_lag_take_any_column_name_also_one_of_python_s_own():
+    df = pd.DataFrame({"id1": [1, 2, 3], "id2": [1, 3, 3]})
+    out, _ = run_op("calc", df, {"name": "self", "expression": "id1 == id2"})
+    assert list(out.columns) == ["id1", "id2", "self"] and out["self"].tolist() == [1, 0, 1]
+    kept, _ = run_op("rslice", out, {"row_conditions": "self == 0"})
+    assert kept["id1"].tolist() == [2]
+    added = frame_ops._with_column(df, "self", [7, 8, 9])  # on the frame itself, not a copy
+    replaced = frame_ops._with_column(df, "id1", [0, 0, 0])
+    assert list(df.columns) == ["id1", "id2"] and df["id1"].tolist() == [1, 2, 3]
+    assert added["self"].tolist() == [7, 8, 9] and replaced["id1"].tolist() == [0, 0, 0]
+    months = pd.DataFrame({"self": [1, 2, 3], "sales": [10.0, 20.0, 30.0]})
+    out, _ = run_op("lag", months, {"time": "self", "columns": ["sales"]})
+    assert out["sales_lag1"].fillna(-1).tolist() == [-1, 10.0, 20.0]
+    assert out["self"].tolist() == [1, 2, 3]
+    ranked, _ = run_op("rank", pd.DataFrame({"self": [3.0, 1.0, 2.0]}), {"column": "self"})
+    assert list(ranked.columns) == ["self", "self_rank"]
 
 
 def test_calc_is_refused_over_the_cell_cap(monkeypatch):
