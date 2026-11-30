@@ -2816,8 +2816,6 @@ def test_propose_reads_day_first_dates_as_the_engine_does(env):
 @pytest.mark.parametrize(
     "kwargs",
     [
-        {"days": 10},  # too few different dates
-        {"days": 25},  # fewer than 30 days from the first to the last
         {"rows": 200, "days": 100},  # too few rows to be a series
         {"missing": True},  # time_column refuses a missing value
         {"name": "date_of_birth"},  # an attribute of the rows, not the time they are in
@@ -2828,6 +2826,40 @@ def test_propose_reads_day_first_dates_as_the_engine_does(env):
 )
 def test_propose_is_silent_about_a_date_column_that_cannot_order_the_rows(env, kwargs):
     assert "time_hint" not in codes(_propose_dated(env, **kwargs))
+
+
+@pytest.mark.parametrize("days", [2, 10, 25])
+def test_propose_warns_about_a_period_column_of_few_dates_each_on_many_rows(env, days):
+    # fewer than 20 dates or 30 days, but every date is on many rows: the week or the month of
+    # each row, which orders them in time
+    result = _propose_dated(env, days=days)
+    assert result["config"]["time_column"] is None
+    assert next(w for w in result["warnings"] if w["code"] == "time_hint")["params"] == {
+        "column": "when"
+    }
+
+
+def test_propose_is_silent_about_a_few_event_dates_some_on_few_rows(env):
+    # 10 dates, but one of them on 5 of the 2,000 rows: the dates of some events, not a period
+    rows = 2_000
+    days = np.r_[np.arange(rows - 5) % 9, np.full(5, 9)]
+    frame = pd.DataFrame(
+        {
+            "when": (pd.Timestamp("2020-01-01") + pd.to_timedelta(days, unit="D")).strftime(
+                "%Y-%m-%d"
+            ),
+            "x": np.random.default_rng(0).normal(size=rows),
+            "label": np.random.default_rng(1).integers(0, 2, rows),
+        }
+    )
+    ds = ingest.ingest_batches(
+        env.storage, env.conn, env.project.id, "events", DatasetType.TRAIN, [frame]
+    )
+    try:
+        result = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "label"})
+    finally:
+        projects.delete_dataset(env.conn, env.storage, ds.id)
+    assert "time_hint" not in codes(result)
 
 
 def test_propose_is_silent_about_dates_without_a_date_column_the_target_or_a_counter(env):

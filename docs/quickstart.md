@@ -637,8 +637,9 @@ year, an age or a day of the month repeats over rows too. The notice is conditio
 being ordered in time. When each value is on one row, the training proposal sets the column as "Order of the rows in
 time" instead of leaving it out as an ID, unless the classes could not all be validated in that
 order. When values repeat, it only warns and sets nothing. It also only warns about a column of
-dates (20 or more different dates over 30 days to 50 years, no missing value, in 300 rows or
-more, not a birth date) when it proposes no time column, since the date may order the rows in time. A time column turns the search for
+dates (20 or more different dates over 30 days to 50 years, or 2 or more dates each on at least
+1% of the rows, such as the week of each row; no missing value, in 300 rows or more, not a birth
+date) when it proposes no time column, since the date may order the rows in time. A time column turns the search for
 derived features off, so a run with the proposed column does not try them.
 When that column of dates sits next to a key of one or two columns (of 2 to 5,000 values, not a part of the
 calendar) such that each combination has one row per date on all but 1% of the rows, with 20 rows or
@@ -667,8 +668,9 @@ year, an age or a day of the month repeats over rows too. The notice is conditio
 being ordered in time. When each value is on one row, the training proposal sets the column as "Order of the rows in
 time" instead of leaving it out as an ID, unless the classes could not all be validated in that
 order. When values repeat, it only warns and sets nothing. It also only warns about a column of
-dates (20 or more different dates over 30 days to 50 years, no missing value, in 300 rows or
-more, not a birth date) when it proposes no time column, since the date may order the rows in time. A time column turns the search for
+dates (20 or more different dates over 30 days to 50 years, or 2 or more dates each on at least
+1% of the rows, such as the week of each row; no missing value, in 300 rows or more, not a birth
+date) when it proposes no time column, since the date may order the rows in time. A time column turns the search for
 derived features off, so a run with the proposed column does not try them.
 With a time column, the model does not read what only grows with time: a time column that is a
 plain number (a day counter) is left out of the inputs, and a date time column loses its year and
