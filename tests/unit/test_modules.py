@@ -1597,6 +1597,34 @@ def test_calc_names_the_column_that_is_not_numeric():
         calc("d + 1", dates)
 
 
+def test_calc_compares_a_text_column_with_text_in_quotes():
+    df = pd.DataFrame(
+        {
+            "team": ["home", "away", None, "home"],
+            "play side": pd.array(["left", "right", "left", None], dtype="string"),
+            "kind": pd.Categorical(["a", "b", "a", "b"]),
+            "n": [1.0, 2.0, 3.0, 4.0],
+            "day": pd.to_datetime(["2020-01-01"] * 4),
+        }
+    )
+    np.testing.assert_array_equal(calc('team == "home"', df), [1, 0, 0, 1])
+    np.testing.assert_array_equal(calc('"home" != team', df), [0, 1, 1, 0])
+    np.testing.assert_array_equal(calc('col("play side") == "left"', df), [1, 0, 1, 0])
+    np.testing.assert_array_equal(calc('kind != "a"', df), [0, 1, 0, 1])
+    np.testing.assert_array_equal(calc('where(team == "away", n, 0)', df), [0, 2, 0, 0])
+    np.testing.assert_array_equal(calc('(team == "home") & (n > 1)', df), [0, 0, 0, 1])
+    for text, match in [
+        ('n == "1"', "column 'n' holds numbers; compare it with a number"),
+        ('team < "home"', "compared with a column by == or !="),
+        ('(n + 1) == "x"', "compared with a column by == or !="),
+        ('nope == "x"', "unknown column 'nope'"),
+        ("team == home", "column 'team' is not numeric"),
+        ('day == "2020-01-01"', "column 'day' holds datetime64 values, not text"),
+    ]:
+        with pytest.raises(ModuleError, match=match):
+            calc(text, df)
+
+
 def test_calc_reads_a_yes_no_column_as_one_and_zero():
     flags = pd.DataFrame(
         {"yes": [True, False, True], "maybe": pd.array([True, None, False], dtype="boolean")}

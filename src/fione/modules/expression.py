@@ -95,6 +95,10 @@ def _glob(pattern: str):
     return matches
 
 
+def _is_text(node) -> bool:
+    return isinstance(node, ast.Constant) and isinstance(node.value, str)
+
+
 def _truth(values):
     """Whether each value is true: not 0 and not empty."""
     return (values != 0) & ~np.isnan(values)
@@ -174,6 +178,8 @@ class _Evaluator:
                     "compare two values at a time with == != < <= > >=, and put each"
                     " comparison in parentheses before joining it with & or |"
                 )
+            if (flags := self.text_comparison(node)) is not None:
+                return flags
             left = self.evaluate(node.left, depth)
             right = self.evaluate(node.comparators[0], depth)
             return _flag(_COMPARE[type(node.ops[0])](left, right))
@@ -181,12 +187,44 @@ class _Evaluator:
             return self.call(node, depth)
         raise ModuleError(f"not allowed in an expression: {_describe(node)}")
 
+    def text_comparison(self, node: ast.Compare):
+        """``column == "text"`` or ``!=`` (either way round): 1 where the column's value is that
+        text (or is not, for ``!=``), else 0; a missing value is not the text, as an empty value
+        is equal to no number. None when neither side is text in quotes."""
+        left, right = node.left, node.comparators[0]
+        if _is_text(right):
+            column, text = left, right.value
+        elif _is_text(left):
+            column, text = right, left.value
+        else:
+            return None
+        if type(node.ops[0]) not in (ast.Eq, ast.NotEq) or not (
+            isinstance(column, ast.Name)
+            or isinstance(column, ast.Call)
+            and isinstance(column.func, ast.Name)
+            and column.func.id == "col"
+        ):
+            raise ModuleError(
+                'text in quotes is compared with a column by == or !=, such as team == "home"'
+                ' or col("play side") != "left"'
+            )
+        label = self.column_arg("compare", [column])
+        series = self.df[label]
+        if pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(series):
+            raise ModuleError(f"column '{label}' holds numbers; compare it with a number")
+        kind = pd.api.types.infer_dtype(series, skipna=True)
+        if kind not in ("string", "empty", "mixed", "categorical"):
+            raise ModuleError(f"column '{label}' holds {kind} values, not text")
+        same = (series.astype("string") == text).to_numpy(dtype=bool, na_value=False)
+        return _flag(same if isinstance(node.ops[0], ast.Eq) else ~same)
+
     def number(self, node: ast.Constant):
         value = node.value
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ModuleError(
-                "only numbers can be written in an expression; write a column name with"
-                ' spaces or symbols as col("name")'
+                "only numbers can be written in an expression, and text in quotes only to"
+                ' compare a column with it (team == "home"); write a column name with spaces or'
+                ' symbols as col("name")'
             )
         try:
             number = float(value)
