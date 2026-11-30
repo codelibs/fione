@@ -865,6 +865,29 @@ def test_lowrank_projection_is_rebuilt_from_the_json_state(method):
     assert np.linalg.norm(recon - df.to_numpy()) / np.linalg.norm(df.to_numpy()) < 0.05
 
 
+@pytest.mark.parametrize("method", ["svd", "nmf"])
+def test_lowrank_reconstruction_error_is_large_for_a_row_unlike_the_others(method):
+    df = low_rank()  # rank 2: two components rebuild every row
+    params = {"method": method, "n_components": 2, "seed": 3, "error": True}
+    out, state = run_op("lowrank_train", df, params)
+    assert list(out.columns) == ["component_1", "component_2", "reconstruction_error"]
+    assert out["reconstruction_error"].max() < 1e-3 * (df.to_numpy() ** 2).sum(axis=1).min()
+    odd = df.head(3).copy()
+    odd.loc[1, "c"] += 5.0  # off the plane the model learned
+    scored, _ = run_op("lowrank_predict", odd, {"module_model_id": 1, "error": True}, state=state)
+    assert scored["reconstruction_error"].idxmax() == 1 and scored["reconstruction_error"][1] > 1
+    plain, _ = run_op("lowrank_predict", odd, {"module_model_id": 1}, state=state)
+    assert "reconstruction_error" not in plain.columns  # only when asked for
+
+
+def test_lowrank_svd_error_is_the_squares_the_components_leave():
+    rng = np.random.default_rng(1)
+    df = pd.DataFrame(rng.normal(size=(50, 5)), columns=list("abcde"))
+    out, _ = run_op("lowrank_train", df, {"n_components": 2, "error": True})
+    left = (df.to_numpy() ** 2).sum(axis=1) - (out[["component_1", "component_2"]] ** 2).sum(axis=1)
+    np.testing.assert_allclose(out["reconstruction_error"], left, rtol=1e-9, atol=1e-9)
+
+
 def test_lowrank_keeps_requested_columns_and_fills_gaps():
     df = low_rank().assign(keep=range(40))
     df.loc[3, "b"] = np.nan

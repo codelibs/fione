@@ -508,6 +508,29 @@ the BIC of the fit: lower is better between runs with another `n_components` on 
 but it does not choose the number of groups for you. A mixture is fitted on at most 200,000 rows
 (all are assigned), and one with full covariances over very many columns is refused (use `diag`).
 
+## Finding unusual rows
+
+To rank rows by how unusual they are when no column says which ones are (frauds, faults, odd
+readings), use **Low-rank projection (train)** (`lowrank_train`). It learns the few directions
+(`n_components`) that most rows follow, from the number columns (`columns`; by default every number
+column but an id or one that holds one value, a gap counting as the column's mean), and adds the
+row's position along each as `component_1`, `component_2`, …. With `error`, it also adds
+`reconstruction_error`: how far the row is from what those directions rebuild, the sum of the
+squared differences over its columns. **Low-rank projection (project)** applies the model to
+other rows, with `error` too.
+
+1. Take the logarithm of a column of amounts that spans several orders of magnitude, with **Add a
+   calculated column** (`log1p(amount)`), and use it instead of the amounts: the columns are read on
+   their own scale, so the largest values would decide everything.
+2. Train on the rows you have, with `columns` naming the inputs, `n_components` well below their
+   number and `error` on; `output_columns` keeps an id or other columns next to the result.
+3. Project the rows to check with that model and `error` on, and sort them by
+   `reconstruction_error`, largest first.
+
+`method` `nmf` (columns of 0 or more) learns parts that add up instead of directions; its error is
+read the same way. When some rows are labelled as unusual, a classification learned from them is
+usually far better.
+
 ## Learning a skewed target
 
 For a regression target of 0 or more that is skewed (prices, counts, durations) and is
