@@ -980,6 +980,23 @@ def test_a_wide_table_lists_only_so_many_columns_the_test_data_lacks(env):
     assert _absent_columns(result)["code"] == "columns_not_in_test_more"  # the rest are said
 
 
+def test_the_columns_the_test_data_lacks_are_counted_past_the_ones_a_proposal_examines(
+    env, monkeypatch
+):
+    monkeypatch.setattr(builtin, "_PROPOSE_MAX_COLUMNS", 50)  # the other 251 are not examined
+    columns = [f"feature_column_{i:04d}" for i in range(300)]
+    result = _propose_with_later_data(
+        env,
+        [(DatasetType.TEST, [columns[0]])],
+        train_columns=[*columns, "label"],
+    )
+    ignored = result["config"]["ignored_columns"]
+    assert ignored == columns[1 : 1 + builtin._MAX_IGNORED_LISTED]  # the first 200 it lacks
+    warning = _absent_columns(result)
+    assert warning["params"]["more"] == 299 - builtin._MAX_IGNORED_LISTED - 5  # all of the rest
+    assert "many_columns" in codes(result)
+
+
 def test_propose_compares_the_names_exactly_as_predicting_does(env):
     result = _propose_with_later_data(env, [(DatasetType.TEST, ["x", "z", "age ", "label"])])
     assert result["config"]["ignored_columns"] == ["Age"]

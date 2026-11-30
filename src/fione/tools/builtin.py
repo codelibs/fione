@@ -2108,13 +2108,15 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
     # the event, like the target, is no input: the rows to predict do not have it
     left_out_names = {target, *ignored, *left_out, *([event] if event else [])}
     features = [n for n in columns if n not in left_out_names]
-    absent = absent_from_test(ctx.conn, dataset, features)
+    # the schemas are read, not the data: every column counts, also past the ones examined
+    inputs = [n for n in names if n not in left_out_names]
+    absent = absent_from_test(ctx.conn, dataset, inputs)
     # A column that a test dataset lacks cannot be predicted from, so the proposal leaves it out.
     # A predict dataset may be the output of a batch prediction (with the columns of its input,
     # or some of them), so it only makes the warning. A column that another train dataset without
     # the target holds may have been added by a module to the train data and to the test data
     # alike (a join), so the test dataset is not the one to predict from.
-    lacking = absent_from_test(ctx.conn, dataset, features, (DatasetType.TEST,))
+    lacking = absent_from_test(ctx.conn, dataset, inputs, (DatasetType.TEST,))
     elsewhere = {
         name
         for other in projects.list_datasets(ctx.conn, dataset.project_id)
