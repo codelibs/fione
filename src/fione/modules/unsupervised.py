@@ -360,13 +360,22 @@ def _project(method: str, matrix: np.ndarray, components: np.ndarray) -> np.ndar
     return matrix @ components.T if method == "svd" else nmf_project(matrix, components)
 
 
-def _projection(df: pd.DataFrame, state: dict, output_columns: list[str]) -> pd.DataFrame:
+def _projection(
+    df: pd.DataFrame, state: dict, output_columns: list[str], error: bool = False
+) -> pd.DataFrame:
+    """The components of each row, and with ``error`` its ``reconstruction_error``: the sum of the
+    squared differences between the row's values (a gap at the column's mean) and the values the
+    components rebuild, which is large for a row unlike the ones the model learned from."""
     columns, means, components = _state_arrays(state, "lowrank", "low-rank", "means", "components")
     if state.get("method") not in ("svd", "nmf") or components.ndim != 2:
         raise ModuleError("the model state is damaged")
-    projected = _project(state["method"], _model_matrix(df, columns, means), components)
+    matrix = _model_matrix(df, columns, means)
+    projected = _project(state["method"], matrix, components)
     names = [f"component_{i + 1}" for i in range(len(components))]
-    return _with_columns(df, pd.DataFrame(projected, columns=names), output_columns)
+    result = pd.DataFrame(projected, columns=names)
+    if error:
+        result["reconstruction_error"] = ((matrix - projected @ components) ** 2).sum(axis=1)
+    return _with_columns(df, result, output_columns)
 
 
 def lowrank_train(df, params, ctx):
@@ -396,11 +405,12 @@ def lowrank_train(df, params, ctx):
         "means": means.tolist(),
         "components": model.components_.tolist(),
     }
-    return ModuleOutput(_projection(df, state, params["output_columns"]), state, notes)
+    projection = _projection(df, state, params["output_columns"], params["error"])
+    return ModuleOutput(projection, state, notes)
 
 
 def lowrank_predict(df, params, ctx):
-    return ModuleOutput(_projection(df, ctx.state, params["output_columns"]))
+    return ModuleOutput(_projection(df, ctx.state, params["output_columns"], params["error"]))
 
 
 def _train_params(**extra) -> dict:
@@ -469,6 +479,7 @@ for module in (
             _train_params(
                 method={"type": "string", "enum": ["svd", "nmf"], "default": "svd"},
                 n_components={"type": "integer", "minimum": 1, "maximum": 1000, "default": 2},
+                error={"type": "boolean", "default": False},
             )
         ),
         lowrank_train,
@@ -477,7 +488,14 @@ for module in (
         "lowrank_predict",
         "Low-rank projection (project)",
         "predict",
-        _schema({"module_model_id": _MODEL, "output_columns": _NAMES}, ("module_model_id",)),
+        _schema(
+            {
+                "module_model_id": _MODEL,
+                "output_columns": _NAMES,
+                "error": {"type": "boolean", "default": False},
+            },
+            ("module_model_id",),
+        ),
         lowrank_predict,
     ),
 ):
