@@ -3251,7 +3251,7 @@ def test_no_skill_notice_is_still_not_sent_for_a_log_target_ranked_by_a_correlat
 def test_the_derived_features_notice_counts_the_groups_that_ran_out_of_time(monkeypatch):
     from fione.engine.features import Verdict
 
-    def fake(X, y, task, nfolds, seed, deadline, should_stop, row_groups=None):
+    def fake(X, y, task, nfolds, seed, deadline, should_stop, row_groups=None, **_):
         return [], [
             Verdict("pairs", 3, False, 0.0001, "too small a gain"),
             Verdict("topics", 0, False, 0.0, "time"),
@@ -3270,7 +3270,7 @@ def test_the_derived_features_notice_counts_the_groups_that_ran_out_of_time(monk
 def test_the_derived_features_notice_names_at_most_five_unjudged_groups(monkeypatch):
     from fione.engine.features import Verdict
 
-    def fake(X, y, task, nfolds, seed, deadline, should_stop, row_groups=None):
+    def fake(X, y, task, nfolds, seed, deadline, should_stop, row_groups=None, **_):
         return [], [Verdict(f"group {i}", 0, False, 0.0, "time") for i in range(7)]
 
     monkeypatch.setattr(automl_module, "select_groups", fake)

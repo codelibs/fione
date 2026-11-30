@@ -120,6 +120,7 @@ from fione.engine.model import Member, TrainedModel, feature_importance
 from fione.engine.prep import (
     Prep,
     Task,
+    _as_str,
     _integer_dates,
     infer_task,
     integer_date_format,
@@ -210,6 +211,7 @@ LATE_SHARE = 0.15  # of the search time is kept for the late families, when any 
 # worse. Where every family already fits a trial in its share, it changes nothing.
 FIRST_TRIAL_SHARE = 0.5
 FEATURE_SHARE = 0.10  # of the time, at most, goes to choosing derived features
+PROSE_SAMPLE_ROWS = 5_000  # rows the prose columns compared by a language model are judged on
 # A short run gets more: the choice needs about this long on a few thousand rows, and without it
 # the most useful candidates run out of time unconfirmed. Never over FEATURE_MAX_SHARE.
 FEATURE_MIN_SECS = 30.0
@@ -1546,7 +1548,7 @@ class AutoML:
             (ratings == np.round(ratings)).all()
         )
         if c.time_column is None and c.quantile is None:
-            groups, tried = self._engineer(X_own, y[:own], task, nfolds, deadline, row_groups)
+            groups, tried = self._engineer(X_own, y[:own], task, nfolds, deadline, row_groups, X)
         else:  # the gate judges a feature on shuffled folds (the future) and on squared error
             groups, tried = [], None
             if c.feature_engineering:
@@ -1841,7 +1843,7 @@ class AutoML:
         return max(FEATURE_SHARE * left, min(FEATURE_MIN_SECS, FEATURE_MAX_SHARE * left))
 
     def _engineer(
-        self, X, y, task, nfolds, deadline, row_groups=None
+        self, X, y, task, nfolds, deadline, row_groups=None, rows=None
     ) -> tuple[list, list[dict] | None]:
         """The derived-feature groups to add and the verdict on every candidate (None when
         switched off). The choice gets at most ``FEATURE_SHARE`` of the time, or of a short run
@@ -1863,6 +1865,10 @@ class AutoML:
                 f"{reading:.1f} s); a longer max_runtime_secs lets the search try them"
             )
             return [], None
+        compared = self._compared_by_model(X, X if rows is None else rows)
+        if self.should_stop():
+            return [], None
+        secs = self._feature_secs(deadline.remaining())  # what the vectors took is spent
         try:
             kept, verdicts = select_groups(
                 X,
@@ -1873,6 +1879,8 @@ class AutoML:
                 deadline.child(secs),
                 self.should_stop,
                 row_groups,
+                embedding=self.config.embedding,
+                embedding_columns=compared,
             )
         except Exception as e:  # the base features still train
             self.emit(error_notice("features_error", "features", e))
@@ -2044,22 +2052,57 @@ class AutoML:
         view = prep.text_prose(X)
         texts = pd.concat([view[c] for c in view.columns]).tolist()
         for name in families:
-            spec = self.config.embedding_for(name)
-            todo = embedding.missing(spec, texts)
-            if not todo:
-                continue
-            self._notice(
-                f"embedding {todo:,} texts with {spec.model} (layer {spec.layer:g}): the vectors "
-                "are computed once and kept in the cache",
-                kind="embedding_rows",
-                rows=todo,
+            if not self._fill_cache(self.config.embedding_for(name), texts):
+                return
+
+    def _compared_by_model(self, X, rows) -> tuple[str, ...]:
+        """The text columns whose pairs a language model compares (``EmbeddingPairs``): the
+        prose columns as the text view reads them (``Prep.prose``, judged on a sample of ``X``),
+        when there are two or more, their vectors put in the cache for every row of ``rows`` (the
+        extra rows too: the groups kept are fitted on them). None when TextEmbedding is not in the
+        search (the texts are then not embedded at all), the run stops, or the texts cannot be
+        embedded (a notice says why: the base features still train,
+        and TextEmbedding, if asked for, stops the training on the same cause)."""
+        spec = self.config.embedding
+        if spec is None or "TextEmbedding" not in self.families:
+            return ()
+        try:
+            sample = (
+                X.sample(PROSE_SAMPLE_ROWS, random_state=0) if len(X) > PROSE_SAMPLE_ROWS else X
             )
-            for start in range(0, len(texts), embedding.CHUNK):  # a stop is heard between chunks
-                if self.should_stop():
-                    return
-                embedding.embed_texts(spec, texts[start : start + embedding.CHUNK])
-                done = min(start + embedding.CHUNK, len(texts))
-                self._event("embedding", done=done, total=len(texts), model=spec.model)
+            prose = Prep().fit(sample).prose
+            if len(prose) < 2:
+                return ()
+            texts = pd.concat([_as_str(rows[c]).fillna("") for c in prose]).tolist()
+            if not self._fill_cache(spec, texts):
+                return ()
+        except Exception as e:  # noqa: BLE001  # a missing backend, a failing model
+            self._notice(
+                f"texts are not compared by {spec.model}: {type(e).__name__}: {e}",
+                kind="embedding_pairs_skipped",
+            )
+            return ()
+        return prose
+
+    def _fill_cache(self, spec, texts: list[str]) -> bool:
+        """Embed the ``texts`` the cache lacks with ``spec``'s model, chunk by chunk; False when
+        the run was stopped before the end."""
+        todo = embedding.missing(spec, texts)
+        if not todo:
+            return True
+        self._notice(
+            f"embedding {todo:,} texts with {spec.model} (layer {spec.layer:g}): the vectors "
+            "are computed once and kept in the cache",
+            kind="embedding_rows",
+            rows=todo,
+        )
+        for start in range(0, len(texts), embedding.CHUNK):  # a stop is heard between chunks
+            if self.should_stop():
+                return False
+            embedding.embed_texts(spec, texts[start : start + embedding.CHUNK])
+            done = min(start + embedding.CHUNK, len(texts))
+            self._event("embedding", done=done, total=len(texts), model=spec.model)
+        return True
 
     def _late_families(self, prep: Prep, X, y, task: Task) -> list[str]:
         """The late families this data suits, whose models would not be too big, and whose view
