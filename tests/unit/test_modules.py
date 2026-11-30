@@ -3029,6 +3029,54 @@ def test_calc_days_refuses_what_is_not_a_date_and_leaves_numbers_as_they_are():
             calc(text, df)
 
 
+def _sliced(df, conditions):
+    module = get_builtin("rslice")
+    params = validate_args(module.params, {"row_conditions": conditions})
+    out = module.run(df, params, ModuleContext(None, None))
+    return out.df, out.notes
+
+
+def test_row_conditions_take_a_value_in_quotes_as_written():
+    df = pd.DataFrame(
+        {"country": ["Trinidad & Tobago", "Peru", "Cote d'Ivoire", "A | B"], "n": [1, 2, 3, 4]}
+    )
+    kept, notes = _sliced(df, 'country == "Trinidad & Tobago"')
+    assert kept["n"].tolist() == [1] and notes == ()
+    assert _sliced(df, "country != 'Peru' & n < 4")[0]["n"].tolist() == [1, 3]
+    assert _sliced(df, 'country == "A | B" | n == 2')[0]["n"].tolist() == [2, 4]
+    assert _sliced(df, "country == Cote d'Ivoire")[0]["n"].tolist() == [3]  # unquoted as before
+    assert _sliced(df, 'n == "2"')[0]["n"].tolist() == [2]  # a quoted number fits a number column
+    with pytest.raises(ModuleError, match="not closed"):
+        _sliced(df, 'country == "Peru')
+    with pytest.raises(ModuleError, match="not closed.*other quotes"):
+        _sliced(df, "country == '76ers")  # an unquoted value that begins with a quote
+    teams = pd.DataFrame({"team": ["'76ers", "Nets"]})
+    assert _sliced(teams, 'team == "\'76ers"')[0]["team"].tolist() == ["'76ers"]
+    with pytest.raises(ModuleError, match="NUL"):
+        _sliced(df, "country == \x000\x00")
+    with pytest.raises(ModuleError, match="after the closing quote"):
+        _sliced(df, 'country == "Peru"x')
+
+
+def test_row_conditions_note_a_text_value_that_no_row_holds():
+    df = pd.DataFrame({"label": ["A", "B", "C"], "n": [1, 2, 3]})
+    kept, notes = _sliced(df, "label != b & label != Z | n > 5 & label != b")
+    assert kept["label"].tolist() == ["A", "B", "C"]
+    assert [(n["kind"], n["column"], n["value"]) for n in notes] == [
+        ("condition_value_absent", "label", "b"),
+        ("condition_value_absent", "label", "Z"),
+    ]  # b, twice in the conditions, is noted once
+    assert "'label != b' holds for every row" in notes[0]["message"]
+    assert _sliced(df, 'label != "B"')[1] == ()  # quoted: B is there
+    module = get_builtin("replace")
+    params = validate_args(
+        module.params, {"column": "n", "value": "0", "row_conditions": "label == D"}
+    )
+    out = module.run(df, params, ModuleContext(None, None))
+    assert out.df["n"].tolist() == [1, 2, 3]
+    assert "'label == D' matches no row" in out.notes[0]["message"]
+
+
 def test_rslice_compares_a_date_column_with_a_date_written_year_month_day():
     stamps = ["2020-01-01 08:30", "2020-01-02 00:00", None, "2020-01-03 23:59"]
     df = pd.DataFrame({"id": [1, 2, 3, 4], "d": pd.to_datetime(stamps).as_unit("ms")})
