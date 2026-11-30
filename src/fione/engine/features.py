@@ -129,6 +129,7 @@ LIST_POSITIONS = 32
 LIST_MEAN_POSITIONS = 128
 MAX_PAIR_TEXTS = 3  # text columns compared pairwise (running texts first, then by rank)
 PAIR_ROWS = 100_000  # rows whose words are held at a time while texts are compared
+LM_PAIR_CELLS = 1 << 27  # language-model vector values held at a time while texts are compared
 MAX_REPEATED_VALUES = 10_000  # repeated values stored per column
 TOPICS = 32  # components of the word-weight matrix kept per prose column
 TOPIC_WORDS = 30_000  # most frequent words the topics are read from
@@ -525,6 +526,61 @@ class TextPairs(Group):
                 else np.nan
                 for x, y in zip(grams[a], grams[b], strict=True)
             ]
+        return pd.DataFrame(out, index=df.index)
+
+
+class EmbeddingPairs(Group):
+    """How alike two text columns are in what a language model reads in them, for each pair of
+    a few: the cosine of their vectors (``EmbeddingSpec``: the mean of one hidden layer, read
+    from the embedding cache, filled before the gate). Each dimension is first standardised by
+    the training texts: as they come, the vectors of a model's texts point nearly the same way,
+    and their cosine is close to 1 for any two texts. A dimension that does not vary over the
+    training texts is left out."""
+
+    def __init__(self, columns: list[str], spec):
+        self.label, self.columns, self.spec = (
+            "language-model similarity of texts",
+            tuple(columns),
+            spec,
+        )
+        self._pairs = list(itertools.combinations(columns, 2))
+
+    def _vectors(self, df, column) -> np.ndarray:
+        """The column's vectors, of its texts as a language model reads them (missing: empty)."""
+        from fione.engine.embedding import embed_texts
+
+        return embed_texts(self.spec, _as_str(df[column]).fillna("").tolist())
+
+    def _fit(self, X):
+        self._sources = {f"{a} ~ {b}__lm_cosine": (a, b) for a, b in self._pairs}
+        rows = X.sample(TOPIC_ROWS, random_state=0) if len(X) > TOPIC_ROWS else X
+        stacked = np.vstack([self._vectors(rows, c) for c in self.columns])
+        self._mean = stacked.mean(axis=0)
+        spread = stacked.std(axis=0)
+        self._scale = np.where(spread > 1e-6, spread, np.inf)  # a constant dimension weighs 0
+
+    def _compute(self, df):
+        # the vectors of every compared column are held at once: about LM_PAIR_CELLS floats
+        rows = max(1_000, LM_PAIR_CELLS // (len(self.columns) * len(self._mean)))
+        parts = [self._block(df.iloc[i : i + rows]) for i in range(0, len(df), rows)]
+        if not parts:  # no rows: no model is asked
+            return pd.DataFrame({name: pd.Series(dtype=float) for name in self._sources})
+        return pd.concat(parts)
+
+    def _block(self, df):
+        vectors = {}
+        for c in self.columns:
+            v = self._vectors(df, c)
+            v -= self._mean
+            v /= self._scale
+            vectors[c] = v
+        out = {}
+        for a, b in self._pairs:
+            x, y = vectors[a], vectors[b]
+            norms = np.linalg.norm(x, axis=1) * np.linalg.norm(y, axis=1)
+            cosine = np.einsum("ij,ij->i", x, y) / np.maximum(norms, 1e-12)
+            either = (df[a].isna() | df[b].isna()).to_numpy()
+            out[f"{a} ~ {b}__lm_cosine"] = np.where(either, np.nan, cosine)
         return pd.DataFrame(out, index=df.index)
 
 
@@ -1498,13 +1554,20 @@ def repeated_blocks(X: pd.DataFrame, numbers: list[str]) -> tuple[list[str], flo
 
 
 def candidates(
-    prep: Prep, X: pd.DataFrame, ranked: list[str], all_rows: pd.DataFrame | None = None
+    prep: Prep,
+    X: pd.DataFrame,
+    ranked: list[str],
+    all_rows: pd.DataFrame | None = None,
+    embedding=None,
+    embedding_columns: tuple[str, ...] = (),
 ) -> list[Group]:
     """The groups worth judging for these columns, in the order the gate tries them.
     ``ranked`` lists the input columns, the most useful first, to pick the few that pairwise
     groups combine. ``all_rows`` holds the rows ``X`` was sampled from: only the columns that name
     an entity, and the numbers whose values are encoded, are looked for in it, since a sample
-    shows too few repeats of a value."""
+    shows too few repeats of a value. With ``embedding`` (an ``EmbeddingSpec``), the texts of
+    ``embedding_columns`` (two or more, their vectors in the cache) are also compared by what
+    that language model reads in them."""
     order = {column: i for i, column in enumerate(ranked)}
     columns = prep.columns
 
@@ -1538,6 +1601,8 @@ def candidates(
     if pairs and len(running) > 1:
         found.append(pairs)  # worth more than the tokens and shapes after it
         pairs = None
+    if embedding is not None and len(embedding_columns) > 1:
+        found.append(EmbeddingPairs(list(embedding_columns), embedding))
     for column in by_rank(text)[:MAX_TEXT_COLUMNS]:
         found += [TextTokens(column), TextShape(column)]
     # Codes of one length that are nearly unique are frequency encoded and nothing else: their
@@ -1866,10 +1931,13 @@ def select_groups(
     deadline: Deadline,
     should_stop=lambda: False,
     row_groups: np.ndarray | None = None,
+    embedding=None,
+    embedding_columns: tuple[str, ...] = (),
 ) -> tuple[list[Group], list[Verdict]]:
     """The candidate groups worth keeping, and a verdict for every candidate tried. With
     ``row_groups`` (a group label per row) the gate's folds keep the rows of a group together,
-    as the search's do."""
+    as the search's do; with ``embedding`` (an ``EmbeddingSpec``) the texts of
+    ``embedding_columns`` are compared by a language model too (``EmbeddingPairs``)."""
 
     def sampled(X, y, row_groups, size):
         rows = _sample(y, task, seed, size)
@@ -1911,7 +1979,11 @@ def select_groups(
     try:
         prep, ranked = Prep().fit(X), gate.ranked()
         narrow[0] = gate.top = gate.narrowed(ranked)
-        pool = [g for g in candidates(prep, X, ranked, all_rows) if encodes or not g.uses_target]
+        pool = [
+            g
+            for g in candidates(prep, X, ranked, all_rows, embedding, embedding_columns)
+            if encodes or not g.uses_target
+        ]
         if encodes and task == "classification":  # models per value of a column (binary only)
             pool += level_models(prep, X, y, ranked, all_rows, all_y, seed)
         if encodes and (

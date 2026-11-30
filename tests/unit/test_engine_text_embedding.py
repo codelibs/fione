@@ -503,3 +503,100 @@ def test_the_torch_backend_reads_a_batch_too_large_for_the_gpu_in_halves():
     assert sizes == [16, 8, 4, 4, 8, 4, 4] and len(emptied) == 3
     with pytest.raises(OutOfMemory):  # one text that does not fit: the error stands
         backend._vectors("tiny", {"input_ids": ids[:1], "attention_mask": ids[:1]})
+
+
+def test_two_text_columns_are_compared_by_the_cosine_of_their_standardised_vectors():
+    from fione.engine.features import EmbeddingPairs
+
+    spec = _config().embedding
+    left = _texts(120, seed=1)["text"]
+    right = left.copy()
+    right.iloc[60:] = _texts(60, seed=2)["text"].to_numpy()  # half the pairs differ
+    right.iloc[5] = None
+    X = pd.DataFrame({"left": left, "right": right})
+    group = EmbeddingPairs(["left", "right"], spec).fit(X)
+    out = group.transform(X)["left ~ right__lm_cosine"]
+    assert np.allclose(out.iloc[:5], 1) and np.isnan(out.iloc[5])  # the same text: cosine 1
+    assert out.iloc[60:].mean() < out.iloc[6:60].mean()
+    again = pickle.loads(pickle.dumps(group))  # the model keeps the group: spec and scales only
+    assert np.allclose(again.transform(X).to_numpy(), group.transform(X).to_numpy(), equal_nan=True)
+
+
+def test_the_language_model_pairs_are_a_candidate_only_with_an_embedding_and_two_texts():
+    from fione.engine.features import EmbeddingPairs, candidates
+    from fione.engine.prep import Prep
+
+    X = pd.DataFrame({"left": _texts(80, seed=1)["text"], "right": _texts(80, seed=2)["text"]})
+    prep, spec, both = Prep().fit(X), _config().embedding, ("left", "right")
+
+    def offered(**given):
+        found = candidates(prep, X, list(X.columns), **given)
+        return [g for g in found if isinstance(g, EmbeddingPairs)]
+
+    assert [g.columns for g in offered(embedding=spec, embedding_columns=both)] == [both]
+    assert not offered(embedding=None, embedding_columns=both)
+    assert not offered(embedding=spec, embedding_columns=("left",))  # one text: no pair
+
+
+class OffsetBackend(StyleBackend):
+    """The style vectors moved far along one shared direction, as a model's hidden states are:
+    the cosine of any two of them is close to 1."""
+
+    def embed(self, texts):
+        return super().embed(texts) + 5.0
+
+
+def test_the_cosine_is_of_vectors_standardised_so_a_shared_direction_does_not_hide_differences(
+    monkeypatch,
+):
+    from fione.engine.features import EmbeddingPairs
+
+    monkeypatch.setitem(embedding.BACKENDS, "offset", OffsetBackend)
+    spec = embedding.EmbeddingSpec("offset", "toy")
+    left = _texts(120, seed=1)["text"]
+    X = pd.DataFrame({"left": left, "right": _texts(120, seed=2)["text"]})  # different texts
+    raw = embedding.embed_texts(spec, list(left)), embedding.embed_texts(spec, list(X["right"]))
+    cosine = (
+        (raw[0] * raw[1]).sum(1) / np.linalg.norm(raw[0], axis=1) / np.linalg.norm(raw[1], axis=1)
+    )
+    assert cosine.min() > 0.99  # as they come, the vectors cannot tell the texts apart
+    out = EmbeddingPairs(["left", "right"], spec).fit(X).transform(X)["left ~ right__lm_cosine"]
+    assert out.mean() < 0.5
+
+
+def test_no_rows_are_compared_without_asking_the_model():
+    from fione.engine.features import EmbeddingPairs
+
+    X = pd.DataFrame({"left": _texts(40, seed=1)["text"], "right": _texts(40, seed=2)["text"]})
+    group = pickle.loads(
+        pickle.dumps(EmbeddingPairs(["left", "right"], _config().embedding).fit(X))
+    )
+    embedding.forget()  # a fresh process: nothing in memory
+    calls = len(StyleBackend.calls)
+    out = group.transform(X.iloc[:0])
+    assert list(out.columns) == ["left ~ right__lm_cosine"] and len(out) == 0
+    assert len(StyleBackend.calls) == calls
+
+
+def test_the_texts_compared_by_the_model_are_embedded_once_before_the_gate_extra_rows_too():
+    config = TrainConfig(
+        target="y", max_runtime_secs=120, stopping_rounds=1, stopping_tolerance=0.5,
+        embedding_backend="style", embedding_model="toy",
+    )  # fmt: skip
+    rng = np.random.default_rng(0)
+    data = _texts(200, seed=1).rename(columns={"text": "left"})
+    data["right"] = np.where(rng.random(200) < 0.5, data["left"], _texts(200, seed=2)["text"])
+    data["y"] = np.where(data["left"] == data["right"], "same", "other")
+    extra = data.iloc[150:].copy()
+    model = AutoML(config, families=["LightGBM", "TextEmbedding"]).fit(
+        data.iloc[:150], extra=extra.reset_index(drop=True)
+    )
+    tried = [v["group"] for v in model.features or []]
+    assert "language-model similarity of texts" in tried
+    texts = set(data["left"]) | set(data["right"])
+    assert sum(StyleBackend.calls) == len(texts)  # each text once, the extra rows' in the fill
+    embedding.forget()
+    StyleBackend.calls = []  # without TextEmbedding in the search the model is not asked at all
+    model = AutoML(config, families=["LightGBM"]).fit(data.iloc[:150])
+    assert "language-model similarity of texts" not in [v["group"] for v in model.features or []]
+    assert not StyleBackend.calls

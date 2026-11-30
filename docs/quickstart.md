@@ -855,6 +855,12 @@ validation (the "Add derived features" option, `feature_engineering` in the API,
   numbers or all the words are the same, the cosine of their TF-IDF word weights (fitted on the
   training texts, so a rare word shared counts more than a common one) and the share of their
   three-letter pieces in common (so a word spelt slightly differently still counts);
+- pairs of running texts, read by a language model: with TextEmbedding in the search and two
+  or more columns of running text, for each pair among three of them, the cosine of their
+  language-model vectors (the vectors TextEmbedding reads, from the same cache), each dimension
+  first standardised by the training texts, so two texts that say the same thing in other words
+  are found alike (a model that keeps these features reads the texts' vectors at every
+  prediction, from the cache or the backend, whichever of its models predict);
 - categories: how common each is, and how common each pair is; with two or more columns that
   have more than 50 distinct values and where at least 30 % of the rows share their value with
   another row (a customer number, a surname, a balance that repeats with the customer), how
