@@ -54,7 +54,7 @@ _TWO_FUNCTIONS = {
     "mod2": np.mod,
     "atan2": np.arctan2,
 }
-_ROW_FUNCTIONS = ("rowsum", "rowmean", "rowcount")
+_ROW_FUNCTIONS = ("rowsum", "rowmean", "rowcount", "rowmax", "rowmin")
 FUNCTIONS = (
     *_UNARY_FUNCTIONS,
     *_TWO_FUNCTIONS,
@@ -389,7 +389,11 @@ class _Evaluator:
                 f"the expression reads {self.operands} columns and values on each of {self.rows}"
                 f" rows; at most {registry.MAX_OUTPUT_CELLS} are allowed"
             ) from None
-        total, found = np.zeros(self.rows), np.zeros(self.rows)
+        # two arrays, as _live counts: the sum (rowmax and rowmin: the largest or smallest so far)
+        # and the number of values present
+        extreme = {"rowmax": (np.maximum, -np.inf), "rowmin": (np.minimum, np.inf)}.get(name)
+        total = np.zeros(self.rows) if extreme is None else np.full(self.rows, extreme[1])
+        found = np.zeros(self.rows)
         for source in sources:
             value = (
                 self.column(source, keep=False)
@@ -397,10 +401,15 @@ class _Evaluator:
                 else self.evaluate(source, depth)
             )
             present = ~np.isnan(value)
-            total = total + np.where(present, value, 0.0)
+            if extreme is None:
+                total = total + np.where(present, value, 0.0)
+            else:
+                total = np.where(present, extreme[0](total, value), total)
             found = found + present
         if name == "rowcount":
             return found
+        if extreme is not None:  # no value present: empty
+            return self.finite(np.where(found > 0, total, np.nan))
         return self.finite(total if name == "rowsum" else np.divide(total, found))
 
 
@@ -422,7 +431,7 @@ def _live(node, depth: int = 0) -> int:
     if isinstance(node, ast.Call):
         arguments = [a for a in node.args if not isinstance(a, ast.Constant)]
         rows = isinstance(node.func, ast.Name) and node.func.id in _ROW_FUNCTIONS
-        held = 2 if rows else 0  # the sum and the count of a row function; else earlier results
+        held = 2 if rows else 0  # a row function's sum (or extreme) and count; else earlier results
         lives = [(held if rows else i) + _live(a, depth + 1) for i, a in enumerate(arguments)]
         return max([*lives, held + 2, 0 if rows else len(arguments) + 1])
     return 1
