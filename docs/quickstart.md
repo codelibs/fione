@@ -92,7 +92,8 @@ This writes `iris.csv`: 150 rows, four measurements and the `species` column.
 ## 6. Make predictions
 
 On the summary, press **Make predictions**, choose a CSV with the same input columns (the
-column to predict is not needed; `iris.csv` works) and press **Upload**. Then choose the
+column to predict is not needed; `iris.csv` works) and press **Upload**, or choose a dataset of
+the project that has every input column (one a module made, say) and press **Use this dataset**. Then choose the
 columns to keep next to the prediction and press **Predict**. The result page shows the first rows and offers the file,
 `predict_<name>.csv`, with a `predict` column (the predicted class) and one `p_<class>`
 probability column per class.
@@ -583,11 +584,10 @@ own for this; one training and two predictions do it:
    or the amount spent is an answer, not an input, and the proposal cannot tell which columns
    came after the action.
 3. Predict the rows to target (the customers, without the outcome) twice: once with `treated`
-   set to `1`, once with it set to `0`, keeping an id column next to the predictions. Uploaded
-   for **Make predictions**, each is a copy of the CSV with that column added. A dataset in the
-   project can take it from **Add a calculated column** (`1`, then `0` on the original) and be
-   predicted with the batch prediction of the API (`POST /api/v1/projects/{id}/jobs/batch-predict`
-   with its `dataset_id`) or the `start_batch_predict` tool of the MCP server.
+   set to `1`, once with it set to `0`, keeping an id column next to the predictions. Add the
+   column to the dataset of those rows with **Add a calculated column** (`1`, then `0` on the
+   original) and choose each result on **Make predictions**, or upload two copies of the CSV
+   with the column added.
 4. The effect for each row is the predicted probability (or value) with the action less the one
    without it: join the two predictions by the id (**Join datasets by key columns**, which names
    the second one's column with a `_2`) and subtract with **Add a calculated column**, such as

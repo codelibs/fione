@@ -30,6 +30,7 @@ from fione.models import service as models
 from fione.models.rating import Baseline, star_rating
 from fione.predict import batch
 from fione.projects import service as projects
+from fione.projects.ingest import ingest_csv
 from fione.projects.service import DatasetType
 from fione.tools import builtin
 from fione.web import easyml, uploads, views
@@ -339,6 +340,38 @@ def test_a_prediction_file_missing_columns_lists_them_and_is_not_kept(make_clien
     assert "<li><code>sepal width (cm)</code></li>" in r.text
     assert "<li><code>petal length (cm)</code></li>" in r.text
     assert dataset_count(world.client) == before
+
+
+def test_a_dataset_of_the_project_with_every_input_can_be_chosen_to_predict(make_client):
+    world = make_world(make_client())
+    csrf = world.login("ed")
+    narrow = iris_frame()[["sepal length (cm)", "petal width (cm)"]]
+    with closing(connect(world.client)) as conn:
+        short = ingest_csv(
+            world.client.app.state.storage, conn, world.p, "too_narrow", DatasetType.TRAIN,
+            io.BytesIO(narrow.to_csv(index=False).encode()),
+        )  # fmt: skip
+    jobs = job_count(world.client)
+    page = world.client.get(world.path("/projects/{p}/models/{model}/predict")).text
+    assert "Or predict a dataset of this project" in page
+    assert world.path('<option value="{test}">iris_test') in page  # every input: listed
+    assert f'<option value="{short.id}">' not in page  # an input missing: not listed
+    chosen = world.client.get(world.path("/projects/{p}/models/{model}/predict?dataset={test}"))
+    assert chosen.status_code == 200 and "has every column the model needs" in chosen.text
+    refused = world.client.get(
+        world.path("/projects/{p}/models/{model}/predict?dataset=") + str(short.id)
+    )
+    assert refused.status_code == 422 and "The dataset is missing 2 columns" in refused.text
+    assert "<li><code>sepal width (cm)</code></li>" in refused.text
+    assert "Choose another dataset" in refused.text
+    run = world.client.post(
+        world.path("/projects/{p}/models/{model}/predict/run"),
+        data={"csrf_token": csrf, "dataset_id": str(short.id)},
+    )
+    assert run.status_code == 422 and "The dataset is missing 2 columns" in run.text
+    assert job_count(world.client) == jobs  # no prediction was queued
+    with closing(connect(world.client)) as conn:
+        assert projects.get_dataset(conn, short.id)  # an existing dataset is not deleted
 
 
 def test_extra_columns_of_a_prediction_file_are_noted(make_client):
