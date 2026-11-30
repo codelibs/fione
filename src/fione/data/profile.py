@@ -45,7 +45,7 @@ import numpy as np
 import pandas as pd
 from pandas.api import types as pdt
 
-from fione.data.frames import looks_like_dates, parse_datetimes
+from fione.data.frames import ID_WORD, looks_like_dates, parse_datetimes
 from fione.engine.prep import (
     REPEATED_PROSE_VALUES,
     Task,
@@ -256,7 +256,20 @@ def _holds_hashes(nonnull: pd.Series) -> bool:
     return bool(values.map(lambda v: _HEX_HASH.fullmatch(v) is not None).mean() >= _HASH_SHARE)
 
 
-def _infer_kind(nonnull: pd.Series, n_unique: int, n_missing: int = 0) -> Kind:
+# A statistic of a column, named as Join with summarize names it (Amount_sum; a _2 follows a name
+# that repeats)
+_SUMMARY_NAME = re.compile(r"(.+)_(?:mean|min|max|sum|std|last)(?:_\d+)?")
+
+
+def _is_summary_of_a_measure(name: str) -> bool:
+    """Whether ``name`` is a statistic of a column that is not an id: a sum of sales per store
+    differs from store to store as an id does, but it is a measure (the least or the most of an
+    id is still an id)."""
+    found = _SUMMARY_NAME.fullmatch(name)
+    return found is not None and not ID_WORD.search(found[1])
+
+
+def _infer_kind(nonnull: pd.Series, n_unique: int, n_missing: int = 0, name: str = "") -> Kind:
     n = len(nonnull)
     if n_unique == 0 or (n_unique == 1 and not n_missing):
         return "constant"
@@ -269,7 +282,7 @@ def _infer_kind(nonnull: pd.Series, n_unique: int, n_missing: int = 0) -> Kind:
         return "datetime"
     if pdt.is_numeric_dtype(dtype):
         if pdt.is_integer_dtype(dtype):
-            if n_unique == n and n >= _ID_MIN_ROWS:
+            if n_unique == n and n >= _ID_MIN_ROWS and not _is_summary_of_a_measure(name):
                 # a clock with one reading per row (20141021, a Unix time) is not a row's name
                 return "numeric" if integer_date_format(nonnull) else "id"
             if n_unique <= 10 and n_unique / n <= 0.05:
@@ -331,7 +344,7 @@ def _profile_column(name: str, s: pd.Series) -> ColumnProfile:
     counts = nonnull.value_counts(sort=False)
     counts = counts[counts > 0]  # category dtype lists unused categories with a zero count
     n_unique = len(counts)
-    kind = _infer_kind(nonnull, n_unique, len(s) - len(nonnull))
+    kind = _infer_kind(nonnull, n_unique, len(s) - len(nonnull), name)
     stats = histogram = top_values = outlier_rate = None
     if kind in ("numeric", "categorical") and _is_plain_numeric(nonnull.dtype):
         stats, histogram, outlier_rate = _numeric_details(nonnull)

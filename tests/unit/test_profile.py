@@ -66,6 +66,23 @@ def test_unique_whole_numbers_that_are_dates_are_not_ids():
     assert _kind(pd.Series(RNG.permutation(10**13 + np.arange(100) * 7919))) == "id"
 
 
+@pytest.mark.parametrize(
+    "name", ["Sales_sum", "transactions_sum", "clicks_max", "visits_last", "Amount_sum_2"]
+)
+def test_a_unique_whole_number_named_as_a_summary_of_a_measure_is_numeric(name):
+    # a sum of sales per store differs from store to store, as an id would
+    sums = pd.Series(RNG.permutation(np.arange(100) * 7919 + 10**6))
+    assert _col(profile_dataset(sums.to_frame(name)), name).kind == "numeric"
+
+
+@pytest.mark.parametrize(
+    "name", ["id_min", "loan_ID_max", "TransactionID_last", "user_id_sum_2", "total", "x"]
+)
+def test_a_unique_whole_number_named_as_a_summary_of_an_id_or_plainly_is_an_id(name):
+    values = pd.Series(RNG.permutation(np.arange(100) * 7919 + 10**6))
+    assert _col(profile_dataset(values.to_frame(name)), name).kind == "id"
+
+
 def test_unique_per_row_string_is_id():
     assert _kind(pd.Series([f"u{i}" for i in range(100)])) == "id"
 

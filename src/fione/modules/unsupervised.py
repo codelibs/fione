@@ -59,10 +59,8 @@ def _chosen(df: pd.DataFrame, names: list[str]) -> tuple[list[str], np.ndarray, 
     left_out = []
     for c in numbers:
         values = df[c].dropna()
-        if len(values) and _infer_kind(values, int(values.nunique()), int(df[c].isna().sum())) in (
-            "id",
-            "constant",
-        ):
+        kind = _infer_kind(values, int(values.nunique()), int(df[c].isna().sum()), c)
+        if len(values) and kind in ("id", "constant"):
             left_out.append(c)
     if not left_out or len(left_out) == len(numbers):  # none left to use: the data is as it is
         return (*numeric_matrix(df, []), ())
