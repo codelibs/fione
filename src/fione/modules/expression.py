@@ -434,7 +434,9 @@ def evaluate(text: str, df: pd.DataFrame) -> tuple[np.ndarray, int]:
             raise
         raise ModuleError(
             f"the expression holds {live} columns of {len(df)} values at once; at most"
-            f" {registry.MAX_OUTPUT_CELLS} cells are allowed with the dataset"
+            f" {registry.MAX_OUTPUT_CELLS} cells are allowed with the dataset."
+            " Keep fewer columns first (for example with the Slice columns module) or use fewer"
+            " rows"
         ) from None
     evaluator = _Evaluator(df)
     try:

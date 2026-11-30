@@ -1697,8 +1697,9 @@ def test_calc_counts_the_arrays_a_nested_expression_holds_at_once(monkeypatch):
     monkeypatch.setattr(registry, "MAX_OUTPUT_CELLS", 1000)
     df = pd.DataFrame({"a": np.arange(10.0)})
     right = "-a+(" * 99 + "a" + ")" * 99  # holds an array for each level while the right is run
-    with pytest.raises(ModuleError, match="holds 101 columns of 10 values at once"):
+    with pytest.raises(ModuleError, match="holds 101 columns of 10 values at once") as error:
         calc(right, df)
+    assert "Keep fewer columns first (for example with the Slice columns" in str(error.value)
     left = "+".join(["a"] * 24)  # a hand-written sum holds three at most
     assert calc(left, df).tolist() == (df["a"] * 24).tolist()
     assert calc("a + (a + (a + a))", df).tolist() == (df["a"] * 4).tolist()
