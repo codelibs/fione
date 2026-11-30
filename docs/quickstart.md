@@ -96,7 +96,11 @@ column to predict is not needed; `iris.csv` works) and press **Upload**, or choo
 the project that has every input column (one a module made, say) and press **Use this dataset**. Then choose the
 columns to keep next to the prediction and press **Predict**. The result page shows the first rows and offers the file,
 `predict_<name>.csv`, with a `predict` column (the predicted class) and one `p_<class>`
-probability column per class.
+probability column per class. The result page warns when a number column of the rows to predict
+lies outside the range of the training rows (below their least or above their greatest value) on
+5% of the rows or more: there the model extrapolates, which its validation could not test. It
+names each such column, the share of rows and the training range; the time column of a time split,
+whose later rows lie beyond by design, is not checked.
 
 ## 7. Serve the model
 

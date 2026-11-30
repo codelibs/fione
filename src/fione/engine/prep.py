@@ -20,6 +20,8 @@ HIGH_CARDINALITY = 200  # categorical columns with more categories are frequency
 MIN_ROWS = 10
 FILLED_SHARE = 0.8  # a column the model learned from filled in at least this share of rows ...
 EMPTIED_BY = 0.5  # ... that is this much less filled in the rows to predict, is reported
+OUTSIDE_SHARE = 0.05  # a number input with at least this share of the rows to predict outside the
+# range of the training rows (below their least or above their greatest value) is reported
 MAX_DURATION_LEVELS = 5_000  # more different values than this are not durations
 LINEAR_LEVELS = 15  # categories one-hot encoded per column in the linear view (the most frequent)
 LINEAR_CLIP = 5.0  # standardised numbers are clipped to +-this many standard deviations
@@ -425,6 +427,7 @@ class Prep:
     _code_unseen: dict = {}  # code column -> share given to a value not seen in training
     _date_now = None  # when a model that reads two-digit years was fitted (old: today's clock)
     fill: dict = {}  # input column -> share of the training rows that have a value (old: none)
+    ranges: dict = {}  # number input -> (least, greatest) of the training rows (old: none)
     # The time column, when it has no raw value, year or seconds feature because the inputs in
     # ``trend_carriers`` move with it too (a day counter, a year, a second date): see ``fit``.
     trend_column: str | None = None
@@ -509,6 +512,14 @@ class Prep:
             )
         )
         self.fill = {column: float(X[column].notna().mean()) for column, _ in self._plan}
+        # a time and what moves with it lie beyond the training rows in later rows by design
+        timed = {trend, *self.trend_carriers, *self.integer_dates}
+        self.ranges = {}
+        for column, kind in self._plan:
+            if kind == "numeric" and column not in timed:
+                values = pd.to_numeric(X[column], errors="coerce").dropna()
+                if len(values):
+                    self.ranges[column] = (float(values.min()), float(values.max()))
         self.all_different = frozenset(
             column
             for column, kind in self._plan
@@ -696,6 +707,24 @@ class Prep:
                 if trained - now >= EMPTIED_BY:
                     found.append((column, trained, now))
         return sorted(found, key=lambda item: item[2] - item[1])
+
+    def outside(self, df: pd.DataFrame) -> list[tuple[str, float, float, float]]:
+        """The number inputs with at least ``OUTSIDE_SHARE`` of the rows of ``df`` that have a
+        value outside the range of the training rows, as (column, that share, least, greatest
+        training value), the most outside first: the model never saw such values, and its
+        validation could not test them. Nothing for fewer than ``MIN_ROWS`` rows, or for a model
+        that does not know its training ranges."""
+        if len(df) < MIN_ROWS:
+            return []
+        found = []
+        for column, (low, high) in self.ranges.items():
+            if column in df.columns:
+                values = pd.to_numeric(df[column], errors="coerce").dropna()
+                if len(values):
+                    share = float(((values < low) | (values > high)).mean())
+                    if share >= OUTSIDE_SHARE:
+                        found.append((column, share, low, high))
+        return sorted(found, key=lambda item: -item[1])
 
     @property
     def columns(self) -> list[str]:
