@@ -1202,6 +1202,53 @@ def repeated_id_choice(
     return found[0]
 
 
+def _group_for_test_warning(column: str) -> dict:
+    """The warning for a column proposed as group_column because the test data is made of other
+    values of it."""
+    return _warning(
+        "group_column_for_test",
+        f"column '{column}' repeats over rows, and almost no row of the test data of this "
+        "project has a value the training rows hold, so it is proposed as group_column: the "
+        "validation holds out whole values, as the test data is made of other values; leave "
+        "group_column empty to validate on shuffled rows",
+        column=column,
+    )
+
+
+def new_values_column(
+    storage,
+    conn,
+    dataset: Dataset,
+    profile: DatasetProfile,
+    target: str,
+    sample_rows: int = _SAMPLE_ROWS,
+) -> ColumnProfile | None:
+    """A category or text input not named like an id (those are ``repeated_id_choice``'s) whose
+    values repeat over rows (``REPEATED_ID_GROUPS`` or more values, ``REPEATED_ID_MIN_ROWS`` rows
+    each on average) and whose test rows hold almost no value the training rows hold
+    (``other_values_in_test``): the rows to predict are about new values of it (job titles no
+    training row has, say), which shuffled validation never shows it, so its score looks better
+    than the predictions. Of the candidates, the ones with the most values first, at most
+    ``REPEATED_ID_CANDIDATES`` are compared; else None."""
+    candidates = sorted(
+        (
+            col
+            for col in profile.columns
+            if col.name != target
+            and col.kind in ("categorical", "text")
+            and not _ID_NAME.search(col.name)
+            and _is_plain(col.name)
+            and col.n_unique >= REPEATED_ID_GROUPS
+            and profile.n_rows >= REPEATED_ID_MIN_ROWS * col.n_unique
+        ),
+        key=lambda col: -col.n_unique,
+    )
+    for col in candidates[:REPEATED_ID_CANDIDATES]:
+        if other_values_in_test(storage, conn, dataset, col.name, sample_rows):
+            return col
+    return None
+
+
 def time_index_column(profile: DatasetProfile, target: str, n_rows: int) -> ColumnProfile | None:
     """The first column other than ``target`` that holds a different whole number on every row
     of the sample the profile rests on (an id column to the profile, with no gap), is named like
@@ -2385,16 +2432,7 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
             ctx.storage, ctx.conn, dataset, repeated.name, rows
         ):
             overrides["cv_group_column"] = repeated.name
-            warnings.append(
-                _warning(
-                    "group_column_for_test",
-                    f"column '{column}' repeats over rows, and almost no row of the test data of "
-                    "this project has a value the training rows hold, so it is proposed as "
-                    "group_column: the validation holds out whole values, as the test data is "
-                    "made of other values; leave group_column empty to validate on shuffled rows",
-                    column=column,
-                )
-            )
+            warnings.append(_group_for_test_warning(column))
         else:
             warnings.append(
                 _warning(
@@ -2406,6 +2444,29 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
                 )
             )
             hinted = repeated.name
+    elif (
+        fresh := new_values_column(ctx.storage, ctx.conn, dataset, profile, target, rows)
+    ) is not None:
+        # not an id, but the test rows are about values of it that no training row holds: as an
+        # input it would read them as the rarest of its values, so it is left out too
+        column = clean_text(fresh.name)
+        overrides["cv_group_column"] = fresh.name
+        ignored.append(fresh.name)
+        suggestions.append(
+            {"column": column, "reason": "new values in the test data", "code": "new_in_test"}
+        )
+        warnings.append(
+            _warning(
+                "group_column_new_values",
+                f"column '{column}' repeats over rows, and almost no row of the test data of "
+                "this project has a value the training rows hold, so it is proposed as "
+                "group_column and left out as a feature: the validation holds out whole values, "
+                "as the test data is made of other values, which the model would read as the "
+                "rarest of the values it learned; leave group_column empty to validate on "
+                "shuffled rows",
+                column=column,
+            )
+        )
     group = overrides.get("cv_group_column") or hinted
     if group is not None and task == "classification" and _is_plain(group):
         values = ingest.read_dataset(ctx.storage, dataset, [group, target])
@@ -2415,7 +2476,11 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
             # a proposed config runs as it is accepted: the group column it would set is
             # offered instead, with what it takes
             del overrides["cv_group_column"]
-            set_codes = ("group_column_for_test", "group_column_not_in_test")
+            set_codes = (
+                "group_column_for_test",
+                "group_column_not_in_test",
+                "group_column_new_values",
+            )
             warnings[:] = [w for w in warnings if w["code"] not in set_codes]
         if share > GROUP_CLASS_SHARE:  # removing them would remove most of the table
             column = clean_text(group)
@@ -2543,7 +2608,7 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
     # dates are left to the time checks, and a group column of other values in the test data to
     # its own warning
     elsewhere = {time_arg, time_index.name if time_index else None}
-    if any(w["code"] == "group_column_for_test" for w in warnings):
+    if any(w["code"] in ("group_column_for_test", "group_column_new_values") for w in warnings):
         elsewhere.add(overrides["cv_group_column"])
     kept = [n for n in features if n not in set(ignored) and n not in elsewhere]
     shift = shift_from_training(ctx.storage, ctx.conn, dataset, profile, kept)

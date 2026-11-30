@@ -1331,6 +1331,45 @@ def test_the_shift_check_leaves_a_group_column_of_other_values_to_its_own_warnin
     assert _shifted(result) is None
 
 
+@pytest.mark.parametrize(
+    ("test_titles", "grouped"),
+    [
+        ([f"new title {i}" for i in range(20)], True),  # every test title is new: grouped
+        ([f"title {i}" for i in range(20)], False),  # the test titles are seen ones
+        ([f"title {i}" for i in range(3)] + [f"new title {i}" for i in range(17)], False),  # 15%
+    ],
+)
+def test_propose_groups_by_a_category_whose_test_values_are_new(env, test_titles, grouped):
+    frame = _table()
+    frame["title"] = [f"title {i % 60}" for i in range(len(frame))]  # 60 values, 10 rows each
+    test = pd.DataFrame({"x": 0.0, "z": 0.0, "c": "a", "title": np.repeat(test_titles, 3)})
+    result = _propose_train_and_test(env, frame, test)
+    assert ("group_column_new_values" in codes(result)) is grouped
+    assert result["config"]["cv_group_column"] == ("title" if grouped else None)
+    assert ("title" in result["config"]["ignored_columns"]) is grouped  # new values mislead it
+    if grouped:
+        warning = next(w for w in result["warnings"] if w["code"] == "group_column_new_values")
+        assert (
+            warning["params"] == {"column": "title"}
+            and "left out as a feature" in warning["message"]
+        )
+        (left,) = [s for s in result["ignored_suggestions"] if s["column"] == "title"]
+        assert left["code"] == "new_in_test"
+    assert {"repeated_id", "group_column_for_test"}.isdisjoint(codes(result))  # it is no id
+
+
+def test_a_category_of_few_values_or_of_one_row_each_is_no_group_for_new_test_values(env):
+    frame = _table()
+    frame["shade"] = [f"shade {i % 5}" for i in range(len(frame))]  # 5 values: too few
+    frame["note"] = [f"note {i}" for i in range(len(frame))]  # a value per row: no group
+    test = pd.DataFrame(
+        {"x": 0.0, "z": 0.0, "c": "a", "shade": "violet", "note": [f"other {i}" for i in range(9)]}
+    )
+    result = _propose_train_and_test(env, frame, test)
+    assert "group_column_new_values" not in codes(result)
+    assert result["config"]["cv_group_column"] is None
+
+
 def test_the_shift_warning_shows_its_figures_in_both_languages():
     for lang in i18n.LANGUAGES:
         template = i18n.catalog(lang)["assistant.warn.test_shift"]
