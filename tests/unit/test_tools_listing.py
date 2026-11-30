@@ -394,13 +394,72 @@ def test_find_table_links_does_not_link_the_same_rows_or_other_days_by_two_colum
     _ingest(
         env,
         env.b,
-        copy_a=pairs.assign(a=rng.normal(size=len(pairs))),  # the same pairs, one row each
-        copy_b=pairs.assign(b=rng.normal(size=len(pairs))),
+        # the same pairs, one row each, in two files that repeat another column too
+        copy_a=pairs.assign(a=rng.normal(size=len(pairs))),
+        copy_b=pairs.assign(a=rng.normal(size=len(pairs)), b=rng.normal(size=len(pairs))),
         sales=pd.concat([days] * 2).assign(n=1),
         forecast=later,
     )
     found = call(env, "find_table_links", {"project_id": env.b.id})["links"]
     assert [link for link in found if "keys" in link] == []
+
+
+def _yearly_and_reference(rows_per_name=5):
+    """A yearly table of 150 countries over 5 years, 30 of them spelt otherwise than in a
+    reference table of 200 countries over 80 years: one row per country and year on both sides,
+    no other column in common."""
+    rng = np.random.default_rng(0)
+    names = [f"c{i:03d}" for i in range(200)]
+    spelt = names[:120] + [f"other {i}" for i in range(30)]
+    yearly = pd.DataFrame(
+        [(c, y) for y in range(2015, 2015 + rows_per_name) for c in spelt],
+        columns=["country", "year"],
+    ).assign(score=lambda d: rng.normal(5, 1, len(d)))
+    reference = pd.DataFrame(
+        [(c, y) for c in names for y in range(1950, 2030)], columns=["country", "year"]
+    ).assign(gdp=lambda d: rng.lognormal(8, 1, len(d)))
+    return yearly, reference
+
+
+def test_find_table_links_links_two_tables_with_one_row_each_and_no_other_column_in_common(env):
+    yearly, reference = _yearly_and_reference()
+    by_name = _ingest(env, env.b, yearly=yearly, reference=reference)
+    found = call(env, "find_table_links", {"project_id": env.b.id})["links"]
+    (pair,) = [link for link in found if "keys" in link]
+    assert pair["keys"] == ["country", "year"] and pair["relation"] == "one_to_one"
+    assert pair["one_row_per_key"] == by_name["reference"] and pair["shared"] == 0.8
+    first = call(env, "propose_first_join", {"project_id": env.b.id, "target": "score"})
+    assert first["dataset_id"] == by_name["yearly"]
+    assert first["config"]["other_dataset_id"] == by_name["reference"]
+    assert first["config"]["keys"] == ["country", "year"] and first["config"]["summarize"] is False
+
+
+def test_find_table_links_links_two_files_that_split_the_columns_of_the_same_pairs(env):
+    ratings, _ = _ratings_and_opinions()
+    pairs = ratings[["User", "Artist"]].drop_duplicates()
+    rng = np.random.default_rng(1)
+    by_name = _ingest(
+        env,
+        env.b,
+        left=pairs.assign(a=rng.normal(size=len(pairs))),
+        right=pairs.assign(b=rng.normal(size=len(pairs))),
+    )
+    found = call(env, "find_table_links", {"project_id": env.b.id})["links"]
+    (pair,) = [link for link in found if "keys" in link]
+    assert pair["keys"] == ["Artist", "User"] and pair["relation"] == "one_to_one"
+    assert pair["datasets"] == [by_name["left"], by_name["right"]] and pair["shared"] == 1.0
+    assert pair["one_row_per_key"] == by_name["left"]  # as long: the first of the two
+    first = call(env, "propose_first_join", {"project_id": env.b.id, "target": "a"})
+    assert first["dataset_id"] == by_name["left"]
+    assert first["config"]["other_dataset_id"] == by_name["right"]
+    assert first["config"]["keys"] == ["Artist", "User"] and first["config"]["summarize"] is False
+
+
+def test_find_table_links_does_not_link_one_row_each_when_another_column_repeats(env):
+    yearly, reference = _yearly_and_reference()
+    _ingest(env, env.b, yearly=yearly.assign(gdp=1.0), reference=reference)
+    assert [link for link in call(env, "find_table_links", {"project_id": env.b.id})["links"]
+            if "keys" in link] == []  # fmt: skip
 
 
 def test_find_table_links_puts_a_link_by_name_before_one_by_values(env):

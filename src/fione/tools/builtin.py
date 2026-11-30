@@ -2754,6 +2754,9 @@ _MAX_REPEATING_LINKS = 2  # links where both sides repeat come last and are the 
 # side: the columns each repeat on both sides, and together have one row each on one side. Of
 # the local tables, such links shared 98% of the other side's pairs; tables of the same rows
 # (one row per pair on both sides) and fact tables of stores and days (0% shared) were not links.
+# One row per pair on both sides is a link when the datasets have no other column name in
+# common (a yearly table and a longer reference table): of the local tables, every pair of files
+# with the same rows that shared most pairs also shared 4 or more other column names.
 _KEY_PAIR_COLUMNS = 8  # same-named columns of two datasets whose pairs are compared
 _ASKED_COLUMNS = 60  # columns of a dataset named to the model, those with an id-like name first
 _ASKED_LINKS = 10  # links of the model's answer that are looked at
@@ -2936,13 +2939,23 @@ def _key_pairs(
     return pairs
 
 
+def _other_names_shared(a: Dataset, b: Dataset, pair: tuple[str, str]) -> bool:
+    """Whether the two datasets have a column name in common (case aside) besides the pair."""
+    names_a = {clean_text(n).lower() for n, _ in a.schema}
+    names_b = {clean_text(n).lower() for n, _ in b.schema}
+    return bool((names_a & names_b) - {clean_text(n).lower() for n in pair})
+
+
 def _pair_links(
     datasets: list[Dataset], usable: dict[int, dict[str, str]], links: list, pair_keys: dict
 ) -> list:
     """The links by two columns together of the datasets that no single column links with one
-    row per value on a side: the pair with one row each on one side (not both: the same rows in
-    two files), most of the other side's pairs among them, and at least 5% of the longer side
-    shared. One link per two datasets, the most shared."""
+    row per value on a side: the pair with one row each on one side, most of the other side's
+    pairs among them, and at least 5% of the longer side shared. With one row each on both sides,
+    most pairs of the shorter side among the longer's, when the two datasets have no other
+    column name in common: a yearly table and a long reference table by country and year (one to
+    one, the reference the side to join), not the same rows in two files, which repeat other
+    columns. One link per two datasets, the most shared."""
     linked = {
         frozenset(link["datasets"]) for _, link in links if link["relation"] != "many_to_many"
     }
@@ -2957,24 +2970,31 @@ def _pair_links(
                     continue
                 names_b = tuple(usable[b.id].get(clean_text(n).lower()) for n in pair)
                 values_b = pair_keys.get((b.id, names_b))
-                if values_b is None or values_a[1] == values_b[1]:
+                if values_b is None or not (values_a[1] or values_b[1]):
                     continue
-                (key, _), (other, _) = sorted((values_a, values_b), key=lambda v: not v[1])
+                both = values_a[1] and values_b[1]
+                if both and _other_names_shared(a, b, pair):
+                    continue  # the same rows in two files
+                if both:  # the longer side is the key, the one to join
+                    (key, _), (other, _) = sorted((values_a, values_b), key=lambda v: -len(v[0]))
+                else:
+                    (key, _), (other, _) = sorted((values_a, values_b), key=lambda v: not v[1])
                 inter = len(key & other)
                 shared = inter / len(other)
                 if (
                     inter >= _MIN_VALUE_KEYS
                     and shared >= _MIN_SHARED
-                    and inter / max(len(key), len(other)) >= _MIN_COVERAGE
+                    and (both or inter / max(len(key), len(other)) >= _MIN_COVERAGE)
                     and (best is None or shared > best[0])
                 ):
-                    best = (shared, pair, len(key | other), a.id if values_a[1] else b.id)
+                    one = a.id if key is values_a[0] else b.id
+                    best = (shared, pair, len(key | other), one, both)
             if best is not None:
-                shared, pair, size, one = best
+                shared, pair, size, one, both = best
                 link = {
                     "datasets": [a.id, b.id],
                     "keys": [clean_text(n) for n in pair],
-                    "relation": "one_to_many",
+                    "relation": "one_to_one" if both else "one_to_many",
                     "one_row_per_key": one,
                     "shared": round(shared, 2),
                 }
