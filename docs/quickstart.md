@@ -569,6 +569,36 @@ spread of a score) rather than one value or one quantile, predict whole-number b
 
 One training run gives every level this way; a quantile model (above) gives one level per run.
 
+## Predicting the effect of an action (uplift)
+
+To find whom an action changes most (the customers an e-mail makes buy, the patients a treatment
+helps), rather than who will respond anyway, you need rows from a test where the action was given
+to some and not to others (at random, ideally), with the outcome of each. Fione has no task of its
+own for this; one training and two predictions do it:
+
+1. Mark who got the action with **Add a calculated column**: `treated` as
+   `group == "email"` (1 for those rows, 0 for the others), or the column you already have.
+2. Train with the outcome as the column to predict and `treated` as one of the inputs. Leave out
+   the column the flag came from, and every column recorded after the action: a later purchase
+   or the amount spent is an answer, not an input, and the proposal cannot tell which columns
+   came after the action.
+3. Predict the rows to target (the customers, without the outcome) twice: once with `treated`
+   set to `1`, once with it set to `0`, keeping an id column next to the predictions. Uploaded
+   for **Make predictions**, each is a copy of the CSV with that column added. A dataset in the
+   project can take it from **Add a calculated column** (`1`, then `0` on the original) and be
+   predicted with the batch prediction of the API (`POST /api/v1/projects/{id}/jobs/batch-predict`
+   with its `dataset_id`) or the `start_batch_predict` tool of the MCP server.
+4. The effect for each row is the predicted probability (or value) with the action less the one
+   without it: join the two predictions by the id (**Join datasets by key columns**, which names
+   the second one's column with a `_2`) and subtract with **Add a calculated column**, such as
+   `p_1 - p_1_2`; or subtract in a spreadsheet. Target the rows with the largest difference.
+
+When the two groups differ a lot (a much larger treated group, or other kinds of rows), training
+one model on the treated rows and another on the others (**Slice rows**), predicting the rows to
+target with each and subtracting works as well. The validation scores of these models rank them by
+how well they predict the outcome, not the effect: check the effect itself on rows held out of the
+test, comparing the outcome of treated and untreated rows among those ranked first.
+
 ## A time that may be cut short
 
 A target that is the time until an event (a relapse, a failure, a churn) is often only known to be
