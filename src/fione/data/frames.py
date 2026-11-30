@@ -60,6 +60,13 @@ _TIME_INDEX_NAME = re.compile(
 # A counter runs through consecutive numbers: its first to its last value span at most this many
 # times its different values, which a measure of time (a duration, a number of days) seldom does.
 COUNTER_SPREAD = 1.5
+# An id in a column name: "id" as a word or the end of one (user_id, TransactionID), or an id fused
+# to the initial of what it numbers (iid, pid, uid, cid, sid, oid, gid, tid), as the whole name;
+# other letters give words (kid, bid, mid, aid).
+ID_WORD = re.compile(
+    r"(?<![A-Za-z])(?:id|ID|Id)(?![a-z])|[a-z0-9](?:Id|ID)(?![a-z])"
+    r"|(?<![A-Za-z])(?:[ipucsogt]id|[IPUCSOGT]ID|[IPUCSOGT]id)(?![a-z])|番号"
+)
 
 
 def is_counter_name(name: str) -> bool:

@@ -43,7 +43,13 @@ from sklearn.metrics import roc_auc_score
 from sklearn.model_selection import StratifiedKFold
 
 from fione.auth.roles import ProjectAccess, Role, can_access_project, project_access
-from fione.data.frames import is_counter_name, is_day_first, is_time_counter, parse_datetimes
+from fione.data.frames import (
+    ID_WORD,
+    is_counter_name,
+    is_day_first,
+    is_time_counter,
+    parse_datetimes,
+)
 from fione.data.profile import (
     DETERMINES,
     IDENTICAL,
@@ -771,12 +777,7 @@ TIME_DATE_MAX_DAYS = 365 * 50  # a column of dates over more years is an attribu
 TIME_PERIOD_SHARE = 0.01
 # A column of birth dates is an attribute of the rows, not the time they are in.
 _BIRTH_NAME = re.compile(r"(?i)birth|dob|born|生年|誕生")
-# An id fused to the initial of what it numbers (iid, pid, uid, cid, sid, oid, gid, tid), as the
-# whole name; other letters give words (kid, bid, mid, aid).
-_IDENTIFIER = re.compile(
-    r"(?<![A-Za-z])(?:id|ID|Id)(?![a-z])|[a-z0-9](?:Id|ID)(?![a-z])"
-    r"|(?<![A-Za-z])(?:[ipucsogt]id|[IPUCSOGT]ID|[IPUCSOGT]id)(?![a-z])|番号"
-)
+_IDENTIFIER = ID_WORD
 # Whom the rows are about, as the whole name (a plural, digits or punctuation may follow): a
 # column that names the one the rows concern, not a trait of it (user_age, session_count).
 _ENTITY = re.compile(
