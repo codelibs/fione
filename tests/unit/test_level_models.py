@@ -55,6 +55,13 @@ def test_the_scores_of_a_model_per_value_separate_classes_that_no_global_model_s
     assert np.allclose(held, own, equal_nan=True)  # a copy of the training rows is the same rows
 
 
+def test_the_screen_takes_a_value_column_of_any_name_also_one_of_python_s_own():
+    X, y = per_value(n_levels=8, per_level=120)
+    X = X.rename(columns={"unit": "self"})
+    group = LevelDiscriminant("self", [c for c in X.columns if c != "self"])
+    assert level_models._screen(group, X, y, 0) in (True, False)  # no error
+
+
 def test_training_rows_never_see_their_own_label_and_other_rows_get_the_models_of_all_rows():
     X, y = per_value()
     group = LevelDiscriminant("unit", features_of(X)).fit(X, y)
