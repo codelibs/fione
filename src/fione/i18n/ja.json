@@ -226,6 +226,7 @@
   "upload.error.invalid": "このファイルは使えませんでした。CSV か JSON のファイルか確認して、もう一度お試しください。",
   "upload.error.json_parse": "JSON として読み取れませんでした。オブジェクトの配列か、1 行にオブジェクト 1 つの形か確認してください。",
   "upload.error.json_large": "この JSON の配列は大きすぎて一度に読めません。JSON Lines（1 行にオブジェクト 1 つ）か CSV で保存してアップロードしてください。",
+  "upload.error.json_keyed": "この JSON は、ID ごとにリストかオブジェクトを値に持つ 1 つのオブジェクトなので、このままでは ID の数だけ列のある 1 行になります。1 行に 1 つのオブジェクトの形にしてください。JSON Lines（ID とその値を持つオブジェクトを 1 行に 1 つ）か、そのようなオブジェクトの配列です。",
   "upload.error.detail": "詳細: {detail}",
   "analysis.title": "データ分析",
   "analysis.lead": "「{name}」で何を予測するか、どの列から学ぶかを Fione に伝えましょう。",

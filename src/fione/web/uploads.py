@@ -35,6 +35,7 @@ INGEST_ERRORS = (
     ("could not parse the JSON", "upload.error.json_parse"),
     ("the JSON is not valid UTF-8", "upload.error.json_parse"),
     ("the JSON array is over", "upload.error.json_large"),
+    ("the JSON is one object", "upload.error.json_keyed"),
 )
 
 
