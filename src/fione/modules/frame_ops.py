@@ -210,21 +210,84 @@ def join(df, params, ctx):
         merged = left.merge(right, how="left", on=parts, indicator=_JOIN_MATCH)
     except ValueError as e:
         raise ModuleError(f"the keys cannot be compared: {e}") from None
-    missed = int((merged.pop(_JOIN_MATCH) == "left_only").sum())
-    return ModuleOutput(merged.drop(columns=parts), notes=_join_notes(missed, len(merged)))
+    unmatched = (merged.pop(_JOIN_MATCH) == "left_only").to_numpy()
+    listings = _unmatched_keys(
+        merged.loc[unmatched, parts].set_axis(keys, axis=1), right[parts].set_axis(keys, axis=1)
+    )
+    notes = _join_notes(int(unmatched.sum()), len(merged), listings)
+    return ModuleOutput(merged.drop(columns=parts), notes=notes)
 
 
-def _join_notes(missed: int, rows: int) -> tuple[dict, ...]:
-    """What to tell about the rows that found no row with their key in the other dataset."""
+_KEYS_NAMED = 5  # values a join note names per listing, the most frequent first
+_KEY_CHARS = 40  # characters of a key value shown
+
+
+def _unmatched_keys(missed: pd.DataFrame, other: pd.DataFrame) -> list[dict]:
+    """The keys of the rows that found no match, to name in the note: for one key column its
+    values; for several, the values of each column that the other dataset's column lacks
+    altogether (a name spelt another way repeats with every year, so it is found and counted
+    once), or the combinations when every value exists there on its own. Each listing: the
+    columns, how many different values, and the rows of the most frequent (ties in the order of
+    the rows)."""
+    if missed.empty:
+        return []
+    if len(missed.columns) > 1:
+        listings = []
+        for column in missed.columns:
+            values = missed[column]
+            absent = values.notna() & ~values.isin(other[column].dropna())
+            if absent.any():
+                listings.append({**_listing(missed.loc[absent, [column]]), "absent": True})
+        if listings:
+            return listings
+    return [_listing(missed)]
+
+
+def _listing(rows: pd.DataFrame) -> dict:
+    counts = rows.groupby(list(rows.columns), sort=False, dropna=False).size()
+    top = counts.sort_values(ascending=False, kind="stable").head(_KEYS_NAMED)
+    named = [
+        {"value": ", ".join(_key_text(v) for v in (key if isinstance(key, tuple) else (key,))),
+         "rows": int(n)}
+        for key, n in top.items()
+    ]  # fmt: skip
+    return {"columns": [str(c) for c in rows.columns], "values": len(counts), "named": named}
+
+
+def _key_text(value) -> str:
+    """A key value as the note shows it: a whole number as such, a missing one as "(empty)"."""
+    if pd.isna(value):
+        return "(empty)"
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return str(value)[:_KEY_CHARS]
+
+
+def _join_notes(missed: int, rows: int, listings: list[dict] | None = None) -> tuple[dict, ...]:
+    """What to tell about the rows that found no row with their key in the other dataset, and
+    which keys they have, so that a key written another way (a name spelt differently) can be
+    found and fixed."""
     if not missed:
         return ()
     note = (
         f"{missed} of {rows} rows ({missed / rows:.1%}) have no row with the same key in the "
         "other dataset; their new columns are empty."
     )
+    for listing in listings or []:
+        named = ", ".join(f"{k['value']} ({k['rows']})" for k in listing["named"])
+        more = listing["values"] - len(listing["named"])
+        named += f" and {more} more" if more > 0 else ""
+        if listing.get("absent"):
+            lead = f"Values of '{listing['columns'][0]}' the other dataset does not have"
+        else:
+            lead = "Their keys"
+        note += f" {lead}: {named}."
     if missed == rows:
         note += " Check that the key columns hold the same kind of values, written the same way."
-    return ({"message": note, "kind": "join_unmatched", "rows_unmatched": missed, "rows": rows},)
+    data = {"message": note, "kind": "join_unmatched", "rows_unmatched": missed, "rows": rows}
+    if listings:
+        data["keys"] = listings
+    return (data,)
 
 
 def _lags(text: str) -> list[int]:

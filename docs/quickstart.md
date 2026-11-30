@@ -328,7 +328,11 @@ The search reads the 8 oldest datasets of the project, whose columns the list of
 after 30 seconds; two searches run at once on the server, and another is asked to wait;
 [Several tables](assistant.md#several-tables) says how the links are found. To join two
 datasets of your choice, or to set the summary's statistics, run the **Join datasets by key
-columns** module.
+columns** module. A join job tells how many rows found no row with their key in the other dataset
+and names their most frequent keys, the first five with their rows; with several key columns, it
+names the values of each that the other dataset does not have at all (a country name spelt
+differently, counted over all its years). A key written another way in the two tables can so be
+found and fixed.
 
 ## Data with one column per time
 
