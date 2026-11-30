@@ -384,6 +384,61 @@ def test_join_adds_the_columns_of_the_row_with_the_same_key():
     assert list(out["n"].fillna(-1)) == [30, 10, 20, -1]
 
 
+def test_join_notes_name_the_most_frequent_unmatched_keys_of_one_or_two_columns():
+    names = ["Russia"] * 5 + ["South Korea"] * 4 + ["Laos", "Iran", "Egypt", "Syria", "Peru"]
+    df = pd.DataFrame({"country": names + ["Japan"], "year": [2015] * 14 + [2016]})
+    other = pd.DataFrame({"country": ["Japan", "Peru"], "year": [2016, 2015], "gdp": [1.0, 2.0]})
+    module = get_builtin("join")
+
+    def note(frame, params):
+        params = validate_args(module.params, {"other_dataset_id": 1, **params})
+        (found,) = module.run(frame, params, ModuleContext(other, None)).notes
+        return found
+
+    one = note(df, {"key": "country"})
+    assert one["message"].endswith(
+        "Their keys: Russia (5), South Korea (4), Laos (1), Iran (1), Egypt (1) and 1 more."
+    )
+    assert one["keys"] == [
+        {
+            "columns": ["country"],
+            "values": 6,
+            "named": [
+                {"value": "Russia", "rows": 5},
+                {"value": "South Korea", "rows": 4},
+                {"value": "Laos", "rows": 1},
+                {"value": "Iran", "rows": 1},
+                {"value": "Egypt", "rows": 1},
+            ],
+        }
+    ]
+    # Two key columns: a name the other dataset lacks is counted over its years, not per year;
+    # a year stored as a float is shown as a whole number.
+    yearly = pd.concat([df.assign(year=float(y)) for y in (2015, 2016)], ignore_index=True)
+    two = note(yearly, {"keys": ["country", "year"]})
+    assert two["rows_unmatched"] == 28  # all but Japan 2016 and Peru 2015
+    assert two["message"].endswith(
+        "Values of 'country' the other dataset does not have: Russia (10), South Korea (8),"
+        " Laos (2), Iran (2), Egypt (2) and 1 more."
+    )
+    assert [k["columns"] for k in two["keys"]] == [["country"]]  # every year is there
+    # Only the combination is missing: the combinations are named.
+    pairs = note(df[df["country"].isin(["Peru", "Japan"])].assign(year=[2016.0, 2015.0]),
+                 {"keys": ["country", "year"]})  # fmt: skip
+    assert "Their keys: Peru, 2016 (1), Japan, 2015 (1). Check" in pairs["message"]
+
+
+def test_join_note_counts_keys_before_shortening_them():
+    long = "x" * 45
+    df = pd.DataFrame({"code": [long + "a", long + "b", long + "b"]})
+    module = get_builtin("join")
+    params = validate_args(module.params, {"other_dataset_id": 1, "key": "code"})
+    (found,) = module.run(df, params, ModuleContext(pd.DataFrame({"code": ["y"]}), None)).notes
+    assert found["keys"][0]["values"] == 2
+    assert [k["rows"] for k in found["keys"][0]["named"]] == [2, 1]
+    assert found["keys"][0]["named"][0]["value"] == "x" * 40
+
+
 def test_join_notes_the_rows_without_a_match_and_asks_to_check_the_keys_when_none_match():
     df = pd.DataFrame({"id": ["a", "b", "c"]})
     some = get_builtin("join").run(
@@ -394,10 +449,11 @@ def test_join_notes_the_rows_without_a_match_and_asks_to_check_the_keys_when_non
     assert some.notes == (
         {
             "message": "1 of 3 rows (33.3%) have no row with the same key in the other dataset; "
-            "their new columns are empty.",
+            "their new columns are empty. Their keys: c (1).",
             "kind": "join_unmatched",
             "rows_unmatched": 1,
             "rows": 3,
+            "keys": [{"columns": ["id"], "values": 1, "named": [{"value": "c", "rows": 1}]}],
         },
     )
     none = get_builtin("join").run(
