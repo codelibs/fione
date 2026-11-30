@@ -302,6 +302,19 @@ def test_a_column_the_model_learned_from_but_the_rows_mostly_lack_is_reported(
     assert "x (100% of the training rows, 10% here)" in reported[0]["message"]
 
 
+def test_rows_outside_the_training_range_are_reported(
+    conn, run_job, owner, project, record, storage, frame
+):
+    beyond = frame.assign(x=[50.0 if i < 10 else v for i, v in enumerate(frame["x"])])
+    job = submit(conn, owner, project, record, add_dataset(conn, storage, project, beyond))
+    done = run_job(job)
+    assert done.status is JobStatus.DONE, done.message
+    notices = [e.data for _, e in store.events_since(conn, job.id) if e.type == "notice"]
+    reported = [n for n in notices if n.get("kind") == "inputs_outside"]
+    assert len(reported) == 1 and [c["column"] for c in reported[0]["columns"]] == ["x"]
+    assert "x (25% of the rows, trained on" in reported[0]["message"]
+
+
 def test_an_input_column_empty_in_the_first_chunk_keeps_its_type(
     conn, run_job, owner, project, record, storage, frame, monkeypatch
 ):

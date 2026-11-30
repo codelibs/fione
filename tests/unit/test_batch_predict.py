@@ -424,6 +424,22 @@ def test_no_notice_for_a_handful_of_rows_or_a_model_without_the_training_fill(re
     assert batch.emptier_notice(old, features(40).assign(x=np.nan)) is None
 
 
+def test_number_inputs_outside_the_training_range_are_reported(reg):
+    df = features(40)
+    df.loc[:9, "x"] = 50.0  # a quarter of the rows far above the training values of x
+    notice = batch.outside_notice(reg, df)
+    assert notice["kind"] == "inputs_outside"
+    assert [c["column"] for c in notice["columns"]] == ["x"]
+    assert notice["columns"][0]["share"] == 0.25
+    assert "x (25% of the rows, trained on" in notice["message"]
+    assert "extrapolates" in notice["message"]
+    assert batch.outside_notice(reg, features(40)) is None  # within the range
+    old = copy.copy(reg)
+    old.prep = copy.copy(reg.prep)
+    del old.prep.ranges  # a model pickled before the ranges were kept: nothing known
+    assert batch.outside_notice(old, df) is None
+
+
 def test_a_column_learned_as_thousands_separated_text_but_read_as_numbers_is_refused():
     model = thousands_text_regressor()
     text = features(10).assign(color=["1,200", "2,500", "13,000", *["2,500"] * 7])

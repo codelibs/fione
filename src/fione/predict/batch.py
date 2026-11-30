@@ -209,6 +209,37 @@ def emptier_notice(model: TrainedModel, df: pd.DataFrame) -> dict | None:
     return {"message": message, "kind": "columns_emptier", "columns": columns}
 
 
+def outside_notice(model: TrainedModel, df: pd.DataFrame) -> dict | None:
+    """The data of a notice for the number inputs whose values in the rows to predict often lie
+    outside the range of the training rows, or None. Predictions do not stop, but there the model
+    extrapolates, which its validation, drawn from the training rows, could not test."""
+    found = model.prep.outside(df)
+    if not found:
+        return None
+    shown = ", ".join(
+        f"{column} ({share:.0%} of the rows, trained on {_number(low)} to {_number(high)})"
+        for column, share, low, high in found[:_SHOWN_COLUMNS]
+    )
+    more = len(found) - _SHOWN_COLUMNS
+    if more > 0:
+        shown += f" and {more} more"
+    message = (
+        f"the rows to predict have values outside the range of the training rows in {shown}. "
+        "There the model extrapolates, which its validation could not test: tree models stay "
+        "flat beyond the values they saw. Check those predictions, or train on rows that cover "
+        "these values (for a product, a ratio or a power of the inputs, their logarithms help)"
+    )
+    columns = [
+        {"column": c, "share": share, "low": low, "high": high} for c, share, low, high in found
+    ]
+    return {"message": message, "kind": "inputs_outside", "columns": columns}
+
+
+def _number(value: float) -> str:
+    """A number for people: a whole number as such, otherwise 4 significant digits."""
+    return f"{value:.0f}" if float(value).is_integer() else f"{value:.4g}"
+
+
 def predict_chunks(
     model: TrainedModel,
     df: pd.DataFrame,

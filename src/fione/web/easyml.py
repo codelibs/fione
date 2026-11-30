@@ -1076,10 +1076,11 @@ def prediction_result(request: Request, conn: Conn, pid: str, jid: str) -> Respo
             "more": len(found) - len(shown),
         }
     admin = _admin(ctx)
+    about_rows = ("columns_emptier", "inputs_outside")  # notices about the rows to predict
     warnings = [
         event_out(event_id, event, admin=admin)["data"]["message"]
         for event_id, event in store.events_since(conn, job.id)
-        if event.type == "notice" and event.data.get("kind") == "columns_emptier"
+        if event.type == "notice" and event.data.get("kind") in about_rows
     ]
     return _view(
         request,

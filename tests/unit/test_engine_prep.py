@@ -1170,6 +1170,30 @@ def test_emptier_reports_a_column_filled_in_training_and_mostly_empty_in_new_row
     assert prep.emptier(df) == []
 
 
+def test_outside_reports_a_number_input_whose_new_values_leave_the_training_range():
+    rng = np.random.default_rng(0)
+    n = 200
+    df = pd.DataFrame(
+        {
+            "size": rng.uniform(1, 5, n),
+            "rate": rng.uniform(0, 1, n),
+            "c": rng.choice(["a", "b"], n),
+            "day": np.arange(n),  # the time of a time split: later rows lie beyond it by design
+        }
+    )
+    prep = Prep().fit(df, trend="day")
+    assert prep.ranges["size"] == (df["size"].min(), df["size"].max())
+    assert "c" not in prep.ranges and "day" not in prep.ranges
+    new = df.head(50).assign(day=np.arange(1000, 1050))
+    new.loc[:9, "size"] = 9.0  # 20% of the rows above the largest training value
+    new.loc[:1, "rate"] = -1.0  # 4%: under the threshold
+    found = prep.outside(new)
+    assert [(column, share) for column, share, _, _ in found] == [("size", 0.2)]
+    assert found[0][2:] == prep.ranges["size"]
+    assert prep.outside(new.head(9)) == []  # too few rows to say
+    assert prep.outside(df) == []
+
+
 def _ages(n=300, seed=0):
     rng = np.random.default_rng(seed)
     ages = ["3 weeks", "2 months", "1 year", "2 years", "10 years", "5 days", "1 month", "4 years"]

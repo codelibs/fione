@@ -1412,17 +1412,21 @@ def test_an_editor_member_gets_the_write_controls(make_client):
     assert "Sharing" not in dashboard  # only owners see members
 
 
-def test_the_result_page_warns_of_columns_the_rows_mostly_lacked(make_client):
+@pytest.mark.parametrize(
+    ("kind", "message"),
+    [
+        ("columns_emptier", "columns that the model learned from are mostly empty: x"),
+        ("inputs_outside", "the rows to predict have values outside the range: x"),
+    ],
+)
+def test_the_result_page_warns_of_what_the_rows_to_predict_lack(make_client, kind, message):
     from fione.engine.events import Event
 
     world = make_world(make_client())
     world.login("ed")
     url = world.path("/projects/{p}/jobs/{predict_job}/result")
     assert "data-prediction-warning" not in world.client.get(url).text
-    note = {
-        "message": "columns that the model learned from are mostly empty: x",
-        "kind": "columns_emptier",
-    }
+    note = {"message": message, "kind": kind}
     with closing(connect(world.client)) as conn:
         store.append_event(conn, world.ids[world.p]["predict_job"], Event("notice", data=note))
     page = world.client.get(url).text
