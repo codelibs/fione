@@ -182,8 +182,11 @@ table, none past 600 columns), over the number and category columns the proposal
 left to the checks on time, and a column proposed as group_column because the test data holds
 other values of it to that warning). When it can (an AUC of 0.60 or more; rows drawn like the training rows give about 0.5), the
 card names the three columns it relied on most and says the validation score may not hold on those
-rows. A dataset that shares no column with the training data is taken for another table and not
-compared. People who can edit the project
+rows. It compares the datasets that hold every one of those columns; when none does, it compares
+the columns that all the datasets holding some of them share: a kept column they lack (the
+summaries of a join the test data is still to be joined with, say) is left out of the check, and
+the card names those columns when it warns. A dataset that shares no column with the
+training data is taken for another table and not compared. People who can edit the project
 press **Start training** (the job starts exactly as shown, once) or **Dismiss**. Viewers see the
 card without buttons. A decided proposal is final; open the job from its card.
 
