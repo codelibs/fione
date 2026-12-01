@@ -296,16 +296,16 @@ def join(df, params, ctx):
     )
     notes = _join_notes(int(unmatched.sum()), len(merged), listings)
     if counts_left_out:
-        notes += (
-            {
-                "message": "the rows of each value of the text columns were not counted: with "
-                "those counts the result would be over the cell limit; name fewer columns to "
-                "count them. A model that learned from the counts needs them in the data it "
-                "predicts on",
-                "kind": "join_counts_left_out",
-            },
-        )
+        notes += (_COUNTS_LEFT_OUT,)
     return ModuleOutput(merged.drop(columns=parts), notes=notes)
+
+
+_COUNTS_LEFT_OUT = {
+    "message": "the rows of each value of the text columns were not counted: with those counts "
+    "the result would be over the cell limit; name fewer columns to count them. A model that "
+    "learned from the counts needs them in the data it predicts on",
+    "kind": "join_counts_left_out",
+}
 
 
 def _summary_within(
@@ -327,6 +327,63 @@ def _summary_within(
             return summary, False
         return _summary(other, keys, plain), True
     return _summary(other, keys, plain), False
+
+
+def group(df, params, ctx):
+    """One row per value of the key column (``key``), or per combination of the key columns
+    (``keys``): each column named in ``keep`` keeps its first value under its own name (one
+    that holds one value on the rows of each key, such as a gauge's total), and the others get
+    the summary a summarizing join adds: the number of rows, the statistics ``stats`` of each
+    number (the mean, minimum, maximum and sum unless others are named) and of any other column
+    its number of different values (and with ``counts`` the rows with each value). With
+    ``columns``, only those columns are summarized. Rows with an empty key are left out. The
+    columns follow from the parameters and the columns' names and types, so the rows to predict,
+    summarized the same way without the column to predict in ``keep``, get the same columns
+    (``counts`` excepted: its columns follow the values)."""
+    keys = _key_columns(df, params, "key", "keys")
+    if not keys:
+        raise ModuleError("name the key column ('key') or the key columns ('keys')")
+    named = [*params["keep"], *params["columns"]]
+    unknown = [c for c in named if c not in df.columns]
+    if unknown:
+        raise ModuleError(f"unknown columns: {unknown}")
+    keep = [c for c in dict.fromkeys(params["keep"]) if c not in keys]
+    rest = params["columns"] or [c for c in df.columns if c not in keys and c not in keep]
+    rest = [c for c in dict.fromkeys(rest) if c not in keys and c not in keep]
+    empty = int(df[keys].isna().any(axis=1).sum())
+    df = df.dropna(subset=keys)
+    stats = _summary_stats(params["stats"])
+    summary, counts_left_out = _summary_within(pd.DataFrame(), df[[*keys, *rest]], keys, stats)
+    notes = []
+    if keep:
+        groups = df.groupby(keys)
+        varying = [c for c in keep if (groups[c].nunique() > 1).any()]
+        # side by side on the keys: a kept column named like a summary column (rows) is renamed
+        # below, not merged with it
+        kept = groups[keep].first()
+        summary = pd.concat([kept, summary.set_index(keys).reindex(kept.index)], axis=1)
+        summary = summary.reset_index()
+        if varying:
+            notes.append(
+                {
+                    "message": f"{', '.join(varying)} holds more than one value on the rows of "
+                    "some keys; the first value that is not empty is kept",
+                    "kind": "group_keep_varies",
+                    "columns": varying,
+                }
+            )
+    summary.columns = unique_names([str(c) for c in summary.columns])
+    if empty:
+        notes.append(
+            {
+                "message": f"{empty} rows with an empty key were left out",
+                "kind": "group_empty_key",
+                "rows": empty,
+            }
+        )
+    if counts_left_out:
+        notes.append(_COUNTS_LEFT_OUT)
+    return ModuleOutput(summary, notes=tuple(notes))
 
 
 _KEYS_NAMED = 5  # values a join note names per listing, the most frequent first
@@ -1229,6 +1286,19 @@ _op(
     },
     ("other_dataset_id",),
     join,
+)
+_op(
+    "group",
+    "Summarize rows by key",
+    {
+        "key": {**_NAME, "default": ""},
+        "keys": _NAMES,
+        "keep": _NAMES,
+        "stats": {"type": "string", "maxLength": 100, "default": "mean,min,max,sum"},
+        "columns": _NAMES,
+    },
+    (),
+    group,
 )
 _op(
     "lag",

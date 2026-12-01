@@ -348,6 +348,21 @@ names the values of each that the other dataset does not have at all (a country 
 differently, counted over all its years). A key written another way in the two tables can so be
 found and fixed.
 
+A table of several rows for each thing to predict (the radar readings of each rain gauge
+hour, the events of each incident) becomes one row per thing with **Summarize rows by key**
+(`group`): name the `key` column (or `keys`, several that identify a thing together). The
+columns named in `keep`, such as the column to predict when it repeats on the rows of a key,
+keep their value under their own name (the first that is not empty; the job says when a kept
+column holds more than one value within a key). Every other column gets the summary that a
+summarizing join adds: the number of rows, and the mean, minimum, maximum and sum of each
+number (named like `level_mean`) and the number of different values of a text column. Name `stats`
+to take others, from `mean`, `min`, `max`, `sum`, `std`, `last` and `counts` (the rows with
+each value of a text column of at most 500 values), and `columns` to summarize only those. Rows
+with an empty key are left out, and the job says how many. Summarize the rows to predict the
+same way, without the column to predict in `keep`: the columns follow from these settings and
+the columns' names and types, so both get the same columns, except with `counts`, whose columns follow the
+values each side holds.
+
 To stack files of one table whose column names changed from one file to the next (a yearly
 release, say), give the columns one name with **Rename columns** (`rename`: the `columns` and
 their new `names`, in the same order) and then stack the rows with **Concatenate datasets**

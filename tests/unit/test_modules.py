@@ -62,8 +62,8 @@ def test_the_built_in_ids_and_kinds():
     modules = registry.builtin_modules()
     ids = [m.id for m in modules]
     frame_ops = (
-        "calc cbind concat cor cslice fillna floor join lag pivot rank rbind rename replace rolling"
-        " rslice"
+        "calc cbind concat cor cslice fillna floor group join lag pivot rank rbind rename replace"
+        " rolling rslice"
         " sort split tokenize unpivot"
     )
     assert ids == sorted(frame_ops.split()) + [
@@ -3376,3 +3376,74 @@ def test_the_order_column_keeps_its_message_for_dates_in_mixed_formats():
     with pytest.raises(ModuleError) as raised:
         run_op("rolling", df, {"order": "t", "by": ["g"], "columns": ["v"]})
     assert str(raised.value) == "order column 't' has dates that cannot be read in one format"
+
+
+def _group_with_notes(df, params):
+    module = get_builtin("group")
+    out = module.run(df.copy(), validate_args(module.params, params), ModuleContext(None, None))
+    return validate_output(out.df), out.notes
+
+
+def test_group_summarizes_the_rows_of_each_key_like_a_summarizing_join():
+    readings = pd.DataFrame(
+        {
+            "id": [1, 1, 1, 2, 2, None],
+            "ref": [10.0, 20.0, np.nan, 5.0, 7.0, 1.0],
+            "kind": ["a", "b", "a", "a", None, "b"],
+            "rain": [3.0, 3.0, 3.0, 0.5, 0.5, 9.0],
+        }
+    )
+    out, notes = _group_with_notes(readings, {"key": "id", "keep": ["rain"]})
+    # the kept column first under its own name, then the summary (no counts by default)
+    assert list(out.columns) == [
+        "id",
+        "rain",
+        "rows",
+        *[f"ref_{how}" for how in ("mean", "min", "max", "sum")],
+        "kind_nunique",
+    ]
+    assert list(out["id"]) == [1, 2] and list(out["rain"]) == [3.0, 0.5]
+    assert list(out["rows"]) == [3, 2] and list(out["ref_mean"]) == [15.0, 6.0]
+    assert [n["kind"] for n in notes] == ["group_empty_key"] and notes[0]["rows"] == 1
+    # the rows to predict, without the column kept: the same columns but that one
+    out_test, _ = _group_with_notes(readings.drop(columns=["rain"]), {"key": "id"})
+    assert list(out_test.columns) == [c for c in out.columns if c != "rain"]
+    # counts when named; a kept column that varies within a key keeps its first value, noted
+    out, notes = _group_with_notes(
+        readings.dropna(subset=["id"]), {"key": "id", "keep": ["ref"], "stats": "counts"}
+    )
+    assert list(out.columns) == ["id", "ref", "rows", "kind_nunique", "kind_a", "kind_b"]
+    assert list(out["ref"]) == [10.0, 5.0] and list(out["kind_a"]) == [2, 1]
+    assert [n["kind"] for n in notes] == ["group_keep_varies"] and notes[0]["columns"] == ["ref"]
+    # a kept column named like a summary column keeps its value under a name of its own
+    out, _ = _group_with_notes(
+        readings.rename(columns={"rain": "rows"}), {"key": "id", "keep": ["rows"]}
+    )
+    assert list(out.columns[:4]) == ["id", "rows", "rows_2", "ref_mean"]
+    assert list(out["rows"]) == [3.0, 0.5] and list(out["rows_2"]) == [3, 2]
+    # several key columns, the statistics named, only the columns named
+    out, _ = _group_with_notes(
+        readings.assign(day=[1, 1, 2, 1, 1, 1]),
+        {"keys": ["id", "day"], "stats": "max", "columns": ["ref"]},
+    )
+    assert list(out.columns) == ["id", "day", "rows", "ref_max"]
+    assert out[["id", "day", "rows"]].values.tolist() == [[1, 1, 2], [1, 2, 1], [2, 1, 2]]
+    assert list(out["ref_max"].fillna(-1)) == [20.0, -1, 7.0]
+    for params, message in (
+        ({}, "name the key column"),
+        ({"key": "id", "keys": ["id"]}, "not both"),
+        ({"key": "id", "columns": ["zz"]}, "unknown columns"),
+        ({"key": "id", "keep": ["zz"]}, "unknown columns"),
+        ({"key": "zz"}, "unknown column"),
+    ):
+        with pytest.raises(ModuleError, match=message):
+            _group_with_notes(readings, params)
+
+
+def test_group_leaves_the_counts_out_with_a_note_when_they_would_pass_the_cell_cap(monkeypatch):
+    readings = pd.DataFrame({"id": [1, 1, 2], "kind": ["a", "b", "c"], "v": [1.0, 2.0, 3.0]})
+    # 2 keys x (id + rows + 4 v stats + kind_nunique) = 14 cells fit, + 3 counts = 20 do not
+    monkeypatch.setattr(registry, "MAX_OUTPUT_CELLS", 16)
+    out, notes = _group_with_notes(readings, {"key": "id", "stats": "mean,min,max,sum,counts"})
+    assert "kind_a" not in out.columns and "kind_nunique" in out.columns
+    assert [n["kind"] for n in notes] == ["join_counts_left_out"]
