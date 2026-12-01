@@ -225,7 +225,9 @@ in the API). The predicted label is then the class whose probability is largest 
 the training data, so rare classes are predicted more often. The probabilities do not change;
 the accuracy and the confusion matrix of the training result, batch prediction, Fione Serving
 and the explanation follow the same rule. It cannot be combined with "Balance the classes",
-which corrects the same imbalance while learning, and it is ignored for regression.
+which corrects the same imbalance while learning, and it is ignored for regression. When the
+score is a log loss averaged over the classes instead, rank by `balanced_logloss`: it changes the
+probabilities themselves, and the training proposal names both when a class is rare.
 
 For two classes scored by a metric that counts right answers, *Fit to the ranking metric*
 (`decision: "tuned"`) picks the probability threshold that gives that metric its best value on the

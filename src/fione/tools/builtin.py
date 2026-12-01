@@ -2336,7 +2336,8 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
                 "rare_class",
                 f"the rarest class is {'under 0.1%' if tiny else f'{share:.1%}'} of the rows; "
                 "if the score treats every class alike (such as balanced accuracy or macro F1), "
-                "decision 'balanced' may help",
+                "decision 'balanced' may help; for a log loss averaged over the classes, "
+                "sort_metric 'balanced_logloss' instead",
                 share="<0.1" if tiny else f"{share * 100:.1f}",
             )
         )

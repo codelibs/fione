@@ -1575,6 +1575,8 @@ def test_propose_hints_at_settings_that_suit_the_target(env):
     assert skewed["config"]["target_transform"] == "none"  # a skewness of 8: a hint only
     rare = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "rare"})
     assert any("balanced" in w["message"] and "5.0%" in w["message"] for w in rare["warnings"])
+    rare_warning = next(w for w in rare["warnings"] if w["code"] == "rare_class")
+    assert "sort_metric 'balanced_logloss'" in rare_warning["message"]  # a per-class log loss
     assert next(w for w in rare["warnings"] if w["code"] == "rare_class")["params"] == {
         "share": "5.0"
     }
