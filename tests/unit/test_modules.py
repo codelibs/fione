@@ -1817,6 +1817,25 @@ def test_calc_row_functions_over_columns_and_patterns_skip_empty_values():
         calc("rowsum()")
 
 
+def test_calc_list_functions_take_statistics_of_the_numbers_in_json_lists():
+    df = pd.DataFrame(
+        {"b": ["[1.5,-2.0,3.25]", "[[1,2],[3,null]]", None, "no list", "[]"], "x": [1, 2, 3, 4, 5]}
+    )
+    def got(expression):
+        return list(np.round(calc(expression, df), 4))
+
+    assert got("listmean(b)")[:2] == [0.9167, 2.0] and np.isnan(got("listmean(b)")[2:]).all()
+    assert got("listmin(b)")[:2] == [-2.0, 1.0] and got("listmax(b)")[:2] == [3.25, 3.0]
+    assert got("liststd(b)")[:2] == [2.1826, 0.8165]  # of the numbers themselves
+    assert got("listquantile(b, 0.5)")[:2] == [1.5, 2.0]
+    assert got('listmax(col("b")) - listmin(b)')[:2] == [5.25, 2.0]
+    assert np.isnan(got("listmax(b)")[2:]).all()  # missing, no list, an empty list
+    with pytest.raises(ModuleError, match="a number from 0 to 1"):
+        calc("listquantile(b, 2)", df)
+    with pytest.raises(ModuleError, match="not lists"):
+        calc("listmean(x)", df)
+
+
 def test_calc_names_with_spaces_or_symbols_are_written_with_col():
     np.testing.assert_array_equal(calc('col("unit price") / 10'), [1, 2, 4, 0.5, 0.1])
     np.testing.assert_array_equal(calc('col("名前") * 2'), [2, 4, 6, 8, 10])
