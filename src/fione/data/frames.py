@@ -12,6 +12,11 @@ from pandas.tseries.api import guess_datetime_format
 ColumnType = Literal["numeric", "categorical", "text", "datetime"]
 
 _JAPANESE_DATE = re.compile(r"(\d{4})年\s*(\d{1,2})月\s*(\d{1,2})日?")
+# A date with a month name and a time joined by a colon, as SAS writes a datetime
+# (29JAN14:00:00:00, 01FEB2014:21:16): the colon is read as the space between them.
+_COLON_BEFORE_TIME = re.compile(
+    r"^\s*(\d{1,2}[A-Za-z]{3}(?:\d{4}|\d{2})):(\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?)\s*$"
+)
 _YEAR_FIRST = re.compile(r"^\s*\d{4}\D")
 _DAY_MONTH = re.compile(r"^\s*(\d{1,2})[-/.](\d{1,2})[-/.]\d{2,4}")
 _TWO_DIGIT_DATE = re.compile(r"^\s*\d{1,2}[/.-]\d{1,2}[/.-]\d{2}(?![\d/.-])")
@@ -129,12 +134,13 @@ _FIRST_YEAR, _LAST_YEAR = 1678, 2261  # the years a nanosecond timestamp holds
 def parse_datetimes(s: pd.Series, dayfirst: bool | None = None) -> pd.Series:
     """Parse ``s`` as datetimes, leaving unparseable values as NaT.
 
-    Japanese dates (``2024年3月5日``) are understood. ``dayfirst`` says whether ``02-10-2012``
-    is the 2nd of October; left as ``None`` it is read from ``s`` (``is_day_first``), so give
-    the value found on the training data when parsing a batch that may be small. Values are
-    naive unless the strings carry differing UTC offsets (e.g. across a DST change); those
-    cannot share one naive dtype, so the whole column is converted to tz-aware UTC instead of
-    raising.
+    Japanese dates (``2024年3月5日``) are understood, and so is a date with a month name joined to
+    its time by a colon (``29JAN14:00:00:00``, as SAS writes one). ``dayfirst`` says whether
+    ``02-10-2012`` is the 2nd of October; left as ``None`` it is read from ``s``
+    (``is_day_first``), so give the value found on the training data when parsing a batch that
+    may be small. Values are naive unless the strings carry differing UTC offsets (e.g. across a
+    DST change); those cannot share one naive dtype, so the whole column is converted to tz-aware
+    UTC instead of raising.
     """
     if pd.api.types.is_numeric_dtype(s.dtype):
         return pd.to_datetime(s, errors="coerce")
@@ -144,6 +150,7 @@ def parse_datetimes(s: pd.Series, dayfirst: bool | None = None) -> pd.Series:
         dayfirst = is_day_first(s)
     index = s.index
     s = s.astype(str).str.replace(_JAPANESE_DATE, r"\1-\2-\3", regex=True).where(s.notna())
+    s = s.str.replace(_COLON_BEFORE_TIME, r"\1 \2", regex=True)
     s = s.reset_index(drop=True)
     try:
         out = _read(s, dayfirst, utc=False)
