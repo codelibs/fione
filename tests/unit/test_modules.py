@@ -1732,9 +1732,16 @@ def test_calc_row_functions_over_columns_and_patterns_skip_empty_values():
     np.testing.assert_allclose(calc('rowmean("flag_*_*")'), flags.mean(axis=1))
     np.testing.assert_allclose(calc("rowsum(a, b, 1)"), df[["a", "b"]].sum(axis=1) + 1)
     np.testing.assert_allclose(calc('rowsum("flag_x*", a)'), df[["flag_x_1", "a"]].sum(axis=1))
+    np.testing.assert_allclose(calc('rowmax("flag_*_*")'), flags.max(axis=1))
+    np.testing.assert_allclose(calc("rowmin(a, b, 2)"), np.fmin(df[["a", "b"]].min(axis=1), 2))
     both = pd.DataFrame({"a": [np.nan, 1.0], "b": [np.nan, 3.0]})
     out = calc("rowmean(a, b)", both)
     assert np.isnan(out[0]) and out[1] == 2.0
+    assert np.isnan(calc("rowmax(a, b)", both)[0]) and calc("rowmax(a, b)", both)[1] == 3.0
+    assert calc("rowmin(a, b)", both)[1] == 1.0
+    assert calc("rowmax(a / 0, b)", both).tolist()[1] == 3.0  # an infinite value is empty
+    probs = pd.DataFrame({"p_x": [0.7, 0.4], "p_y": [0.2, 0.35], "p_z": [0.1, 0.25]})
+    assert calc('rowmax("p_*") < 0.5', probs).tolist() == [0, 1]  # a row no class is sure of
     assert calc("rowsum(a, b)", both).tolist() == [0.0, 4.0]
     with pytest.raises(ModuleError, match="no column matches 'zzz\\*'"):
         calc('rowsum("zzz*")')

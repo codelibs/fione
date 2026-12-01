@@ -487,11 +487,12 @@ An expression is built from:
   `X16a`, -3.5 for `-3.5 kg`): an optional sign, digits and an optional decimal part. A comma ends
   the number, so thousands separators are not read (`1,200` gives 1); a value without a number, or
   a missing one, is empty, and a column of numbers is taken as it is.
-- `rowsum`, `rowmean` and `rowcount` of any number of values on one row, which skip the empty ones:
-  `rowsum(a, b, c)`, or a pattern in quotes for every column whose name matches it (`*` for any
-  characters, also none; it is the only wildcard), such as `rowsum("flag_*_on")`, which gives the number
-  of such flags that are set. `rowsum` of nothing but empty values is 0, `rowmean` is empty, and
-  `rowcount` is the number of values that are not empty.
+- `rowsum`, `rowmean`, `rowcount`, `rowmax` and `rowmin` of any number of values on one row, which
+  skip the empty ones: `rowsum(a, b, c)`, or a pattern in quotes for every column whose name matches
+  it (`*` for any characters, also none; it is the only wildcard), such as `rowsum("flag_*_on")`,
+  which gives the number of such flags that are set, or `rowmax("p_*")`, the largest class
+  probability of a prediction. `rowsum` of nothing but empty values is 0, `rowmean`, `rowmax` and
+  `rowmin` are empty, and `rowcount` is the number of values that are not empty.
 
 A result that is infinite is empty: a division by zero (`a / 0`), `log(0)` or an overflow; the job
 reports how many rows had one, and an infinite value in a column counts as empty without a report.
@@ -628,6 +629,34 @@ spread of a score) rather than one value or one quantile, predict whole-number b
    the whole distribution (such as CRPS) reads. Fione does not add them up for you.
 
 One training run gives every level this way; a quantile model (above) gives one level per run.
+
+## Rows of a kind the training rows don't have
+
+A classification model knows only the classes of its training rows. A row of another kind (a
+product line, a fault or a species no training row has) gets the known class it most resembles,
+often with a high probability, and Fione has no class for "none of these". Such rows usually get
+a lower largest probability than the known kinds, though, and a threshold on it marks most of them:
+
+1. Choose the threshold on the training rows, never on the rows you will check or score. Leave one
+   known class out with **Slice rows** (`label != B`, and `label == B` for the class itself), hold
+   out part of the other rows with **Split into train, valid and test** (run it twice with the
+   same seed, once for the `train` part and once for the `test` part), train on the `train` part,
+   and predict both the left-out class and the `test` part: the left-out class plays the unknown
+   kind.
+2. Add the largest probability to both predictions with **Add a calculated column**:
+   `rowmax("p_*")` reads every column whose name starts with `p_`, which are the class
+   probabilities `p_<class>` unless you keep another such column next to the predictions (then
+   name the classes: `rowmax(p_A, p_C)`). Pick the value below which most rows of the left-out
+   class fall and few held-out rows do. Leaving out another class or two in turn shows how much
+   the value moves; take one that suits them all.
+3. Train on all the training rows, predict the rows to check, and mark those below the threshold
+   with **Add a calculated column**, such as `rowmax("p_*") < 0.85` (1 for "none of these").
+   When the score wants a probability for the unknown kind, give the marked rows a fixed one and
+   the others a small one, chosen in step 2 the same way, and scale the class probabilities by
+   what is left.
+
+A new kind that closely resembles a known class (a variant of it) gets high probabilities and is
+mostly missed; a threshold picked on the rows you score makes their score look better than it is.
 
 ## Predicting the effect of an action (uplift)
 
