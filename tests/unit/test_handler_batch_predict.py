@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 from predict_models import classifier, features, regressor
@@ -190,6 +191,24 @@ def test_a_prediction_job_runs_end_to_end(
     types = event_types(conn, job.id)
     assert types[0] == "started" and types[-1] == "finished"
     assert "notice" in types
+
+
+def test_an_included_column_of_lists_comes_out_as_json_text(
+    conn, run_job, owner, project, record, frame, storage, tmp_path
+):
+    # a dataset stored before lists were written as text: its cells read back as arrays
+    peaks = pa.array([[0.5, float(i)] for i in range(len(frame))], pa.list_(pa.float64()))
+    table = pa.Table.from_pandas(frame, preserve_index=False).append_column("peaks", peaks)
+    path = tmp_path / "old.parquet"
+    pq.write_table(table, path)
+    old = ingest._register(
+        storage, conn, project.id, "old", DatasetType.PREDICT, path, len(frame), table.schema
+    )
+    done = run_job(submit(conn, owner, project, record, old, include_columns=["peaks"]))
+    assert done.status is JobStatus.DONE, done.message
+    out = projects.get_dataset(conn, done.result["dataset_id"])
+    assert dict(out.schema)["peaks"] == "string"
+    assert read_dataset(storage, out)["peaks"].iloc[3] == "[0.5,3.0]"
 
 
 def test_included_columns_and_the_name_are_honoured(
