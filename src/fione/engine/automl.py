@@ -1577,6 +1577,8 @@ class AutoML:
             dates = [column for column in prep.columns if prep.kind_of(column) == "datetime"]
             # whole numbers that are dates (20141021, 14102100) or Unix times order the rows too
             dates += [column for column in prep.columns if column in prep.integer_dates]
+            # a date that is the group column already holds out whole dates
+            dates = [column for column in dates if column != c.cv_group_column]
             if dates:
                 self._notice(
                     f"{', '.join(repr(d) for d in dates[:3])} holds dates, and no time_column is "

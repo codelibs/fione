@@ -770,7 +770,7 @@ group column alone. With fewer groups than parts the number of folds is lower, a
 different values of the column.
 When a column holds dates, or whole numbers that are dates (20141021, 14102100 for a year,
 month, day and hour, or 20141021153045 down to the second) or Unix times (seconds or milliseconds between 2000 and 2100), and no time
-column is given, a notice points this out, since the score
+column is given (and it is not the group column, which holds out whole dates), a notice points this out, since the score
 of shuffled parts is then probably better than on later dates. The models read such a whole-number
 column as a number and also as its year, month, day, day of the week, day of the year, week of
 the year and, with an hour or a Unix time, hour of the day. A column of dates (or of text a date
@@ -889,8 +889,14 @@ The training proposal sets the column itself when the project has a test dataset
 most 10% of the test rows have a value the training rows hold (it warns instead when 90% or more do).
 Of several repeated columns named like an identifier (`id`, `user_id`, or an id fused to the initial of what it numbers: `iid`, `pid`, `uid`), it takes the first whose values the test data does not repeat, as a person's `iid` against a subject number `id` that restarts in every block of the data; if none is, the first.
 It proposes a repeated column that the project's test datasets all lack as well (and leaves it out of the inputs): the test rows cannot be matched to the training rows by it.
-Failing a column named like an identifier, it proposes, and leaves out of the inputs, a column of categories or text whose test values are new in the same way (10 or more values on 2 rows or more each on average, and at most 10% of the test rows with a value the training rows hold), such as a job title that no training row has (of the five such columns with the most values, the first whose test values are new): as an input, a value it has not seen would be read as its rarest one. The analysis page does not show this one. Failing both, for a classification target, it
-proposes (and keeps as an input) a column whose values come back on few rows (under 5 each on
+Failing a column named like an identifier, it proposes, and leaves out of the inputs, a column of categories or text whose test values are new in the same way (10 or more values on 2 rows or more each on average, and at most 10% of the test rows with a value the training rows hold), such as a job title that no training row has (of the five such columns with the most values, the first whose test values are new): as an input, a value it has not seen would be read as its rarest one. The analysis page does not show this one. Failing both, it proposes (and keeps as an input) the
+column of dates that may order the rows in time when its dates repeat in the same way (10 or more
+dates on 2 rows or more each on average), at most 10% of the test rows have a date the training
+rows hold, and at least 10% of them are dated within the span of the training dates: the rows to
+predict are of other days between the training ones, as surveys of alternate years are, so the
+validation holds out whole days. A test dated after the training rows is said instead, with
+`time_column`, and the analysis page does not show this one either. Failing these, for a
+classification target, it proposes (and keeps as an input) a column whose values come back on few rows (under 5 each on
 average) but, when they do, nearly always with one answer: 20 or more repeated values on at least
 10% of the rows, 95% of them with a single answer, far more than shuffled answers would give, and
 more often than the next value in sorted order shares it (a number that simply decides the answer
