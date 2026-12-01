@@ -1608,6 +1608,19 @@ def test_propose_names_the_classes_of_one_row_and_how_to_remove_them(env):
     assert "rare_class" not in codes(found)  # the classes left are not rare
 
 
+def test_propose_quotes_a_class_with_and_or_or_in_its_condition(env):
+    rng = np.random.default_rng(0)
+    labels = ["a"] * 200 + ["b"] * 150 + ["R&D", "x | y"]
+    frame = pd.DataFrame({"x": rng.normal(size=352), "y": labels})
+    ds = ingest.ingest_batches(
+        env.storage, env.conn, env.project.id, "quoted", DatasetType.TRAIN, [frame]
+    )
+    found = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "y"})
+    warning = next(w for w in found["warnings"] if w["code"] == "single_row_class")
+    assert warning["params"]["condition"] == 'y != "R&D" & y != "x | y"'
+    assert set(frame[row_mask(frame, warning["params"]["condition"])]["y"]) == {"a", "b"}
+
+
 def test_propose_names_at_most_five_classes_of_one_row():
     y = pd.Series([0] * 300 + [1] * 200 + list(range(2, 9)))  # 7 classes of 1 row
     assert builtin.single_row_classes(y, "classification") == [2, 3, 4, 5, 6, 7, 8]

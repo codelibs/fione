@@ -975,6 +975,14 @@ def survival_event_column(
     return None
 
 
+def _condition_value(text: str) -> str:
+    """A value as a Slice rows condition reads it back: in quotes when it holds & or | or begins
+    with a quote (double quotes, single ones when it holds a double quote)."""
+    if not any(c in text for c in "&|") and not text.startswith(("'", '"')):
+        return text
+    return f"'{text}'" if '"' in text else f'"{text}"'
+
+
 def rare_class_share(y: pd.Series, task: str) -> float | None:
     """The share of the rarest class when it is under ``RARE_CLASS_SHARE`` and under
     ``RARE_CLASS_EVEN`` of an even share, 1 / classes (where ``decision="balanced"`` may pay),
@@ -2307,7 +2315,7 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
     if singles:
         column = clean_text(target)
         named = [clean_text(label) for label in singles[:_SINGLE_ROW_NAMED]]
-        condition = " & ".join(f"{column} != {label}" for label in named)
+        condition = " & ".join(f"{column} != {_condition_value(label)}" for label in named)
         warnings.append(
             _warning(
                 "single_row_class",
@@ -2496,7 +2504,7 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
         elif alone:
             column, name = clean_text(group), clean_text(target)
             named = [clean_text(label) for label in alone[:_SINGLE_ROW_NAMED]]
-            condition = " & ".join(f"{name} != {label}" for label in named)
+            condition = " & ".join(f"{name} != {_condition_value(label)}" for label in named)
             warnings.append(
                 _warning(
                     "group_one_value_class",
