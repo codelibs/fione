@@ -569,11 +569,77 @@ def test_join_summarizes_a_table_with_many_rows_per_key():
         "rows",
         *[f"{c}_{how}" for c in ("amount", "n") for how in ("mean", "min", "max", "sum")],
         "kind_nunique",
+        "kind_a",
+        "kind_b",
     ]
     assert list(out["rows"].fillna(0)) == [2, 1, 0]
     assert list(out["amount_mean"].fillna(-1)) == [20.0, 5.0, -1]
     assert list(out["amount_sum"].fillna(-1)) == [40.0, 5.0, -1]
     assert list(out["kind_nunique"].fillna(-1)) == [2, 1, -1]
+    # the rows with each value; a key without rows in the other dataset gets none
+    assert list(out["kind_a"].fillna(-1)) == [1, 1, -1]
+    assert list(out["kind_b"].fillna(-1)) == [1, 0, -1]
+
+
+def _join_with_notes(df, params, other):
+    module = get_builtin("join")
+    out = module.run(df.copy(), validate_args(module.params, params), ModuleContext(other, None))
+    return validate_output(out.df), out.notes
+
+
+def test_join_counts_the_values_of_a_text_column_of_few_values_only(monkeypatch):
+    df = pd.DataFrame({"id": [1, 2]})
+    other = pd.DataFrame(
+        {
+            "id": [1, 1, 1, 2],
+            "kind": ["a", "a", None, "b"],
+            "code": ["x1", "x2", "x3", "x4"],
+            "v": [1.0, 2.0, 3.0, 4.0],
+        }
+    )
+    monkeypatch.setattr(frame_ops, "_COUNT_VALUES", 3)
+    out, notes = _join_with_notes(
+        df, {"other_dataset_id": 1, "key": "id", "summarize": True}, other
+    )
+    # code has 4 values, over the 3 counted: its number of different values only
+    assert [c for c in out.columns if c.startswith(("kind", "code"))] == [
+        "kind_nunique",
+        "code_nunique",
+        "kind_a",
+        "kind_b",
+    ]
+    assert list(out["kind_a"]) == [2, 0] and list(out["kind_b"]) == [0, 1]  # empty not counted
+    # a key whose rows leave the column empty has 0 of each value; a date is not counted
+    dated = pd.DataFrame(
+        {
+            "id": [1, 1, 2],
+            "kind": ["a", "b", None],
+            "day": pd.to_datetime(["2024-01-01", "2024-01-02", "2024-01-01"]),
+        }
+    )
+    out, _ = _join_with_notes(df, {"other_dataset_id": 1, "key": "id", "summarize": True}, dated)
+    assert list(out["kind_a"]) == [1, 0] and list(out["kind_b"]) == [1, 0]
+    assert not [c for c in out.columns if c.startswith("day_2024")]
+    assert notes == ()
+    # stats without counts: none
+    params = {"other_dataset_id": 1, "key": "id", "summarize": True, "stats": "mean"}
+    out, _ = run_op("join", df, params, other)
+    assert list(out.columns) == ["id", "rows", "v_mean", "kind_nunique", "code_nunique"]
+    # counts alone: no statistics of the numbers
+    out, _ = run_op("join", df, {**params, "stats": "counts"}, other)
+    assert list(out.columns) == ["id", "rows", "kind_nunique", "code_nunique", "kind_a", "kind_b"]
+
+
+def test_join_leaves_the_counts_out_with_a_note_when_they_would_pass_the_cell_cap(monkeypatch):
+    df = pd.DataFrame({"id": [1, 2]})
+    other = pd.DataFrame({"id": [1, 1, 2], "kind": ["a", "b", "c"], "v": [1.0, 2.0, 3.0]})
+    # 2 rows x (1 + rows + 4 v stats + kind_nunique) = 14 cells fit, + 3 counts = 20 do not
+    monkeypatch.setattr(registry, "MAX_OUTPUT_CELLS", 16)
+    out, notes = _join_with_notes(
+        df, {"other_dataset_id": 1, "key": "id", "summarize": True}, other
+    )
+    assert "kind_a" not in out.columns and "kind_nunique" in out.columns
+    assert [n["kind"] for n in notes] == ["join_counts_left_out"]
 
 
 def test_join_summarize_takes_the_statistics_named_including_the_last_value_and_the_spread():

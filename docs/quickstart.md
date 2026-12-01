@@ -321,7 +321,8 @@ has the column to predict, and the dataset to add is the one its best link joins
 dataset to add has several rows per key, they are summarized to one row per key (the number of
 rows, and the mean, minimum, maximum and sum of each number, named like `Sales_sum`; such a
 whole number stays a number even when it differs on every row, unless it summarizes an id, such
-as `user_id_max`). The proposal shows the key,
+as `user_id_max`; and of a text column, the number of different values and, when it has at most
+500 values, the rows with each value, named like `kind_refund`). The proposal shows the key,
 whether the rows are summarized, the columns added and what to check (a key that repeats, few
 matching keys, a result over the limit). Anyone who can read the project sees it; a person who
 can edit the project presses **Create the joined dataset**, which starts a Join job and opens

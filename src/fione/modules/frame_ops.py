@@ -148,8 +148,12 @@ def _one_side_notes(df: pd.DataFrame, other: pd.DataFrame) -> tuple[dict, ...]:
     )
 
 
-_SUMMARIES = ("mean", "min", "max", "sum", "std", "last")
-_SUMMARY_DEFAULT = "mean,min,max,sum"
+_SUMMARIES = ("mean", "min", "max", "sum", "std", "last", "counts")
+_SUMMARY_DEFAULT = "mean,min,max,sum,counts"
+# A text column of at most this many values is counted per value by the summary's "counts" (on
+# a table of network events, 386 log kinds counted per incident took a log loss from 0.561 to
+# 0.506); one of more values is summarized by its number of different values only.
+_COUNT_VALUES = 500
 _JOIN_KEY = "\0join_key"  # a name no column has
 _JOIN_MATCH = "\0join_match"
 
@@ -166,19 +170,41 @@ def _summary_stats(text: str) -> list[str]:
 def _summary(other: pd.DataFrame, keys: list[str], stats: list[str]) -> pd.DataFrame:
     """One row per value of ``keys``: the number of rows, and per column the statistics ``stats``
     of a number, or the number of different values of anything else. ``last`` is the last value
-    that is not empty, in the order of the rows."""
+    that is not empty, in the order of the rows. ``counts`` adds, for a column that is not a
+    number and has at most ``_COUNT_VALUES`` values, the number of rows with each value, named
+    like ``kind_a``."""
     others = [c for c in other.columns if c not in keys]
     numeric = [c for c in others if pd.api.types.is_numeric_dtype(other[c])]
     rest = [c for c in others if c not in numeric]
-    check_cells(len(other[keys].drop_duplicates()), 1 + len(numeric) * len(stats) + len(rest))
+    counted = {}
+    if "counts" in stats:
+        for c in rest:
+            if not (
+                pd.api.types.is_object_dtype(other[c])
+                or pd.api.types.is_string_dtype(other[c])
+                or isinstance(other[c].dtype, pd.CategoricalDtype)
+            ):
+                continue  # a date is not counted per value
+            values = other[c].dropna().unique()
+            if len(values) <= _COUNT_VALUES:
+                counted[c] = values
+    stats = [s for s in stats if s != "counts"]
+    width = 1 + len(numeric) * len(stats) + len(rest) + sum(map(len, counted.values()))
+    check_cells(len(other[keys].drop_duplicates()), width)
     groups = other.groupby(keys)
     parts = [groups.size().rename("rows").to_frame()]
-    if numeric:
+    if numeric and stats:
         summary = groups[numeric].agg(stats)
         summary.columns = [f"{column}_{how}" for column, how in summary.columns]
         parts.append(summary)
     if rest:
         parts.append(groups[rest].nunique().add_suffix("_nunique"))
+    for c in counted:
+        counts = other.groupby([*keys, c], observed=True).size().unstack(fill_value=0)
+        # a key whose rows all leave the column empty has none of each value
+        counts = counts.reindex(parts[0].index, fill_value=0)
+        counts.columns = [f"{c}_{v}" for v in counts.columns]
+        parts.append(counts)
     summary = pd.concat(parts, axis=1)
     # a summary column never takes a key's name (a key called "rows" is possible)
     names = unique_names([str(k) for k in keys] + [str(c) for c in summary.columns])
@@ -211,7 +237,9 @@ def join(df, params, ctx):
     part matches nothing. The rows of the other dataset must each have a different key, unless
     ``summarize`` replaces them by one row per key (the number of rows, and of each number the
     statistics named by ``stats``: the mean, minimum, maximum and sum unless others are named, from
-    mean, min, max, sum, std and last). With ``columns``, only those columns of the other dataset
+    mean, min, max, sum, std and last; and ``counts``, named by default, the rows with each value
+    of a text column of at most ``_COUNT_VALUES`` values, left out with a note when they would
+    take the result over the cell cap). With ``columns``, only those columns of the other dataset
     are added or summarized."""
     other = _other(ctx)
     keys = _key_columns(df, params, "key", "keys")
@@ -228,8 +256,10 @@ def join(df, params, ctx):
         if unknown:
             raise ModuleError(f"unknown columns of the other dataset: {unknown}")
         other = other[[*other_keys, *[c for c in params["columns"] if c not in other_keys]]]
+    counts_left_out = False
     if params["summarize"]:
-        other = _summary(other, other_keys, _summary_stats(params["stats"]))
+        stats = _summary_stats(params["stats"])
+        other, counts_left_out = _summary_within(df, other, other_keys, stats)
     elif other[other_keys].dropna().duplicated().any():
         raise ModuleError(
             f"the values of {', '.join(repr(k) for k in other_keys)} repeat in the other "
@@ -265,7 +295,38 @@ def join(df, params, ctx):
         merged.loc[unmatched, parts].set_axis(keys, axis=1), right[parts].set_axis(keys, axis=1)
     )
     notes = _join_notes(int(unmatched.sum()), len(merged), listings)
+    if counts_left_out:
+        notes += (
+            {
+                "message": "the rows of each value of the text columns were not counted: with "
+                "those counts the result would be over the cell limit; name fewer columns to "
+                "count them. A model that learned from the counts needs them in the data it "
+                "predicts on",
+                "kind": "join_counts_left_out",
+            },
+        )
     return ModuleOutput(merged.drop(columns=parts), notes=notes)
+
+
+def _summary_within(
+    df: pd.DataFrame, other: pd.DataFrame, keys: list[str], stats: list[str]
+) -> tuple[pd.DataFrame, bool]:
+    """The summary of ``other`` by ``keys``, and whether the counts per value were left out
+    because with them the summary or the joined result would be over the cell cap."""
+    plain = [s for s in stats if s != "counts"]
+    if len(plain) < len(stats):
+        try:
+            summary = _summary(other, keys, stats)
+        except ModuleError:
+            summary = None
+        if (
+            summary is not None
+            and len(df) * (len(df.columns) + summary.shape[1] - len(keys))
+            <= registry.MAX_OUTPUT_CELLS
+        ):
+            return summary, False
+        return _summary(other, keys, plain), True
+    return _summary(other, keys, plain), False
 
 
 _KEYS_NAMED = 5  # values a join note names per listing, the most frequent first
