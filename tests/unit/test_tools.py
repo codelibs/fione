@@ -4934,6 +4934,26 @@ def test_a_target_that_may_be_computed_from_columns_is_warned_about_and_nothing_
     assert result["ignored_suggestions"] == []
 
 
+def test_the_columns_the_test_data_lacks_are_left_out_also_with_a_derived_target(env):
+    table = _revenue_table()
+    made = [
+        ingest.ingest_batches(env.storage, env.conn, env.project.id, name, kind, [frame])
+        for name, kind, frame in (
+            ("revenue", DatasetType.TRAIN, table),
+            ("later", DatasetType.TEST, table.drop(columns=["revenue", "noise"]).head(50)),
+        )
+    ]
+    try:
+        result = call(
+            env, "propose_training_config", {"dataset_id": made[0].id, "target": "revenue"}
+        )
+    finally:
+        for dataset in made:
+            projects.delete_dataset(env.conn, env.storage, dataset.id)
+    assert "leak_derived_pair" in codes(result)
+    assert result["config"]["ignored_columns"] == ["noise"]
+
+
 def _decisions_table(n=3000, seed=0):
     rng = np.random.default_rng(seed)
     df = pd.DataFrame(

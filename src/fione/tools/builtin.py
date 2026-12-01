@@ -2367,7 +2367,7 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
         derived = profile.derived
         column = clean_text(derived.column)
         keys = [clean_text(k) for k in derived.keys]
-        names = ", ".join(f"'{k}'" for k in keys)
+        named = ", ".join(f"'{k}'" for k in keys)
         params = {"column": column, "first": keys[0]}
         if len(keys) > 1:
             params["second"] = keys[1]
@@ -2375,7 +2375,7 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
             _warning(
                 "leak_derived" if len(keys) == 1 else "leak_derived_pair",
                 f"the target looks like the number column '{column}' multiplied by a rate that "
-                f"depends on {names}. If the rows to predict will not have them, add them to "
+                f"depends on {named}. If the rows to predict will not have them, add them to "
                 "ignored_columns",
                 **params,
             )
