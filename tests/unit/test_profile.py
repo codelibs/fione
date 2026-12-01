@@ -467,6 +467,23 @@ def _filled_after(n=2000, seed=0):
     )
 
 
+def test_sparse_columns_unrelated_to_a_rare_class_are_no_suspects():
+    # a table of a rare class (0.6%) and columns filled on few rows: a constant there meets only
+    # the common class in the sample, and a tenth of the rows can miss the rare class by chance
+    rng = np.random.default_rng(0)
+    n = 80_000
+    y = pd.Series((rng.random(n) < 0.006).astype(int))
+    zeros = np.where(rng.random(n) < 0.03, 0.0, np.nan)  # 0 where filled, as the common class
+    tenth = np.where(rng.random(n) < 0.1, rng.normal(size=n), np.nan)
+    tenth[(y == 1).to_numpy()] = np.nan  # its rows happen to hold no rare row
+    X = pd.DataFrame({"zeros": zeros, "tenth": tenth, "x": rng.normal(size=n)})
+    assert training_leak_suspects(X, y) == []
+    # a true copy of the target, and a column only one class has, are still found
+    marked = np.where(y == 1, 1.0, np.nan)
+    copy = pd.DataFrame({"copy": y.astype(float), "marked": marked, "x": rng.normal(size=n)})
+    assert {s.column for s in training_leak_suspects(copy, y)} >= {"copy"}
+
+
 def test_a_value_only_one_class_has_is_a_suspect_that_only_warns():
     s = _suspects(_filled_after(), "y")
     helper = s["helper"]
