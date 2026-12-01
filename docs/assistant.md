@@ -216,8 +216,11 @@ dataset are compared this way, those named like an id first. A link whose names 
 says `basis` (`table_id`, `similar_name`, `values` or `meaning`); links by name come before
 links by values. Two datasets that no single column links with one row per value on a side may
 be linked by two columns of the same name together (`keys`, such as a person and an artist):
-each repeats on both sides, together they have one row each on one side only, and most pairs of
-the other side are among them. The first join then joins by both. In a chat, a dataset that no link reaches (or only links where both sides
+each repeats on both sides, together they have one row each on one side, and most pairs of
+the other side are among them. Two datasets with one row each on both sides are linked so
+(`one_to_one`, the longer one to join) when they have no other column name in common, as a yearly
+table by country and year and a longer reference table by the same; the same rows in two files
+repeat other columns, and are not linked. The first join then joins by both. In a chat, a dataset that no link reaches (or only links where both sides
 repeat) is also put to the model (a train dataset, when there are two or more), once per turn
 and with the names of the columns alone: which
 column of the dataset names the same thing as a column of another dataset, whatever its name
