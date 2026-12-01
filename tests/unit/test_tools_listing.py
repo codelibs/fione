@@ -1338,3 +1338,43 @@ def test_an_uploaded_module_cannot_declare_an_object_parameter():
 
     with pytest.raises(ValueError, match="unsupported type"):
         check_schema({"properties": {"x": {"type": "object"}}})
+
+
+def test_propose_first_join_reads_the_joined_dataset_past_the_datasets_it_reads(env, monkeypatch):
+    by_name = _shop(env)
+    items = pd.DataFrame({"order_id": [100 + i % 120 for i in range(300)], "qty": range(300)})
+    joined = items.assign(customer_id=lambda d: (d.order_id - 100) % 60 + 1)
+    _ingest(env, env.b, notes=pd.DataFrame({"note": ["a", "b"] * 20}))
+    made = _joined(env, by_name["items"], by_name["orders"], joined, "items_orders")
+    # the search reads one dataset fewer than the project has: the newest, the joined one, is
+    # the dataset to go on from
+    every = projects.list_datasets(env.conn, env.b.id)
+    monkeypatch.setattr(builtin, "_LINK_DATASETS", len(every) - 2)
+    found = call(env, "propose_first_join", {"project_id": env.b.id, "target": "qty"})
+    assert found["dataset_id"] == made
+    assert found["config"]["other_dataset_id"] == by_name["customers"]
+
+
+def test_propose_first_join_joins_every_table_of_a_project_past_the_datasets_it_reads(
+    env, monkeypatch
+):
+    cases = pd.DataFrame({"case_id": range(60), "y": [0, 1, 2] * 20})
+    sides = {
+        f"side{i}": pd.DataFrame(
+            {"case_id": [j % 60 for j in range(120)], f"v{i}": [j * (i + 1) for j in range(120)]}
+        )
+        for i in range(4)
+    }
+    by_name = _ingest(env, env.b, cases=cases, **sides)
+    monkeypatch.setattr(builtin, "_LINK_DATASETS", 3)  # fewer than the tables to join
+    base, frame, joined = by_name["cases"], cases, []
+    for step in range(len(sides)):
+        found = call(env, "propose_first_join", {"project_id": env.b.id, "target": "y"})
+        assert found["dataset_id"] == base
+        other = found["config"]["other_dataset_id"]
+        joined.append(other)
+        frame = frame.assign(**{f"rows{step}": 2})
+        base = _joined(env, base, other, frame, f"joined{step}")
+    assert sorted(joined) == sorted(by_name[n] for n in sides)
+    with pytest.raises(ToolError, match="joined already"):
+        call(env, "propose_first_join", {"project_id": env.b.id, "target": "y"})
