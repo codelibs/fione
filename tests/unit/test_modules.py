@@ -601,8 +601,10 @@ def test_join_counts_the_values_of_a_text_column_of_few_values_only(monkeypatch)
     out, notes = _join_with_notes(
         df, {"other_dataset_id": 1, "key": "id", "summarize": True}, other
     )
-    # code has 4 values, over the 3 counted: its number of different values only
+    # code has 4 values, over the 3 counted: its number of different values only; kind has one
+    # value for each key, which the summary gives too
     assert [c for c in out.columns if c.startswith(("kind", "code"))] == [
+        "kind",
         "kind_nunique",
         "code_nunique",
         "kind_a",
@@ -624,10 +626,18 @@ def test_join_counts_the_values_of_a_text_column_of_few_values_only(monkeypatch)
     # stats without counts: none
     params = {"other_dataset_id": 1, "key": "id", "summarize": True, "stats": "mean"}
     out, _ = run_op("join", df, params, other)
-    assert list(out.columns) == ["id", "rows", "v_mean", "kind_nunique", "code_nunique"]
+    assert list(out.columns) == ["id", "rows", "v_mean", "kind", "kind_nunique", "code_nunique"]
     # counts alone: no statistics of the numbers
     out, _ = run_op("join", df, {**params, "stats": "counts"}, other)
-    assert list(out.columns) == ["id", "rows", "kind_nunique", "code_nunique", "kind_a", "kind_b"]
+    assert list(out.columns) == [
+        "id",
+        "rows",
+        "kind",
+        "kind_nunique",
+        "code_nunique",
+        "kind_a",
+        "kind_b",
+    ]
 
 
 def test_join_leaves_the_counts_out_with_a_note_when_they_would_pass_the_cell_cap(monkeypatch):
@@ -640,6 +650,92 @@ def test_join_leaves_the_counts_out_with_a_note_when_they_would_pass_the_cell_ca
     )
     assert "kind_a" not in out.columns and "kind_nunique" in out.columns
     assert [n["kind"] for n in notes] == ["join_counts_left_out"]
+
+
+def test_join_counts_the_values_found_with_the_most_keys_of_a_column_of_many(monkeypatch):
+    df = pd.DataFrame({"id": [1, 2, 3, 4]})
+    other = pd.DataFrame(
+        {
+            "id": [1, 1, 1, 2, 2, 3, 3, 4],
+            "app": ["a", "a", "b", "a", "c", "c", "b", "d"],
+        }
+    )
+    monkeypatch.setattr(frame_ops, "_COUNT_VALUES", 2)
+    params = {"other_dataset_id": 1, "key": "id", "summarize": True, "stats": "counts"}
+    out, _ = run_op("join", df, params, other)
+    # a, b and c are each found with 2 or 3 keys; a (3 keys) and of b and c (2), b, first as text.
+    # d, found with one key, would never be counted
+    assert [c for c in out.columns if c.startswith("app_")] == ["app_nunique", "app_a", "app_b"]
+    assert list(out["app_a"]) == [2, 1, 0, 0] and list(out["app_b"]) == [1, 0, 1, 0]
+
+
+def test_join_summarizes_a_whole_number_named_like_an_id_as_values(monkeypatch):
+    monkeypatch.setattr(frame_ops, "_COUNT_VALUES", 3)
+    df = pd.DataFrame({"user": [1, 2, 3]})
+    other = pd.DataFrame(
+        {
+            "user": [1, 1, 2, 2, 3],
+            "product_id": [7, 8, 7, 7, 9],
+            "row_id": [1, 2, 3, 4, 5],  # more than 3 values, each with one key: none counted
+            "n": [1, 2, 3, 4, 5],
+        }
+    )
+    params = {"other_dataset_id": 1, "key": "user", "summarize": True, "stats": "max,counts"}
+    out, _ = run_op("join", df, params, other)
+    # the largest app id means nothing: its different values and the rows of each instead
+    assert list(out.columns) == [
+        "user",
+        "rows",
+        "n_max",
+        "product_id_nunique",
+        "row_id_nunique",
+        "product_id_7",
+        "product_id_8",
+        "product_id_9",
+    ]
+    assert list(out["product_id_7"]) == [1, 2, 0] and list(out["product_id_nunique"]) == [2, 1, 1]
+
+
+def test_a_summary_of_a_table_not_shared_takes_its_columns_from_the_parameters(monkeypatch):
+    # rows summarized apart (the training rows, then the rows to predict) must get the same
+    # columns: what depends on the values is the join's alone, whose other table is one
+    monkeypatch.setattr(frame_ops, "_COUNT_VALUES", 2)
+    other = pd.DataFrame(
+        {
+            "k": [1, 1, 2, 3],
+            "product_id": [7, 8, 7, 9],
+            "city": ["a", "a", "b", "c"],
+            "kind": "x y x z".split(),
+        }
+    )
+    shared = frame_ops._summary(other, ["k"], ["max", "counts"], shared=True)
+    apart = frame_ops._summary(other, ["k"], ["max", "counts"])
+    assert {"product_id_7", "city", "kind_x"} <= set(shared.columns)
+    assert "product_id_max" not in shared.columns
+    assert list(apart.columns) == ["k", "rows", "product_id_max", "city_nunique", "kind_nunique"]
+
+
+def test_join_summary_gives_the_value_of_a_text_column_with_one_value_per_key(monkeypatch):
+    # a table of one row per key that repeats a few of its rows: the summary keeps the values
+    df = pd.DataFrame({"id": [1, 2, 3, 4]})
+    other = pd.DataFrame(
+        {
+            "id": [1, 1, 2, 3, 3, 3],
+            "brand": ["a", "a", "b", "c", "d", "d"],
+            "model": ["m1", "m1", "m2", "m3", "m3", None],
+            "day": pd.to_datetime(["2024-01-01"] * 6),
+        }
+    )
+    params = {"other_dataset_id": 1, "key": "id", "summarize": True, "stats": "mean"}
+    out, _ = run_op("join", df, params, other)
+    # model has one value for every key that has one; brand two for one key of three
+    assert [c for c in out.columns if c in ("brand", "model", "day")] == ["model"]
+    assert list(out["model"].fillna("-")) == ["m1", "m2", "m3", "-"]
+    assert "model_nunique" in out.columns
+    # with a smaller share asked for, brand too: of a key with several values, the most frequent
+    monkeypatch.setattr(frame_ops, "_ONE_VALUE", 0.6)
+    out, _ = run_op("join", df, params, other)
+    assert list(out["brand"].fillna("-")) == ["a", "b", "d", "-"]
 
 
 def test_join_summarize_takes_the_statistics_named_including_the_last_value_and_the_spread():

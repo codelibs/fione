@@ -12,6 +12,7 @@ import pandas as pd
 from pandas.api.indexers import BaseIndexer
 from pandas.errors import OutOfBoundsDatetime
 
+from fione.data.frames import ID_WORD
 from fione.modules import registry
 from fione.modules.expression import evaluate
 from fione.modules.registry import (
@@ -152,8 +153,13 @@ _SUMMARIES = ("mean", "min", "max", "sum", "std", "last", "counts")
 _SUMMARY_DEFAULT = "mean,min,max,sum,counts"
 # A text column of at most this many values is counted per value by the summary's "counts" (on
 # a table of network events, 386 log kinds counted per incident took a log loss from 0.561 to
-# 0.506); one of more values is summarized by its number of different values only.
+# 0.506); of one of more values, this many are counted: those found with the most keys, of the
+# values found with at least two (of a column of thousands of values, the 500 took a log
+# loss 4% lower, about what counting every value gives a linear model).
 _COUNT_VALUES = 500
+# A text column with one value for at least this share of the keys that have a value is taken as
+# the key's own value, given by the summary as it is
+_ONE_VALUE = 0.99
 _JOIN_KEY = "\0join_key"  # a name no column has
 _JOIN_MATCH = "\0join_match"
 
@@ -167,40 +173,89 @@ def _summary_stats(text: str) -> list[str]:
     return list(dict.fromkeys(stats))
 
 
-def _summary(other: pd.DataFrame, keys: list[str], stats: list[str]) -> pd.DataFrame:
+def _is_text(column: pd.Series) -> bool:
+    """Whether the column holds text (or categories), not numbers or dates."""
+    return (
+        pd.api.types.is_object_dtype(column)
+        or pd.api.types.is_string_dtype(column)
+        or isinstance(column.dtype, pd.CategoricalDtype)
+    )
+
+
+def _most_found(other: pd.DataFrame, keys: list[str], column: str) -> np.ndarray:
+    """The ``_COUNT_VALUES`` values of the column found with the most keys, of those found with at
+    least two; of values found with as many keys, the first as text."""
+    pairs = other[[*keys, column]].dropna().drop_duplicates()
+    found = pairs.groupby(column, observed=True).size()
+    found = found[found >= 2]
+    order = pd.DataFrame(
+        {"n": found.to_numpy(), "text": found.index.astype(str)}, index=found.index
+    )
+    order = order.sort_values(["n", "text"], ascending=[False, True], kind="stable")
+    return order.index[:_COUNT_VALUES].to_numpy()
+
+
+def _summary(
+    other: pd.DataFrame, keys: list[str], stats: list[str], shared: bool = False
+) -> pd.DataFrame:
     """One row per value of ``keys``: the number of rows, and per column the statistics ``stats``
     of a number, or the number of different values of anything else. ``last`` is the last value
     that is not empty, in the order of the rows. ``counts`` adds, for a column that is not a
     number and has at most ``_COUNT_VALUES`` values, the number of rows with each value, named
-    like ``kind_a``."""
+    like ``kind_a``.
+
+    With ``shared``, ``other`` is one table for every dataset summarized from it (a join's other
+    dataset), so the columns may follow from its values: ``counts`` also counts a column of more
+    values, its ``_COUNT_VALUES`` found with the most keys, of those found with at least two (a
+    value only one key has tells nothing of the others); a whole number named like an id
+    (``product_id``) is summarized as a text column is, not as a number (its mean or largest value
+    means nothing); and a text column that holds one value for almost every key (``_ONE_VALUE``,
+    such as a table that repeats a few of its rows) also gives that value, the most frequent one
+    of a key that has several, under the column's own name."""
     others = [c for c in other.columns if c not in keys]
-    numeric = [c for c in others if pd.api.types.is_numeric_dtype(other[c])]
+    ids = [
+        c
+        for c in others
+        if shared and pd.api.types.is_integer_dtype(other[c]) and ID_WORD.search(str(c))
+    ]
+    numeric = [c for c in others if pd.api.types.is_numeric_dtype(other[c]) and c not in ids]
     rest = [c for c in others if c not in numeric]
+    # a date is not counted per value
+    texts = [c for c in rest if c in ids or _is_text(other[c])]
     counted = {}
     if "counts" in stats:
-        for c in rest:
-            if not (
-                pd.api.types.is_object_dtype(other[c])
-                or pd.api.types.is_string_dtype(other[c])
-                or isinstance(other[c].dtype, pd.CategoricalDtype)
-            ):
-                continue  # a date is not counted per value
+        for c in texts:
             values = other[c].dropna().unique()
-            if len(values) <= _COUNT_VALUES:
+            if len(values) > _COUNT_VALUES:
+                values = _most_found(other, keys, c) if shared else []
+            if len(values):
                 counted[c] = values
     stats = [s for s in stats if s != "counts"]
-    width = 1 + len(numeric) * len(stats) + len(rest) + sum(map(len, counted.values()))
-    check_cells(len(other[keys].drop_duplicates()), width)
     groups = other.groupby(keys)
+    different = groups[rest].nunique() if rest else pd.DataFrame()
+    single = [
+        c
+        for c in texts
+        if shared and (n := different[c][different[c] > 0]).size and (n == 1).mean() >= _ONE_VALUE
+    ]
+    width = (
+        1 + len(numeric) * len(stats) + len(rest) + len(single) + sum(map(len, counted.values()))
+    )
+    check_cells(len(different) if rest else len(other[keys].drop_duplicates()), width)
     parts = [groups.size().rename("rows").to_frame()]
     if numeric and stats:
         summary = groups[numeric].agg(stats)
         summary.columns = [f"{column}_{how}" for column, how in summary.columns]
         parts.append(summary)
+    for c in single:
+        found = other.groupby([*keys, c], observed=True).size().rename("\0n").reset_index()
+        found = found.sort_values("\0n", ascending=False, kind="stable").drop_duplicates(keys)
+        parts.append(found.set_index(keys)[[c]].reindex(parts[0].index))
     if rest:
-        parts.append(groups[rest].nunique().add_suffix("_nunique"))
-    for c in counted:
-        counts = other.groupby([*keys, c], observed=True).size().unstack(fill_value=0)
+        parts.append(different.add_suffix("_nunique"))
+    for c, values in counted.items():
+        rows = other.loc[other[c].isin(values), [*keys, c]]
+        counts = rows.groupby([*keys, c], observed=True).size().unstack(fill_value=0)
         # a key whose rows all leave the column empty has none of each value
         counts = counts.reindex(parts[0].index, fill_value=0)
         counts.columns = [f"{c}_{v}" for v in counts.columns]
@@ -238,9 +293,12 @@ def join(df, params, ctx):
     ``summarize`` replaces them by one row per key (the number of rows, and of each number the
     statistics named by ``stats``: the mean, minimum, maximum and sum unless others are named, from
     mean, min, max, sum, std and last; and ``counts``, named by default, the rows with each value
-    of a text column of at most ``_COUNT_VALUES`` values, left out with a note when they would
-    take the result over the cell cap). With ``columns``, only those columns of the other dataset
-    are added or summarized."""
+    of a text column, of the ``_COUNT_VALUES`` found with the most keys when it has more, left out
+    with a note when they would take the result over the cell cap). A whole number named like an
+    id is summarized as a text column is, and a text column with one value for almost every key
+    also gives that value (``_summary`` with ``shared``: the other dataset is one table for every
+    dataset joined to it). With ``columns``, only those columns of the other dataset are added or
+    summarized."""
     other = _other(ctx)
     keys = _key_columns(df, params, "key", "keys")
     if not keys:
@@ -259,7 +317,7 @@ def join(df, params, ctx):
     counts_left_out = False
     if params["summarize"]:
         stats = _summary_stats(params["stats"])
-        other, counts_left_out = _summary_within(df, other, other_keys, stats)
+        other, counts_left_out = _summary_within(df, other, other_keys, stats, shared=True)
     elif other[other_keys].dropna().duplicated().any():
         raise ModuleError(
             f"the values of {', '.join(repr(k) for k in other_keys)} repeat in the other "
@@ -309,14 +367,19 @@ _COUNTS_LEFT_OUT = {
 
 
 def _summary_within(
-    df: pd.DataFrame, other: pd.DataFrame, keys: list[str], stats: list[str]
+    df: pd.DataFrame,
+    other: pd.DataFrame,
+    keys: list[str],
+    stats: list[str],
+    shared: bool = False,
 ) -> tuple[pd.DataFrame, bool]:
-    """The summary of ``other`` by ``keys``, and whether the counts per value were left out
-    because with them the summary or the joined result would be over the cell cap."""
+    """The summary of ``other`` by ``keys`` (``_summary``, with ``shared``), and whether the
+    counts per value were left out because with them the summary or the joined result would be
+    over the cell cap."""
     plain = [s for s in stats if s != "counts"]
     if len(plain) < len(stats):
         try:
-            summary = _summary(other, keys, stats)
+            summary = _summary(other, keys, stats, shared)
         except ModuleError:
             summary = None
         if (
@@ -325,8 +388,8 @@ def _summary_within(
             <= registry.MAX_OUTPUT_CELLS
         ):
             return summary, False
-        return _summary(other, keys, plain), True
-    return _summary(other, keys, plain), False
+        return _summary(other, keys, plain, shared), True
+    return _summary(other, keys, plain, shared), False
 
 
 def group(df, params, ctx):

@@ -2414,6 +2414,35 @@ def test_propose_suggests_grouping_by_a_repeated_id_column(env, grouped):
     assert result["config"]["cv_group_column"] is None  # a hint, not a choice
 
 
+def test_a_count_of_different_ids_is_no_repeated_id(env, grouped):
+    # a join's summary counts the different event ids of each key: a measure, not an id
+    ds = grouped(name="order_id_nunique")
+    result = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "label"})
+    assert "repeated_id" not in codes(result)
+
+
+def test_a_count_of_the_rows_with_an_id_value_is_no_repeated_id(env):
+    # beside product_id_nunique, product_id_7 is the rows of each key with app id 7: a count
+    rng = np.random.default_rng(0)
+    frame = pd.DataFrame(
+        {
+            "product_id_nunique": rng.integers(1, 4, 400),
+            "product_id_7": np.repeat(np.arange(40), 10),
+            "label": rng.integers(0, 2, 400),
+        }
+    )
+    ds = ingest.ingest_batches(
+        env.storage, env.conn, env.project.id, "counted", DatasetType.TRAIN, [frame]
+    )
+    try:
+        result = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "label"})
+    finally:
+        projects.delete_dataset(env.conn, env.storage, ds.id)
+    assert "repeated_id" not in codes(result)
+    # without the count of different values beside it, a column so named is still an id
+    assert builtin._summary_counts(["product_id_7", "user_id"]) == set()
+
+
 @pytest.mark.parametrize(
     ("test_ids", "expected"),
     [
