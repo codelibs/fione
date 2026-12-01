@@ -30,7 +30,16 @@ from fione.projects.ingest import unique_names
 _NAMES = {"type": "array", "items": {"type": "string"}, "maxItems": 1000, "default": []}
 _NAME = {"type": "string", "maxLength": 1000}
 _OTHER = {"type": "integer", "minimum": 1}
-_CONDITIONS = {"type": "string", "maxLength": 1000, "default": ""}
+_CONDITIONS = {
+    "type": "string",
+    "maxLength": 1000,
+    "default": "",
+    "description": (
+        "terms such as column == value (== != < <= > >=, a space on each side) or column is"
+        " empty / is not empty, joined by & (first) and |; a value with spaces, & or | in quotes:"
+        ' country == "Trinidad & Tobago"'
+    ),
+}
 _COMPARE = {
     "==": operator.eq,
     "!=": operator.ne,
@@ -40,6 +49,9 @@ _COMPARE = {
     ">": operator.gt,
 }
 _CONDITION = re.compile(r"(?P<column>.+?) (?P<op>==|!=|<=|>=|<|>) (?P<value>.*)")
+# a value in double or single quotes, right after an operator: taken as written, & and | too
+_QUOTED = re.compile(r"(?:==|!=|<=|>=|<|>) ([\"'])")
+_HELD = re.compile("\x00(\\d+)\x00")  # a quoted value set aside while the text is split
 _EMPTINESS = re.compile(r"(?P<column>.+) is (?P<no>not )?empty")
 # The stop words of tokenize.
 STOP_WORDS = frozenset(
@@ -900,36 +912,84 @@ def _date_literal(text: str, column: str, zone) -> pd.Timestamp:
         ) from None
 
 
-def _comparison(df: pd.DataFrame, text: str) -> np.ndarray:
+def _comparison(df: pd.DataFrame, text: str, held: list[str], notes: list[dict]) -> np.ndarray:
     found = _CONDITION.fullmatch(text.strip())
     if found is None:
         if empty := _EMPTINESS.fullmatch(text.strip()):
             column = require_column(df, empty["column"].strip())
             return (df[column].notna() if empty["no"] else df[column].isna()).to_numpy()
         raise ModuleError(
-            f"cannot read the condition '{text.strip()}'; use: column == value, "
-            "column is empty or column is not empty"
+            f"cannot read the condition '{_HELD.sub(lambda m: held[int(m[1])], text.strip())}';"
+            " use: column == value, column is empty or column is not empty"
         )
     column = require_column(df, found["column"].strip())
     series = df[column]
-    value = _typed(series, column, found["value"].strip())
+    written = found["value"].strip()
+    if quoted := _HELD.fullmatch(written):
+        written = held[int(quoted[1])]
+    elif _HELD.search(written):
+        raise ModuleError(f"write nothing after the closing quote in '{text.strip()}'")
+    value = _typed(series, column, written)
     if _holds_dates(series):
         series = pd.to_datetime(series)  # each date at midnight, to compare with the timestamp
+    elif found["op"] in ("==", "!=") and isinstance(value, str) and not (series == value).any():
+        notes.append(_absent_note(column, found["op"], value))
     return np.asarray(_COMPARE[found["op"]](series, value).fillna(False), dtype=bool)
 
 
-def row_mask(df: pd.DataFrame, conditions: str) -> np.ndarray:
+def _absent_note(column: str, op: str, value: str) -> dict:
+    """The note for a text value that no row of the column holds: == then matches no row and !=
+    every row, which is most often a value written otherwise (in quotes, a typo, another case)."""
+    outcome = "matches no row" if op == "==" else "holds for every row"
+    return {
+        "message": f"no row of column '{column}' holds the value '{value}', so the condition"
+        f" '{column} {op} {value}' {outcome}; check how the value is written in the column",
+        "kind": "condition_value_absent",
+        "column": column,
+        "value": value,
+    }
+
+
+def _set_aside_quoted(conditions: str) -> tuple[str, list[str]]:
+    """``conditions`` with each value quoted right after an operator replaced by a marker, and
+    those values (without their quotes), so that & and | inside them do not split the terms."""
+    if "\x00" in conditions:  # the marker below: never in what is written
+        raise ModuleError("the conditions hold a NUL character")
+    held: list[str] = []
+    parts, start = [], 0
+    while found := _QUOTED.search(conditions, start):
+        quote = found[1]
+        end = conditions.find(quote, found.end())
+        if end < 0:
+            raise ModuleError(
+                f"a quoted value is not closed in '{conditions.strip()}'; a value that itself"
+                f' begins with a quote goes in the other quotes, such as "\'76ers"'
+            )
+        parts.append(conditions[start : found.start(1)] + f"\x00{len(held)}\x00")
+        held.append(conditions[found.end() : end])
+        start = end + 1
+    parts.append(conditions[start:])
+    return "".join(parts), held
+
+
+def row_mask(df: pd.DataFrame, conditions: str, notes: list[dict] | None = None) -> np.ndarray:
     """Rows matching ``col op value`` terms (ops ``== != < <= > >=``, each with a space on both
     sides) or ``col is empty`` / ``col is not empty`` terms, joined by ``&`` and ``|``; ``&``
-    binds tighter. Empty conditions match every row."""
+    binds tighter. A value in double or single quotes is taken as written (spaces, ``&`` and
+    ``|`` included). Empty conditions match every row. A text value compared by == or != that no
+    row holds adds a note to ``notes``."""
     if not conditions.strip():
         return np.ones(len(df), dtype=bool)
+    text, held = _set_aside_quoted(conditions)
+    found: list[dict] = []
     mask = np.zeros(len(df), dtype=bool)
-    for either in conditions.split("|"):
+    for either in text.split("|"):
         both = np.ones(len(df), dtype=bool)
         for term in either.split("&"):
-            both &= _comparison(df, term)
+            both &= _comparison(df, term, held, found)
         mask |= both
+    if notes is not None:
+        notes.extend({n["message"]: n for n in found}.values())  # each once
     return mask
 
 
@@ -943,13 +1003,14 @@ def replace(df, params, ctx):
             )
         value = value.date()
     df = df.copy()
+    notes: list[dict] = []
     try:
-        df.loc[row_mask(df, params["row_conditions"]), column] = value
+        df.loc[row_mask(df, params["row_conditions"], notes), column] = value
     except OutOfBoundsDatetime:
         raise ModuleError(
             f"'{params['value']}' is out of the range of the dates of '{column}'"
         ) from None
-    return df
+    return ModuleOutput(df, notes=tuple(notes))
 
 
 def rename(df, params, ctx):
@@ -972,7 +1033,9 @@ def rename(df, params, ctx):
 
 
 def rslice(df, params, ctx):
-    return df[row_mask(df, params["row_conditions"])]
+    notes: list[dict] = []
+    kept = df[row_mask(df, params["row_conditions"], notes)]
+    return ModuleOutput(kept, notes=tuple(notes))
 
 
 def sort(df, params, ctx):

@@ -376,7 +376,10 @@ adding the lags. Training refuses a target with missing values (its message, lik
 warning, names the condition for each part below), so take the rows to learn from
 with **Slice rows** (such as `month < 34`, or `sales is not empty` for the rows where `sales`
 has a value; `is empty` selects the others) before training, and the rows to predict with
-another slice for the prediction. A date column is compared with a date written year-month-day
+another slice for the prediction. A value with spaces, `&` or `|` is written in quotes
+(`country == "Trinidad & Tobago"`; quotes are optional otherwise), and the job notes a text value
+that no row of the column holds, for which `==` matches no row and `!=` every row. A date
+column is compared with a date written year-month-day
 (`ordered >= 2015-07-01`, or `ordered < 2015-07-01 08:30` with a time of day; without one it is
 midnight, in the time zone of the column if it has one). A lag cannot reach beyond the end of the history, so rows to predict
 that lie further ahead than the lag have it empty: a prediction run reports the columns that
@@ -638,7 +641,7 @@ often with a high probability, and Fione has no class for "none of these". Such 
 a lower largest probability than the known kinds, though, and a threshold on it marks most of them:
 
 1. Choose the threshold on the training rows, never on the rows you will check or score. Leave one
-   known class out with **Slice rows** (`label != B`, and `label == B` for the class itself), hold
+   known class out with **Slice rows** (`label != "B"`, and `label == "B"` for the class itself), hold
    out part of the other rows with **Split into train, valid and test** (run it twice with the
    same seed, once for the `train` part and once for the `test` part), train on the `train` part,
    and predict both the left-out class and the `test` part: the left-out class plays the unknown

@@ -338,6 +338,20 @@ def test_join_tells_how_many_rows_found_no_match(conn, run_job, owner, project, 
     assert (notice["kind"], notice["rows_unmatched"], notice["rows"]) == ("join_unmatched", 1, 4)
 
 
+def test_slice_rows_notes_a_value_no_row_holds_even_when_nothing_is_left(
+    conn, run_job, owner, project, storage
+):
+    base = add_dataset(conn, storage, project, pd.DataFrame({"label": ["A", "B"], "n": [1, 2]}))
+    kept = run_job(submit(conn, owner, project, base, "rslice", {"row_conditions": "label != b"}))
+    assert kept.status is JobStatus.DONE, kept.message
+    (notice,) = [e.data for e in event_list(conn, kept.id) if e.type == "notice"]
+    assert (notice["kind"], notice["value"]) == ("condition_value_absent", "b")
+    none = run_job(submit(conn, owner, project, base, "rslice", {"row_conditions": "label == b"}))
+    assert none.status is not JobStatus.DONE  # no row left
+    notices = [e.data for e in event_list(conn, none.id) if e.type == "notice"]
+    assert [n["kind"] for n in notices] == ["condition_value_absent"]
+
+
 def test_pivot_tells_which_cells_hold_more_than_one_value_and_takes_params_without_agg(
     conn, run_job, owner, project, storage
 ):
