@@ -1821,6 +1821,7 @@ def test_calc_list_functions_take_statistics_of_the_numbers_in_json_lists():
     df = pd.DataFrame(
         {"b": ["[1.5,-2.0,3.25]", "[[1,2],[3,null]]", None, "no list", "[]"], "x": [1, 2, 3, 4, 5]}
     )
+
     def got(expression):
         return list(np.round(calc(expression, df), 4))
 
