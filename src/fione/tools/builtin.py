@@ -792,6 +792,22 @@ _ENTITY = re.compile(
     r"|player|device|session|household|account|query|qid|group)s?[\W\d_]*$)"
 )
 _ID_NAME = re.compile(f"{_IDENTIFIER.pattern}|{_ENTITY.pattern}")
+# The number of different values of a column per key, as a join's summary names it
+# (order_id_nunique): a count, not the identifier it counts
+_DIFFERENT_VALUES = re.compile(r"(.+)_nunique(?:_\d+)?")
+
+
+def _summary_counts(names: list[str]) -> set[str]:
+    """The columns of ``names`` that a join's summary made by counting an id: its number of
+    different values (order_id_nunique) and the rows with each of its values (product_id_7, beside
+    product_id_nunique). Counts, not the identifier they count."""
+    counted = {m[1] for n in names if (m := _DIFFERENT_VALUES.fullmatch(n))}
+    ids = [c for c in counted if _IDENTIFIER.search(c)]
+    return {
+        n
+        for n in names
+        if _DIFFERENT_VALUES.fullmatch(n) or any(n.startswith(f"{c}_") for c in ids)
+    }
 
 
 def class_count(y: pd.Series, task: str) -> int:
@@ -1188,12 +1204,14 @@ def repeated_id_columns(profile: DatasetProfile, target: str) -> list[ColumnProf
     more values, ``REPEATED_ID_MIN_ROWS`` rows each on average), where ``cv_group_column`` may
     keep the validation honest, the identifiers first; failing those, the one column whose values
     each come back on a few rows and that gives the target away alone; else none."""
+    counts = _summary_counts([col.name for col in profile.columns])
     found = [
         col
         for col in profile.columns
         if col.name != target
         and col.kind in ("categorical", "numeric", "text")
         and _ID_NAME.search(col.name)
+        and col.name not in counts
         and col.n_unique >= REPEATED_ID_GROUPS
         and profile.n_rows >= REPEATED_ID_MIN_ROWS * col.n_unique
     ]
