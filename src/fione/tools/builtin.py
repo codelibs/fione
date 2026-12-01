@@ -2150,11 +2150,22 @@ def _columns_not_in_test(absent: list[str]) -> dict | None:
 
 def _joins_of(ctx: ToolContext, dataset: Dataset) -> list[tuple[Dataset, str, list[str]]]:
     """The Join jobs that made the dataset, the last one first, as ``(dataset it added, key,
-    columns it added)``; the key reads ``User = PersonNo`` when the two sides name it apart."""
+    columns it added)``; the key reads ``User = PersonNo`` when the two sides name it apart.
+    Through a dataset another module made (a column added with Calc after the join), the one it
+    was made from."""
     joins = []
     made, seen = dataset, set()
-    while (job := store.join_of(ctx.conn, made.id)) is not None and made.id not in seen:
+    while made.id not in seen:
         seen.add(made.id)
+        if (job := store.join_of(ctx.conn, made.id)) is None:
+            source = store.made_from(ctx.conn, made.id)
+            try:
+                made = projects.get_dataset(ctx.conn, source) if source is not None else None
+            except DatasetNotFound:
+                made = None
+            if made is None:
+                break
+            continue
         params = job.payload["params"]
         try:
             base = projects.get_dataset(ctx.conn, job.payload["dataset_id"])
@@ -2404,8 +2415,10 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
     # A predict dataset may be the output of a batch prediction (with the columns of its input,
     # or some of them), so it only makes the warning. A column that another train dataset without
     # the target holds may have been added by a module to the train data and to the test data
-    # alike (a join), so the test dataset is not the one to predict from.
+    # alike (a join), so the test dataset is not the one to predict from. So may a column that a
+    # Join added under a name of its own (age_mean, from a join that summarizes).
     lacking = absent_from_test(ctx.conn, dataset, inputs, (DatasetType.TEST,))
+    joins = _joins_of(ctx, dataset)
     elsewhere = {
         name
         for other in projects.list_datasets(ctx.conn, dataset.project_id)
@@ -2413,7 +2426,7 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
         and other.id != dataset.id
         and target not in {n for n, _ in other.schema}
         for name, _ in other.schema
-    }
+    } | {name for _, _, added in joins for name in added}
     room = max(_MAX_IGNORED_LISTED - len(ignored), 0)  # shared with the ids and constants
     left_out_here = [n for n in lacking if n not in elsewhere and _is_plain(n)][:room]
     for name in left_out_here:
@@ -2423,7 +2436,7 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
         ignored.append(name)
     unexplained = [n for n in absent if n not in set(left_out_here)]
     # columns a join added: the test data is to be joined the same way
-    for other, key, added in _joins_of(ctx, dataset) if unexplained else []:
+    for other, key, added in joins if unexplained else []:
         if joined := [n for n in unexplained if n in set(added)]:
             warnings.append(_joined_columns_not_in_test(other, key, joined))
             unexplained = [n for n in unexplained if n not in set(joined)]
