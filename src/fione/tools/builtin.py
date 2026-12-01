@@ -1820,22 +1820,32 @@ _SHIFT_SHOWN = 3  # columns named
 
 def shift_from_training(
     storage, conn, dataset: Dataset, profile, features: list[str], group: str | None = None
-) -> tuple[float, list[str]] | None:
-    """``(AUC, the columns it relies on most)`` of a classifier telling the rows of the
-    project's test and predict datasets from the training rows, over the ``features`` that are
-    numbers or categories (dates are left to the time checks, prose and ids out); None when not
-    judged. With ``group`` (the proposed group column, whose test values are other ones), the
-    classifier's folds keep the rows of a group together: a value that is the same on every row of
-    a group would otherwise let it recognize the training groups, and tell any other groups apart
-    however alike they are."""
+) -> tuple[float, list[str], list[str]] | None:
+    """``(AUC, the columns it relies on most, the columns left out)`` of a classifier telling the
+    rows of the project's test and predict datasets from the training rows, over the
+    ``features`` that are numbers or categories (dates are left to the time checks, prose and ids
+    out). The datasets that hold all of them are compared; failing those, every dataset that holds
+    some, over the ones they all hold: the rest (the summaries of a join the test data is still to
+    be joined with, say) are left out. A dataset that holds none of them is another table and not
+    compared. None when not judged. With ``group`` (the proposed
+    group column, whose test values are other ones), the classifier's folds keep the rows of a
+    group together: a value that is the same on every row of a group would otherwise let it
+    recognize the training groups, and tell any other groups apart however alike they are."""
     kinds = {c.name: c.kind for c in profile.columns}
-    columns = [n for n in features if kinds.get(n) in ("numeric", "categorical")]
-    later = [
-        other
+    compared = [n for n in features if kinds.get(n) in ("numeric", "categorical")]
+    held = [
+        (other, {n for n, _ in other.schema})
         for other in projects.list_datasets(conn, dataset.project_id)
         if other.type in (DatasetType.TEST, DatasetType.PREDICT)
-        and set(columns) <= {n for n, _ in other.schema}
     ]
+    full = [other for other, names in held if set(compared) <= names]
+    held = [(other, names) for other, names in held if names & set(compared)]
+    if full:  # the datasets that hold every column, as they are
+        later, columns = full, compared
+    else:
+        later = [other for other, _ in held]
+        columns = [n for n in compared if all(n in names for _, names in held)]
+    absent = [n for n in compared if n not in columns]
     if dataset.type != DatasetType.TRAIN or not later or not columns:
         return None
     if len(columns) > SHIFT_MAX_COLUMNS:
@@ -1899,22 +1909,48 @@ def shift_from_training(
         gain += model.feature_importances_
     auc = float(roc_auc_score(y, scores))
     order = np.argsort(-gain, kind="stable")
-    return auc, [used[i] for i in order[:_SHIFT_SHOWN] if gain[i] > 0]
+    return auc, [used[i] for i in order[:_SHIFT_SHOWN] if gain[i] > 0], absent
 
 
-def _shift_warning(found: tuple[float, list[str]] | None) -> dict | None:
+def _shift_warning(found: tuple[float, list[str], list[str]] | None) -> dict | None:
     if found is None or found[0] < SHIFT_AUC or not found[1]:
         return None
-    auc, columns = found
+    auc, columns, absent = found
     shown = ", ".join(f"'{clean_text(n)}'" for n in columns)
-    return _warning(
-        "test_shift",
+    if not absent:
+        return _warning(
+            "test_shift",
+            f"the rows of the test or predict data can be told from the training rows (AUC "
+            f"{auc:.2f}), most by {shown}: the validation score may not hold on them. Check how "
+            "those columns differ, and leave out one that differs for a reason that will not "
+            "hold when predicting",
+            auc=f"{auc:.2f}",
+            columns=shown,
+        )
+    named = ", ".join(f"'{clean_text(n)}'" for n in absent[:_MAX_ABSENT_SHOWN])
+    told = (
         f"the rows of the test or predict data can be told from the training rows (AUC "
         f"{auc:.2f}), most by {shown}: the validation score may not hold on them. Check how "
         "those columns differ, and leave out one that differs for a reason that will not hold "
-        "when predicting",
+        "when predicting"
+    )
+    if len(absent) <= _MAX_ABSENT_SHOWN:
+        return _warning(
+            "test_shift_without",
+            f"{told}. The test or predict data lacks {named}, so those were not compared",
+            auc=f"{auc:.2f}",
+            columns=shown,
+            absent=named,
+        )
+    more = len(absent) - _MAX_ABSENT_SHOWN
+    return _warning(
+        "test_shift_without_more",
+        f"{told}. The test or predict data lacks {named} and {more} more, so those were not "
+        "compared",
         auc=f"{auc:.2f}",
         columns=shown,
+        absent=named,
+        more=more,
     )
 
 

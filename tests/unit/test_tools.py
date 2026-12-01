@@ -1395,10 +1395,68 @@ def test_a_category_of_few_values_or_of_one_row_each_is_no_group_for_new_test_va
     assert result["config"]["cv_group_column"] is None
 
 
+@pytest.mark.parametrize(
+    ("n_answers", "code", "absent", "more"),
+    [
+        (0, "test_shift_without", "'age'", None),
+        (3, "test_shift_without", "'age', 'q0', 'q1', 'q2'", None),
+        (6, "test_shift_without_more", "'age', 'q0', 'q1', 'q2', 'q3'", 2),
+    ],
+)
+def test_the_shift_check_compares_the_columns_the_test_data_has_and_names_the_rest(
+    env, n_answers, code, absent, more
+):
+    # the test rows are not joined yet: the check runs over the columns they hold, and says which
+    # it could not compare
+    made = _joined_training_data(env, n_answers)
+    rows = ingest.read_dataset(env.storage, made["test"]).assign(x=lambda d: d.x + 3)
+    projects.delete_dataset(env.conn, env.storage, made["test"].id)
+    made["test"] = ingest.ingest_batches(
+        env.storage, env.conn, env.project.id, "test", DatasetType.TEST, [rows]
+    )
+    try:
+        result = call(
+            env, "propose_training_config", {"dataset_id": made["joined"].id, "target": "label"}
+        )
+    finally:
+        for dataset in made.values():
+            projects.delete_dataset(env.conn, env.storage, dataset.id)
+    (warning,) = [w for w in result["warnings"] if w["code"].startswith("test_shift")]
+    assert warning["code"] == code
+    assert warning["params"]["columns"].startswith("'x'")
+    assert warning["params"]["absent"] == absent and warning["params"].get("more") == more
+    codes(result)  # both languages translate the code
+
+
+def test_the_shift_check_keeps_to_the_test_data_with_every_column(env):
+    # a predict dataset of one column does not narrow the check of a test dataset that has them all
+    frame = _table()
+    shifted = frame.drop(columns="y").assign(z=lambda d: d.z + 3)
+    made = [
+        ingest.ingest_batches(env.storage, env.conn, env.project.id, name, kind, [rows])
+        for name, kind, rows in [
+            ("train", DatasetType.TRAIN, frame),
+            ("test", DatasetType.TEST, shifted),
+            ("predict", DatasetType.PREDICT, frame[["x"]]),
+        ]
+    ]
+    try:
+        result = call(env, "propose_training_config", {"dataset_id": made[0].id, "target": "y"})
+    finally:
+        for dataset in made:
+            projects.delete_dataset(env.conn, env.storage, dataset.id)
+    warning = _shifted(result)
+    assert warning is not None and warning["params"]["columns"].startswith("'z'")
+
+
 def test_the_shift_warning_shows_its_figures_in_both_languages():
     for lang in i18n.LANGUAGES:
         template = i18n.catalog(lang)["assistant.warn.test_shift"]
         assert {f for _, f, _, _ in string.Formatter().parse(template) if f} == {"auc", "columns"}
+        for code, more in (("test_shift_without", set()), ("test_shift_without_more", {"more"})):
+            template = i18n.catalog(lang)[f"assistant.warn.{code}"]
+            fields = {f for _, f, _, _ in string.Formatter().parse(template) if f}
+            assert fields == {"auc", "columns", "absent"} | more
 
 
 def _propose_with_test_values(env, test_values, train_missing=0.0, rows=60, test_rows=30, **args):
