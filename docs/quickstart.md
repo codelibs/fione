@@ -329,7 +329,10 @@ along, and the one it replaces does not count among the datasets the search read
 dataset links to nothing a join can follow, the one it was made from is joined. Join only what is
 known when the model predicts.
 
-The search reads the 8 oldest datasets of the project, whose columns the list offers, and stops
+The search reads the 8 oldest datasets of the project, whose columns the list offers (for the
+proposal, those with the column to predict first, the newest first, and none already joined, so
+the last joined dataset and the tables left to join are read however many the project holds), and
+stops
 after 30 seconds; two searches run at once on the server, and another is asked to wait;
 [Several tables](assistant.md#several-tables) says how the links are found. To join two
 datasets of your choice, or to set the summary's statistics, run the **Join datasets by key
