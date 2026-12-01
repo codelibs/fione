@@ -1,8 +1,11 @@
+import datetime
 import io
 import itertools
 import json
 import sqlite3
+import time
 
+import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -11,6 +14,7 @@ import pytest
 from fione import db
 from fione.auth import service as auth
 from fione.auth.roles import Role
+from fione.data.profile import profile_dataset
 from fione.projects import ingest, service
 from fione.projects.ingest import IngestError
 from fione.projects.service import DatasetType, ProjectNotFound
@@ -446,6 +450,63 @@ def test_ingest_batches_types_a_column_missing_in_the_first_frame_from_the_fallb
     values = ingest.read_dataset(storage, ds)["a"]
     assert values.isna().tolist() == [True, True, False, False]
     assert values.iloc[2:].tolist() == ["x", "y"]
+
+
+def test_ingest_batches_stores_lists_and_objects_as_their_json_text(conn, storage, project):
+    first = pd.DataFrame(
+        {
+            "peaks": [np.array([0.5, 1.25]), None],  # a module's cells: arrays, a gap
+            "pairs": [[[1, 2], [3, 4]], [[5, 6]]],
+            "meta": [{"mode": "pos", "n": np.int64(2)}, {"mode": "neg", "n": 3}],
+            "y": [1.0, 2.0],
+        }
+    )
+    later = first.assign(peaks=[np.array([7.0]), np.array([np.nan, 8.0])])
+    ds = store_batches(conn, storage, project, [first, later])
+    assert ds.schema == [
+        ("peaks", "string"),
+        ("pairs", "string"),
+        ("meta", "string"),
+        ("y", "double"),
+    ]
+    back = ingest.read_dataset(storage, ds)
+    assert back["peaks"].iloc[0] == "[0.5,1.25]" and pd.isna(back["peaks"].iloc[1])
+    assert back["peaks"].tolist()[2:] == ["[7.0]", "[null,8.0]"]  # a missing number is null
+    assert back["pairs"].iloc[0] == "[[1,2],[3,4]]"
+    assert json.loads(back["meta"].iloc[0]) == {"mode": "pos", "n": 2}
+
+
+def test_ingest_batches_writes_any_list_as_text_whatever_its_name_or_cells(conn, storage, project):
+    days = [[datetime.date(2024, 1, 2)], [datetime.date(2024, 3, 4), None]]
+    frame = pd.DataFrame({"self": [np.array([1.0]), np.array([2.0])], "days": days})
+    ds = store_batches(conn, storage, project, [frame])
+    back = ingest.read_dataset(storage, ds)
+    assert back["self"].tolist() == ["[1.0]", "[2.0]"]
+    assert back["days"].tolist() == ['["2024-01-02"]', '["2024-03-04",null]']
+    # a first frame without values takes its type from the fallback: a list is text too
+    empty = pd.DataFrame({"peaks": [None, None], "y": [1.0, 2.0]}, dtype=object).astype(
+        {"y": float}
+    )
+    later = pd.DataFrame({"peaks": [np.array([3.0, 4.0])], "y": [3.0]})
+    typed = {"peaks": pa.list_(pa.float64())}
+    ds = store_batches(conn, storage, project, [empty, later], fallback_types=typed)
+    assert dict(ds.schema)["peaks"] == "string"
+    assert ingest.read_dataset(storage, ds)["peaks"].iloc[2] == "[3.0,4.0]"
+
+
+def test_a_column_of_number_lists_is_profiled_as_a_list_in_well_under_a_second(
+    conn, storage, project
+):
+    rng = np.random.default_rng(0)
+    peaks = [rng.random(rng.integers(5, 200)) for _ in range(8000)]  # arrays, as a module gives
+    ds = store_batches(
+        conn, storage, project, [pd.DataFrame({"peaks": peaks, "y": rng.random(8000)})]
+    )
+    frame = ingest.read_dataset(storage, ds)
+    started = time.monotonic()
+    (column, _) = profile_dataset(frame).columns
+    assert column.kind == "list"
+    assert time.monotonic() - started < 5  # stored as arrays it took about a minute
 
 
 def test_ingest_batches_refuses_no_rows(conn, storage, project):

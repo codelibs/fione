@@ -787,6 +787,40 @@ def _frame_schema(frame: pd.DataFrame, fallback_types: dict[str, pa.DataType]) -
     return pa.schema(fields)
 
 
+def _with_json_text(frame: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
+    """The frame with each of ``columns`` as the compact JSON text of its cells (missing stays
+    missing), as ``_json_cell`` writes a list or an object of a JSON upload."""
+    if not columns:
+        return frame
+    frame = frame.copy()
+    for name in columns:  # set one by one: any name, "self" too
+        frame[name] = frame[name].map(_json_text)
+    return frame
+
+
+def _json_text(value) -> str | None:
+    if value is None or (isinstance(value, float) and np.isnan(value)):
+        return None
+    return json.dumps(_plain(value), separators=(",", ":"), ensure_ascii=False, default=str)
+
+
+def _plain(value):
+    """``value`` with numpy arrays and numbers as Python ones and a missing number (NaN) as
+    ``None``, which JSON writes as ``null``, the missing number of a list; a value JSON has no
+    form for (a date, a decimal) is written as its text."""
+    if isinstance(value, np.ndarray):
+        value = value.tolist()
+    elif isinstance(value, np.generic):
+        value = value.item()
+    if isinstance(value, float) and np.isnan(value):
+        return None
+    if isinstance(value, (list, tuple)):
+        return [_plain(v) for v in value]
+    if isinstance(value, dict):
+        return {str(k): _plain(v) for k, v in value.items()}
+    return value
+
+
 def ingest_batches(
     storage: Storage,
     conn: sqlite3.Connection,
@@ -801,7 +835,9 @@ def ingest_batches(
     """Record frames, written one at a time to a Parquet file, as a dataset.
 
     The column types are inferred from the first frame; a column with only missing values there
-    takes its type from ``fallback_types`` (a later frame may hold values for it). Raises
+    takes its type from ``fallback_types`` (a later frame may hold values for it). A column of
+    lists or objects (a module's output) is stored as their compact JSON text, as a JSON upload
+    stores them, so that it is read as one: a list of numbers as such. Raises
     ``IngestError`` when there are no rows. Whatever ``batches`` raises propagates; nothing is
     left in storage or the database unless the dataset is fully recorded.
     """
@@ -814,7 +850,12 @@ def ingest_batches(
             for frame in batches:
                 if writer is None:
                     schema = _frame_schema(frame, fallback_types or {})
+                    nested = [f.name for f in schema if pa.types.is_nested(f.type)]
+                    schema = pa.schema(
+                        pa.field(f.name, pa.string()) if f.name in nested else f for f in schema
+                    )
                     writer = pq.ParquetWriter(parquet, schema)
+                frame = _with_json_text(frame, nested)
                 writer.write_table(pa.Table.from_pandas(frame, schema=schema, preserve_index=False))
                 n_rows += len(frame)
         finally:

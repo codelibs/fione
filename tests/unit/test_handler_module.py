@@ -24,6 +24,7 @@ from fione.projects import service as projects
 from fione.projects.ingest import read_dataset
 from fione.projects.service import DatasetType
 from fione.storage import open_storage
+from fione.tools import ToolContext, call_tool
 
 TERMINAL = {JobStatus.DONE, JobStatus.FAILED, JobStatus.CANCELLED}
 
@@ -390,6 +391,30 @@ def test_calc_adds_a_column_and_a_bad_expression_fails_the_job(
     bad = {"name": "x", "expression": "__import__('os')"}
     done = failure(conn, run_job, owner, project, dataset, storage, "calc", bad)
     assert done.message.startswith("unknown function '__import__'")
+
+
+def test_an_uploaded_module_s_list_cells_are_stored_as_text_and_read_as_lists(
+    conn, run_job, admin, owner, project, dataset, storage
+):
+    body = (
+        "import numpy as np\ndef run(df, params, ctx):\n"
+        "    return df.assign(peaks=[np.arange(i % 7 + 3) * 0.5 for i in range(len(df))])"
+    )
+    upload(conn, storage, admin, "spectra", body)
+    done = run_job(submit(conn, owner, project, dataset, "spectra"))
+    assert done.status is JobStatus.DONE, done.message
+    out = projects.get_dataset(conn, done.result["dataset_id"])
+    assert dict(out.schema)["peaks"] == "string"
+    assert read_dataset(storage, out)["peaks"].iloc[0] == "[0.0,0.5,1.0]"
+    started = time.monotonic()
+    found = call_tool(
+        "propose_training_config",
+        {"dataset_id": out.id, "target": "a"},
+        ToolContext(conn, storage, owner),
+    )
+    assert time.monotonic() - started < 30
+    codes = {s["code"] for s in found["ignored_suggestions"] if s["column"] == "peaks"}
+    assert "id" not in codes  # a list of numbers, not an id (the project's test data lacks it)
 
 
 def failure(conn, run_job, owner, project, dataset, storage, module_id, params=None):
