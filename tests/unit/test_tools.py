@@ -1049,12 +1049,7 @@ def _joined_training_data(env, n_answers=3):
         ]
     }
     params = {"other_dataset_id": made["persons"].id, "key": "User", "other_key": "PersonNo"}
-    payload = {"module_id": "join", "dataset_id": made["ratings"].id, "params": params}
-    job = store.enqueue(env.conn, "module", env.project.id, env.users.owner.id, payload)
-    assert store.claim_job(env.conn, job.id, "token")
-    store.finish_job(
-        env.conn, job.id, store.JobStatus.DONE, result={"dataset_id": made["joined"].id}
-    )
+    _finish_module(env, "join", made["ratings"].id, params, made["joined"].id)
     return made
 
 
@@ -1082,6 +1077,60 @@ def test_propose_says_to_join_the_test_data_as_the_training_data_was(
     assert warning["params"] == expected | ({"more": more} if more else {})
     assert _absent_columns(result) is None  # the join says it, not the general warning
     codes(result)  # both languages translate the code
+
+
+def _finish_module(env, module_id, dataset_id, params, result_id):
+    payload = {"module_id": module_id, "dataset_id": dataset_id, "params": params}
+    job = store.enqueue(env.conn, "module", env.project.id, env.users.owner.id, payload)
+    assert store.claim_job(env.conn, job.id, "token")
+    store.finish_job(env.conn, job.id, store.JobStatus.DONE, result={"dataset_id": result_id})
+
+
+@pytest.mark.parametrize("calc_after", [False, True])
+def test_propose_keeps_the_columns_a_summarizing_join_added(env, calc_after):
+    # a Join with summarize names the summary after the column: age_mean, not age; a Calc
+    # after the join keeps them its own
+    rng = np.random.default_rng(0)
+    visits = pd.DataFrame({"PersonNo": rng.integers(0, 40, 120), "age": rng.integers(18, 80, 120)})
+    ratings = pd.DataFrame({"User": rng.integers(0, 40, 200), "x": rng.normal(size=200)})
+    ratings["label"] = ratings.x + rng.normal(size=200)
+    summary = visits.groupby("PersonNo")["age"].agg(["mean", "max"]).add_prefix("age_")
+    joined = ratings.merge(summary, left_on="User", right_index=True, how="left")
+    frames = [
+        ("ratings", DatasetType.TRAIN, ratings),
+        ("visits", DatasetType.TRAIN, visits),
+        ("joined", DatasetType.TRAIN, joined),
+        ("test", DatasetType.TEST, ratings.drop(columns="label")),
+    ]
+    if calc_after:
+        frames.append(("calc", DatasetType.TRAIN, joined.assign(x2=joined.x * 2)))
+    made = {
+        name: ingest.ingest_batches(env.storage, env.conn, env.project.id, name, kind, [frame])
+        for name, kind, frame in frames
+    }
+    params = {
+        "other_dataset_id": made["visits"].id,
+        "key": "User",
+        "other_key": "PersonNo",
+        "summarize": True,
+    }
+    _finish_module(env, "join", made["ratings"].id, params, made["joined"].id)
+    proposed = made["joined"]
+    if calc_after:
+        calc = {"name": "x2", "expression": 'col("x") * 2'}
+        _finish_module(env, "calc", made["joined"].id, calc, made["calc"].id)
+        proposed = made["calc"]
+    try:
+        result = call(
+            env, "propose_training_config", {"dataset_id": proposed.id, "target": "label"}
+        )
+    finally:
+        for dataset in made.values():
+            projects.delete_dataset(env.conn, env.storage, dataset.id)
+    assert not {"age_mean", "age_max"} & set(result["config"]["ignored_columns"])
+    (warning,) = [w for w in result["warnings"] if w["code"].startswith("joined_columns")]
+    assert warning["params"]["columns"] == "age_mean, age_max"
+    assert warning["params"]["dataset"] == "visits"
 
 
 def test_propose_is_silent_for_a_test_dataset_with_the_columns_of_the_train_dataset(env):
