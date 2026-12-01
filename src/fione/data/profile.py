@@ -45,7 +45,7 @@ import numpy as np
 import pandas as pd
 from pandas.api import types as pdt
 
-from fione.data.frames import ID_WORD, looks_like_dates, parse_datetimes
+from fione.data.frames import ID_WORD, _spread, looks_like_dates, parse_datetimes
 from fione.engine.prep import (
     REPEATED_PROSE_VALUES,
     Task,
@@ -166,6 +166,7 @@ class ColumnProfile:
         None  # characters per value, of a ``text`` column the engine reads as prose
     )
     span: int | None = None  # last - first + 1 of a column of whole numbers (integer type)
+    list_numbers: float | None = None  # numbers per value, on average, of a ``list`` column
 
 
 @dataclass
@@ -356,6 +357,10 @@ def _profile_column(name: str, s: pd.Series) -> ColumnProfile:
     mean_length = None
     if kind == "text" and is_prose(nonnull):
         mean_length = float(nonnull.astype(str).str.len().mean())
+    list_numbers = None
+    if kind == "list":  # the commas of a value, plus one: its numbers (of every inner list)
+        judged = _spread(nonnull.astype(str))  # a file sorted by length: its whole range
+        list_numbers = float((judged.str.count(",") + 1).mean())
     return ColumnProfile(
         name=name,
         kind=kind,
@@ -367,6 +372,7 @@ def _profile_column(name: str, s: pd.Series) -> ColumnProfile:
         outlier_rate=outlier_rate,
         mean_length=mean_length,
         span=span,
+        list_numbers=list_numbers,
     )
 
 
