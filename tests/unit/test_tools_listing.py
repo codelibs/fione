@@ -1,5 +1,6 @@
 """The listing tools, the project scope of a tool call and the channel in the call log."""
 
+import json
 import logging
 import math
 from types import SimpleNamespace
@@ -11,7 +12,7 @@ import pytest
 from fione import db
 from fione.auth import service as auth
 from fione.auth.roles import ProjectAccess, Role
-from fione.data.profile import ColumnProfile
+from fione.data.profile import ColumnProfile, profile_dataset
 from fione.jobs import store
 from fione.jobs.store import JobStatus
 from fione.models import service as models
@@ -1171,6 +1172,37 @@ def test_the_run_time_need_of_a_text_grows_with_the_classes_to_tell_apart():
     assert runtime_need_secs(dataset, plain, 10) == runtime_need_secs(dataset)
     assert builtin.class_count(pd.Series(list("abcabcd")), "classification") == 4
     assert builtin.class_count(pd.Series([1.5, 2.5, 3.5]), "regression") == 2
+
+
+def _list_rows(rows, numbers, width=0):
+    rng = np.random.default_rng(0)
+    if width:
+        cells = [
+            json.dumps(rng.random((numbers // width, width)).round(3).tolist()) for _ in range(rows)
+        ]
+    else:
+        cells = [json.dumps(rng.random(numbers).round(3).tolist()) for _ in range(rows)]
+    return pd.DataFrame({"values": cells, "y": rng.integers(0, 2, rows)})
+
+
+def test_the_run_time_counts_the_numbers_of_list_columns():
+    def proposed(frame, rows=None):
+        profile = profile_dataset(frame)
+        dataset = SimpleNamespace(n_rows=rows or len(frame), n_cols=frame.shape[1])
+        return builtin._runtime_secs(dataset, profile)
+
+    # images as lists: 1,300 rows of 2 x 5,000 numbers need their list statistics judged
+    images = _list_rows(200, 5_000).assign(other=lambda d: d["values"])  # profiled on a sample
+    (column, *_) = profile_dataset(images).columns
+    assert (column.kind, column.list_numbers) == ("list", 5_000.0)
+    assert proposed(images, rows=1_300) == 780  # the floor of 120 s would judge neither of them
+    # short lists need no more than the table: embedding frames, a path's points
+    assert proposed(_list_rows(1_000, 1_280, width=128)) == 120
+    assert proposed(_list_rows(2_000, 10)) == 120
+    paths = _list_rows(2_000, 100, width=2)
+    assert proposed(paths, rows=100_000) == 600  # the table alone: 540 s
+    plain = pd.DataFrame({"x": np.arange(5_000.0), "y": np.arange(5_000) % 2})
+    assert proposed(plain) == 120 and profile_dataset(plain).columns[0].list_numbers is None
 
 
 @pytest.mark.parametrize(

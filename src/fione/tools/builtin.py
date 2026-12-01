@@ -723,6 +723,13 @@ SECS_PER_TEXT_CHAR = 2.8e-5
 # LightGBM, XGBoost and CatBoost took 2.1 (20 classes), 4.9 (50), 8.9 (100) and 30 (355) times what
 # it took with 10 classes (each family within 25 % of that), so the table term counts
 # ``classes / CLASS_COST_FROM`` times, up to ``MAX_CLASS_FACTOR``.
+# A column of lists of numbers (``list``): the run must give the derived features time to judge
+# its list statistics, and the choice of derived features gets FEATURE_SHARE (a tenth) of the run.
+# Judging one list column took about 6e-6 seconds per number of it (two columns of about 1,300
+# lists of over 5,000 numbers: neither judged in 300 s, one in 480 s, both in 900 s), so the run
+# needs about ten times that, if the table does not need longer already (short lists, such as an
+# embedding's frames or a path's points, were judged within the table's own time).
+SECS_PER_LIST_NUMBER = 6e-5
 CLASS_COST_FROM = 10
 MAX_CLASS_FACTOR = 30  # the 30 measured at 355 classes; more classes are not measured
 MAX_RUNTIME_SECS = 1800
@@ -825,7 +832,8 @@ def runtime_need_secs(
     (the first ``MAX_PROSE`` are read), to give a text model one trial (``SECS_PER_TEXT_CHAR``,
     times ``classes / 2`` for a classification target of more than two ``classes``), if that is
     more. The table term counts ``classes / CLASS_COST_FROM`` times (at most ``MAX_CLASS_FACTOR``)
-    for a target of more than ``CLASS_COST_FROM`` classes."""
+    for a target of more than ``CLASS_COST_FROM`` classes; the numbers of its list columns
+    ``SECS_PER_LIST_NUMBER`` each, if that is more."""
     columns = max(1, dataset.n_cols - 1)
     prose = [] if profile is None else [c for c in profile.columns if c.mean_length is not None]
     unused = [] if profile is None else [c for c in profile.columns if c.kind in ("id", "constant")]
@@ -835,6 +843,10 @@ def runtime_need_secs(
     need *= min(MAX_CLASS_FACTOR, max(1.0, classes / CLASS_COST_FROM))
     if profile is None:
         return need
+    numbers = dataset.n_rows * sum(
+        c.list_numbers * (1 - c.missing_rate) for c in profile.columns if c.list_numbers
+    )
+    need = max(need, numbers * SECS_PER_LIST_NUMBER)
     chars = dataset.n_rows * sum(c.mean_length * (1 - c.missing_rate) for c in prose[:MAX_PROSE])
     return max(need, chars * SECS_PER_TEXT_CHAR * max(1, classes / 2))
 
