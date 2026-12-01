@@ -1276,6 +1276,57 @@ def _shifted(result):
     return next((w for w in result["warnings"] if w["code"] == "test_shift"), None)
 
 
+def _scenes(rows=1_200, seed=0, decides=False, noise=False):
+    """Rows with an angle: about half come in copies of one scene (the same angle, the same answer),
+    the rest once; with ``decides`` the angle decides the answer outright, with ``noise`` never."""
+    rng = np.random.default_rng(seed)
+    scenes = rng.uniform(30, 45, rows // 3).round(4)
+    angle = np.r_[
+        np.repeat(scenes[: rows // 6], 2),
+        scenes[rows // 6 :],
+        rng.uniform(30, 45, rows // 2).round(4),
+    ]
+    angle = angle[:rows]
+    label = (rng.random(len(np.unique(angle))) < 0.5).astype(int)
+    by_value = dict(zip(np.unique(angle), label, strict=True))
+    if decides:
+        y = (angle > 37.5).astype(int)
+    elif noise:
+        y = rng.integers(0, 2, len(angle))
+    else:
+        y = np.array([by_value[a] for a in angle])
+    return pd.DataFrame({"angle": angle, "brightness": rng.normal(size=len(angle)) + y, "y": y})
+
+
+def test_propose_keeps_rows_of_one_repeated_value_together_when_they_share_the_answer(env):
+    def propose(frame, name):
+        ds = ingest.ingest_batches(
+            env.storage, env.conn, env.project.id, name, DatasetType.TRAIN, [frame]
+        )
+        return call(env, "propose_training_config", {"dataset_id": ds.id, "target": "y"})
+
+    tied = propose(_scenes(), "scenes")
+    warning = next(w for w in tied["warnings"] if w["code"] == "tied_values")
+    assert warning["params"]["column"] == "angle" and "tied_values" in codes(tied)
+    assert tied["config"]["cv_group_column"] == "angle"
+    assert "angle" not in tied["config"]["ignored_columns"]  # it stays an input
+    for name, frame in (("decided", _scenes(decides=True)), ("noise", _scenes(noise=True))):
+        result = propose(frame, name)
+        assert "tied_values" not in codes(result) and result["config"]["cv_group_column"] is None
+    # read as text, with some rows of no angle ("na"), as a JSON upload of numbers and "na" is
+    texts = _scenes(seed=1).astype({"angle": str})
+    texts.loc[texts.index[::20], "angle"] = "na"
+    result = propose(texts, "scenes_text")
+    assert result["config"]["cv_group_column"] == "angle" and "tied_values" in codes(result)
+
+
+def test_no_tied_group_when_the_rows_to_predict_hold_the_same_values(env):
+    frame = _scenes()
+    test = frame.sample(200, random_state=0).drop(columns="y")  # copies of training scenes
+    result = _propose_train_and_test(env, frame, test)
+    assert "tied_values" not in codes(result) and result["config"]["cv_group_column"] is None
+
+
 def _table(rows=600, seed=0):
     rng = np.random.default_rng(seed)
     frame = pd.DataFrame(

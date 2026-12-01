@@ -1269,6 +1269,100 @@ def new_values_column(
     return None
 
 
+# Rows whose value of a column repeats and nearly always comes with one answer may be copies of one
+# thing (the same scene shot twice, one item listed again): shuffled validation then puts copies on
+# both sides and scores too well. A column is taken for such a tie when, over the rows of the sample
+# with an answer of a classification target, its values come back on few rows (under
+# TIED_ROWS_PER_VALUE on average; more is left to the id rules), TIED_MIN_GROUPS or more of them
+# repeat and hold TIED_MIN_SHARE of the rows, TIED_PURITY of those groups hold one answer, far more
+# than shuffled answers would give (TIED_CHANCE), and the next value in sorted order shares the
+# answer less often than a column that simply decides it (TIED_NEIGHBOURS): copies share the answer
+# within one value, not with the values next to it. Over the local tables (34 with a classification
+# target), no column met all of them; an image table whose repeated angle marked the same scene
+# did (purity 0.977, neighbours 0.777), a number that decides the answer did not (neighbours 0.999).
+TIED_ROWS_PER_VALUE = 5
+TIED_MIN_GROUPS = 20
+TIED_MIN_SHARE = 0.1
+TIED_PURITY = 0.95
+TIED_CHANCE = 0.7
+TIED_NEIGHBOURS = 0.9
+TIED_MAX_CLASSES = 50
+TIED_CANDIDATES = 20  # columns read, the ones whose values repeat least first
+
+
+def tied_values_column(
+    storage,
+    conn,
+    dataset: Dataset,
+    profile: DatasetProfile,
+    target: str,
+    sample_rows: int = _SAMPLE_ROWS,
+) -> tuple[str, dict] | None:
+    """The column whose repeated values tie rows together (see TIED_PURITY), with its figures,
+    else None. Only for a classification target of at most ``TIED_MAX_CLASSES`` classes. A column
+    whose values the rows of a test dataset mostly share with the training rows is no such
+    column: copies in the rows to predict too are what shuffled validation shows faithfully."""
+    candidates = sorted(
+        (
+            col
+            for col in profile.columns
+            if col.name != target
+            and col.kind in ("numeric", "categorical", "text", "id")
+            and _is_plain(col.name)
+            and col.n_unique >= TIED_MIN_GROUPS
+            and profile.n_rows < TIED_ROWS_PER_VALUE * col.n_unique
+            # repeats on TIED_MIN_SHARE of the rows leave at most this many values
+            and col.n_unique <= (1 - TIED_MIN_SHARE / 2) * profile.n_rows
+        ),
+        key=lambda col: profile.n_rows / col.n_unique,
+    )[:TIED_CANDIDATES]
+    if not candidates:
+        return None
+    frame = ingest.read_dataset_runs(
+        storage, dataset, sample_rows, [target, *(c.name for c in candidates)]
+    )
+    y = frame[target]
+    known = y.notna().to_numpy()
+    if y[known].nunique() < 2 or y[known].nunique() > TIED_MAX_CLASSES:
+        return None
+    shares = y[known].value_counts(normalize=True).to_numpy()
+    best = None
+    for col in candidates:
+        values, answers = frame[col.name][known], y[known]
+        held = values.notna().to_numpy()
+        values, answers = values[held], answers[held]
+        if not len(values) or len(values) >= TIED_ROWS_PER_VALUE * values.nunique():
+            continue
+        sizes = values.value_counts()
+        repeated = values.isin(sizes[sizes >= 2].index).to_numpy()
+        if repeated.mean() < TIED_MIN_SHARE:
+            continue
+        groups = pd.DataFrame({"v": values[repeated], "y": answers[repeated]}).groupby("v")["y"]
+        counts = groups.agg(["nunique", "size"])
+        if len(counts) < TIED_MIN_GROUPS:
+            continue
+        purity = float((counts["nunique"] == 1).mean())
+        chance = float(np.mean([np.sum(shares**k) for k in counts["size"]]))
+        if purity < TIED_PURITY or chance > TIED_CHANCE:
+            continue
+        modal = (
+            pd.DataFrame({"v": values, "y": answers})
+            .groupby("v")["y"]
+            .agg(lambda a: a.mode().iloc[0])
+            .sort_index()
+            .to_numpy()
+        )
+        neighbours = float((modal[:-1] == modal[1:]).mean())
+        if neighbours > TIED_NEIGHBOURS:
+            continue
+        figures = {"groups": len(counts), "share": float(repeated.mean()), "purity": purity}
+        if (best is None or figures["share"] > best[1]["share"]) and not repeated_values_in_test(
+            storage, conn, dataset, col.name, sample_rows
+        ):
+            best = (col.name, figures)
+    return best
+
+
 def time_index_column(profile: DatasetProfile, target: str, n_rows: int) -> ColumnProfile | None:
     """The first column other than ``target`` that holds a different whole number on every row
     of the sample the profile rests on (an id column to the profile, with no gap), is named like
@@ -2552,6 +2646,30 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
                 "rarest of the values it learned; leave group_column empty to validate on "
                 "shuffled rows",
                 column=column,
+            )
+        )
+    elif (
+        task == "classification"
+        and (tied := tied_values_column(ctx.storage, ctx.conn, dataset, profile, target, rows))
+        is not None
+    ):
+        # rows that share a value of it and its answer may be copies: kept together, and still read
+        column, figures = clean_text(tied[0]), tied[1]
+        overrides["cv_group_column"] = tied[0]
+        warnings.append(
+            _warning(
+                "tied_values",
+                f"rows with the same value of column '{column}' nearly always have the same "
+                f"answer ({figures['purity']:.0%} of its {figures['groups']} repeated values, "
+                f"{figures['share']:.0%} of the rows), far more than chance and than values next "
+                "to them: they may be copies of one thing (the same item or scene). Shuffled "
+                "validation then scores too well, so it is proposed as group_column, which keeps "
+                "them together; it stays an input (the training says so if the model leans on "
+                "it). Leave group_column empty to validate on shuffled rows",
+                column=column,
+                purity=f"{figures['purity'] * 100:.0f}",
+                groups=figures["groups"],
+                share=f"{figures['share'] * 100:.0f}",
             )
         )
     group = overrides.get("cv_group_column") or hinted
