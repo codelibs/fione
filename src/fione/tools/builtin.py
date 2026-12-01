@@ -40,7 +40,7 @@ import lightgbm as lgb
 import numpy as np
 import pandas as pd
 from sklearn.metrics import roc_auc_score
-from sklearn.model_selection import StratifiedKFold
+from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold
 
 from fione.auth.roles import ProjectAccess, Role, can_access_project, project_access
 from fione.data.frames import (
@@ -1819,12 +1819,15 @@ _SHIFT_SHOWN = 3  # columns named
 
 
 def shift_from_training(
-    storage, conn, dataset: Dataset, profile, features: list[str]
+    storage, conn, dataset: Dataset, profile, features: list[str], group: str | None = None
 ) -> tuple[float, list[str]] | None:
     """``(AUC, the columns it relies on most)`` of a classifier telling the rows of the
     project's test and predict datasets from the training rows, over the ``features`` that are
     numbers or categories (dates are left to the time checks, prose and ids out); None when not
-    judged."""
+    judged. With ``group`` (the proposed group column, whose test values are other ones), the
+    classifier's folds keep the rows of a group together: a value that is the same on every row of
+    a group would otherwise let it recognize the training groups, and tell any other groups apart
+    however alike they are."""
     kinds = {c.name: c.kind for c in profile.columns}
     columns = [n for n in features if kinds.get(n) in ("numeric", "categorical")]
     later = [
@@ -1838,10 +1841,17 @@ def shift_from_training(
     if len(columns) > SHIFT_MAX_COLUMNS:
         return None
     side = max(min(SHIFT_ROWS, SHIFT_CELLS // len(columns)), SHIFT_MIN_ROWS)
-    train = ingest.read_dataset_spread(storage, dataset, side, columns)
+    keyed = group is not None and group not in columns and group in {n for n, _ in dataset.schema}
+    read = [*columns, group] if keyed else columns
+    train = ingest.read_dataset_spread(storage, dataset, side, read)
     rows = max(side // len(later), 1)
     test = pd.concat(
-        [ingest.read_dataset_spread(storage, other, rows, columns) for other in later],
+        [
+            ingest.read_dataset_spread(
+                storage, other, rows, read if group in {n for n, _ in other.schema} else columns
+            )
+            for other in later
+        ],
         ignore_index=True,
     )
     if min(len(train), len(test)) < SHIFT_MIN_ROWS:
@@ -1864,7 +1874,17 @@ def shift_from_training(
     y = np.r_[np.zeros(len(train)), np.ones(len(test))]
 
     scores, gain = np.zeros(len(y)), np.zeros(len(used))
-    for fit_rows, held in StratifiedKFold(3, shuffle=True, random_state=0).split(X, y):
+    folds = StratifiedKFold(3, shuffle=True, random_state=0).split(X, y)
+    if keyed:
+        # a test row without the group column is a group of its own
+        own = pd.Series([f"\x00row {i}" for i in range(len(test))], dtype=object)
+        test_groups = (
+            test[group].astype(str).where(test[group].notna(), own) if group in test else own
+        )
+        groups = pd.concat([train[group].astype(str), test_groups], ignore_index=True)
+        if groups.iloc[: len(train)].nunique() >= 3:
+            folds = StratifiedGroupKFold(3, shuffle=True, random_state=0).split(X, y, groups)
+    for fit_rows, held in folds:
         model = lgb.LGBMClassifier(  # seeded and deterministic: the same data, the same verdict
             n_estimators=SHIFT_TREES,
             learning_rate=0.1,
@@ -2630,7 +2650,11 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
     if any(w["code"] in ("group_column_for_test", "group_column_new_values") for w in warnings):
         elsewhere.add(overrides["cv_group_column"])
     kept = [n for n in features if n not in set(ignored) and n not in elsewhere]
-    shift = shift_from_training(ctx.storage, ctx.conn, dataset, profile, kept)
+    new_groups = any(
+        w["code"] in ("group_column_for_test", "group_column_new_values") for w in warnings
+    )
+    group = overrides.get("cv_group_column") if new_groups else None
+    shift = shift_from_training(ctx.storage, ctx.conn, dataset, profile, kept, group)
     if warning := _shift_warning(shift):
         warnings.append(warning)
     if "sort_metric" in overrides:

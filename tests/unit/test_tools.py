@@ -1331,6 +1331,31 @@ def test_the_shift_check_leaves_a_group_column_of_other_values_to_its_own_warnin
     assert _shifted(result) is None
 
 
+def _wells(rows_per_well=40, wells=80, seed=0, shift=0.0):
+    """Rows of wells with a value constant within each well (a slope known per well) and one that
+    varies; the last fifth of the wells are the test, whose constants are moved by ``shift``."""
+    rng = np.random.default_rng(seed)
+    well = np.repeat(np.arange(wells), rows_per_well)
+    slope = rng.normal(size=wells)[well]
+    frame = pd.DataFrame(
+        {"well": [f"w{w}" for w in well], "slope": slope, "x": rng.normal(size=len(well))}
+    )
+    frame["y"] = frame.slope + frame.x + rng.normal(size=len(frame))
+    test = well >= wells * 4 // 5
+    frame.loc[test, "slope"] += shift
+    return frame[~test], frame[test].drop(columns="y")
+
+
+def test_the_shift_check_does_not_tell_new_groups_apart_by_their_constants(env):
+    train, test = _wells()
+    result = _propose_train_and_test(env, train, test)
+    assert result["config"]["cv_group_column"] == "well"  # new wells: the validation groups them
+    assert _shifted(result) is None  # each well's own slope no longer tells training wells apart
+    train, test = _wells(shift=3.0)  # the test wells' slopes are of another range
+    shifted = _shifted(_propose_train_and_test(env, train, test))
+    assert shifted is not None and "'slope'" in shifted["message"]
+
+
 @pytest.mark.parametrize(
     ("test_titles", "grouped"),
     [
