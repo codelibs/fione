@@ -1780,18 +1780,22 @@ def absent_from_test(
     dataset: Dataset,
     features: list[str],
     kinds: tuple[DatasetType, ...] = (DatasetType.TEST, DatasetType.PREDICT),
+    keys: frozenset[str] = frozenset(),
 ) -> list[str]:
     """The ``features`` that no dataset of the project of one of ``kinds`` (test or predict) has.
     Predicting needs every column the model learned from, under its exact name, so a column one
     of those datasets has is not reported. A dataset that has none of the columns is another
-    table, not the data to predict, and is not compared."""
+    table, not the data to predict, and is not compared, unless every column it has is one of
+    ``keys``: the rows to predict given by their key alone, whose other columns come from the
+    joins that made the dataset (the caller passes its columns other than the target)."""
     if dataset.type != DatasetType.TRAIN:
         return []
     later = [
         have
         for other in projects.list_datasets(conn, dataset.project_id)
         if other.type in kinds
-        and (have := {name for name, _ in other.schema}).intersection(features)
+        and (have := {name for name, _ in other.schema})
+        and (have.intersection(features) or have <= keys)
     ]
     return [n for n in features if not any(n in have for have in later)] if later else []
 
@@ -2410,15 +2414,18 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
     features = [n for n in columns if n not in left_out_names]
     # the schemas are read, not the data: every column counts, also past the ones examined
     inputs = [n for n in names if n not in left_out_names]
-    absent = absent_from_test(ctx.conn, dataset, inputs)
+    # Joined to its other columns, the dataset may be predicted for rows given by their key
+    # alone; else a dataset of keys only is another table (or one not joined yet).
+    joins = _joins_of(ctx, dataset)
+    by_key = frozenset(n for n in names if n != target) if joins else frozenset()
+    absent = absent_from_test(ctx.conn, dataset, inputs, keys=by_key)
     # A column that a test dataset lacks cannot be predicted from, so the proposal leaves it out.
     # A predict dataset may be the output of a batch prediction (with the columns of its input,
     # or some of them), so it only makes the warning. A column that another train dataset without
     # the target holds may have been added by a module to the train data and to the test data
     # alike (a join), so the test dataset is not the one to predict from. So may a column that a
     # Join added under a name of its own (age_mean, from a join that summarizes).
-    lacking = absent_from_test(ctx.conn, dataset, inputs, (DatasetType.TEST,))
-    joins = _joins_of(ctx, dataset)
+    lacking = absent_from_test(ctx.conn, dataset, inputs, (DatasetType.TEST,), by_key)
     elsewhere = {
         name
         for other in projects.list_datasets(ctx.conn, dataset.project_id)
