@@ -144,6 +144,21 @@ _PRODUCT_ROWS = 50_000
 _PRODUCT_TOP = 15  # number columns paired: the ones most correlated with the target in logarithms
 _PRODUCT_MAX = 3  # pairs named
 _PRODUCT_SECS = 1.0
+# A number target that is the sum or the difference of two number columns plus a fixed number (a
+# total of two parts; a change since a value known earlier; a duration as an end less a start): on
+# at least ``_SUM_SHARE`` of the rows that hold all three, within ``_SUM_TOLERANCE`` of the target's
+# standard deviation of a fixed number, plus room for the rounding of the values as recorded (cents
+# add up within a few cents). As a sum is exact, the tolerance is narrow. Candidates are the pairs
+# whose second column is nearly a linear function of the target less the first (|r| above
+# ``_SUM_LINK``), among the first ``_SUM_COLUMNS`` number columns: a column that differs from the
+# target by a small change is not correlated with that change, so a ranking by correlation would
+# miss it. The same rules on the rows, the different combinations and one column alone apply as
+# to a product.
+_SUM_SHARE = 0.99
+_SUM_TOLERANCE = 1e-3
+_SUM_LINK = 0.999
+_SUM_COLUMNS = 60
+_SUM_ROWS = 20_000
 
 
 def leak_code(reason: str) -> str:
@@ -199,12 +214,13 @@ class PairedTarget:
 @dataclass
 class ProductTarget:
     """A number target that ``first`` and ``second`` compute: nearly a fixed multiple of their
-    product (``op`` "*") or of ``first / second`` (``op`` "/") on ``share`` of the ``rows`` that
+    product (``op`` "*") or of ``first / second`` (``op`` "/"), or exactly their sum (``op`` "+")
+    or ``first - second`` (``op`` "-") plus a fixed number, on ``share`` of the ``rows`` that
     hold all three."""
 
     first: str
     second: str
-    op: Literal["*", "/"]
+    op: Literal["*", "/", "+", "-"]
     share: float
     rows: int
 
@@ -957,6 +973,106 @@ def product_target(
     return found[:_PRODUCT_MAX], False
 
 
+def _step(values: np.ndarray) -> float:
+    """The rounding of the values as recorded: 10**-k for the fewest decimals k (up to 6) that hold
+    them all, 0 when none do."""
+    for k in range(7):
+        scaled = values * 10.0**k
+        if np.all(np.abs(scaled - np.round(scaled)) <= 1e-6 * np.maximum(1.0, np.abs(scaled))):
+            return 10.0**-k
+    return 0.0
+
+
+def sum_target(
+    df: pd.DataFrame,
+    columns: list[ColumnProfile],
+    target: str,
+    *,
+    time_budget: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> tuple[list[ProductTarget], bool]:
+    """``(found, cut)``: at most ``_PRODUCT_MAX`` pairs of number columns whose sum or difference
+    the number ``target`` is, plus a fixed number (see ``_SUM_SHARE``), the closest first, and
+    whether the search was cut short by ``time_budget`` seconds (``_PRODUCT_SECS``; nothing is
+    found then). On at most ``_SUM_ROWS`` rows with the target."""
+    start = clock()
+    budget = _PRODUCT_SECS if time_budget is None else time_budget
+    kinds = {c.name: c.kind for c in columns}
+    if kinds.get(target) != "numeric" or not _is_plain_numeric(df[target].dtype):
+        return [], False
+    y_all = _as_float(df[target])
+    rows = np.flatnonzero(np.isfinite(y_all))
+    if len(rows) > _SUM_ROWS:
+        rows = np.sort(np.random.default_rng(0).choice(rows, _SUM_ROWS, replace=False))
+    y = y_all[rows]
+    if len(np.unique(y)) <= _PRODUCT_MIN_VALUES or not y.std() > 0:
+        return [], False
+
+    def close(r: np.ndarray, tolerance: float) -> float:
+        return float((np.abs(r - np.median(r)) <= tolerance).mean())
+
+    names, values = [], []
+    for c in columns:
+        if c.name == target or c.kind != "numeric" or not _is_plain_numeric(df[c.name].dtype):
+            continue
+        x = _as_float(df[c.name])[rows]
+        if np.isfinite(x).sum() >= _PRODUCT_MIN_ROWS and np.nanstd(x) > 0:
+            names.append(c.name)
+            values.append(x)
+        if len(names) == _SUM_COLUMNS:
+            break
+    found, seen = [], set()
+    if not values:
+        return [], False
+    # every second column against one first column at once: the correlation of the target less
+    # the first with each, on the rows where the three are known (empty values weigh nothing)
+    held = np.isfinite(np.column_stack(values))
+    filled = np.where(held, np.column_stack(values), 0.0)
+    for i, a in enumerate(values):
+        if clock() - start > budget:
+            return [], True
+        rest = np.where(np.isfinite(a), y - a, 0.0)
+        w = held * np.isfinite(a)[:, None]  # rows where the first and each second are known
+        n = w.sum(axis=0)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            mean_r, mean_b = (w * rest[:, None]).sum(0) / n, (w * filled).sum(0) / n
+            cov = (w * rest[:, None] * filled).sum(0) / n - mean_r * mean_b
+            var_r = (w * rest[:, None] ** 2).sum(0) / n - mean_r**2
+            var_b = (w * filled**2).sum(0) / n - mean_b**2
+            links = cov / np.sqrt(var_r * var_b)
+        for j in np.flatnonzero((np.abs(links) > _SUM_LINK) & (n >= _PRODUCT_MIN_ROWS)):
+            if j == i:
+                continue
+            b = values[j]
+            both = np.isfinite(a) & np.isfinite(b)
+            rest_j, second = y[both] - a[both], b[both]
+            if not (rest_j.std() > 0 and second.std() > 0):
+                continue
+            link = np.corrcoef(rest_j, second)[0, 1]  # exactly, on these rows
+            if not abs(link) > _SUM_LINK:
+                continue
+            op = "+" if link > 0 else "-"
+            key = (op, frozenset((names[i], names[j]))) if op == "+" else (op, names[i], names[j])
+            if key in seen:
+                continue
+            # on the target's scale, with room for the rounding of the three values as recorded
+            rounding = max(_step(y[both]), _step(a[both]), _step(second))
+            tolerance = _SUM_TOLERANCE * float(y[both].std()) + 1.5 * rounding
+            share = close(rest_j - second if op == "+" else rest_j + second, tolerance)
+            if share < _SUM_SHARE:
+                continue
+            if max(close(v, tolerance) for v in (y[both], rest_j, y[both] - second)) > (
+                _PRODUCT_NARROW
+            ):
+                continue
+            combinations = pd.DataFrame({"a": a[both], "b": second}).drop_duplicates()
+            if len(combinations) >= _PRODUCT_MIN_ROWS:
+                seen.add(key)
+                found.append(ProductTarget(names[i], names[j], op, share, int(both.sum())))
+    found.sort(key=lambda f: -f.share)
+    return found[:_PRODUCT_MAX], False
+
+
 def leak_check(
     df: pd.DataFrame,
     columns: list[ColumnProfile],
@@ -976,8 +1092,8 @@ def leak_check(
     target (no score below ``min_rows``), and ``flag_scores`` picks the suspects. Columns are
     scored in profile order until ``time_budget`` seconds have passed; ``partial`` is then
     true. Each column is listed at most once, with its first reason. With ``derived`` the
-    result also holds what ``derived_target``, ``paired_target`` and ``product_target`` find (a
-    training run does not look)."""
+    result also holds what ``derived_target``, ``paired_target``, ``product_target`` and
+    ``sum_target`` find (a training run does not look)."""
     start = clock()
     suspects = _value_suspects(df, columns, target)
     listed = {s.column for s in suspects}
@@ -1006,6 +1122,8 @@ def leak_check(
     found, cut = derived_target(df, columns, target) if derived else (None, False)
     paired, paired_cut = paired_target(df, columns, target) if derived else (None, False)
     products, products_cut = product_target(df, columns, target) if derived else ([], False)
+    sums, sums_cut = sum_target(df, columns, target) if derived else ([], False)
+    products, products_cut = products + sums, products_cut or sums_cut
     return LeakCheck(suspects, partial, found, cut, paired, paired_cut, products, products_cut)
 
 

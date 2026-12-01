@@ -4656,6 +4656,47 @@ def test_a_target_that_two_number_columns_multiply_to_is_warned_about_and_nothin
     assert "leak_ratio" in codes(result)  # translated in both languages
 
 
+def test_a_target_that_two_number_columns_add_up_to_or_differ_by_is_warned_about(env):
+    rng = np.random.default_rng(0)
+    n = 3000
+    wells = np.repeat(np.arange(60), n // 60)
+    depth = 11_000 + wells * 37.0 + rng.normal(0, 400, n)  # a level that varies widely
+    known = depth - rng.normal(0, 8, n)  # the level known earlier, close to it
+    frame = pd.DataFrame(
+        {
+            "depth": depth.round(2),
+            "known": known.round(2),
+            "dz": rng.normal(0, 30, n),
+            "change": (depth - known).round(2),  # the target: a change since a known value
+        }
+    )
+    ds = ingest.ingest_batches(
+        env.storage, env.conn, env.project.id, "changes", DatasetType.TRAIN, [frame]
+    )
+    result = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "change"})
+    warning = next(w for w in result["warnings"] if w["code"] == "leak_difference")
+    assert (warning["params"]["first"], warning["params"]["second"]) == ("depth", "known")
+    assert "minus" in warning["message"] and "ignored_columns" in warning["message"]
+    assert "leak_difference" in codes(result)  # translated in both languages
+    assert result["config"]["ignored_columns"] == []
+    parts = pd.DataFrame(
+        {"men": rng.integers(100, 5000, n), "women": rng.integers(100, 5000, n)}
+    ).assign(other=rng.normal(size=n))
+    total = parts.assign(people=parts.men + parts.women)
+    ds = ingest.ingest_batches(
+        env.storage, env.conn, env.project.id, "totals", DatasetType.TRAIN, [total]
+    )
+    result = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "people"})
+    warning = next(w for w in result["warnings"] if w["code"] == "leak_sum")
+    assert {warning["params"]["first"], warning["params"]["second"]} == {"men", "women"}
+    noisy = parts.assign(people=parts.men + parts.women + rng.normal(0, 300, n))
+    ds = ingest.ingest_batches(
+        env.storage, env.conn, env.project.id, "noisy", DatasetType.TRAIN, [noisy]
+    )
+    result = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "people"})
+    assert "leak_sum" not in codes(result) and "leak_difference" not in codes(result)
+
+
 def test_no_pair_warning_for_a_target_that_the_columns_do_not_give(env):
     frame = _decisions_table().assign(match=np.random.default_rng(1).integers(0, 2, 3000))
     ds = ingest.ingest_batches(

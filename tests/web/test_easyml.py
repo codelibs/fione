@@ -860,10 +860,15 @@ def test_the_derived_target_note_goes_when_its_columns_are_unchecked():
     found.profile.products = [
         ProductTarget("unit_price", "area", "*", 0.95, 1500),
         ProductTarget("mass", "volume", "/", 0.97, 1200),
+        ProductTarget("men", "women", "+", 1.0, 3000),
+        ProductTarget("reading", "previous", "-", 1.0, 3000),
     ]
     assert "analysis.warn.leak_product" in codes({"unit_price", "area"})
     assert "analysis.warn.leak_product" not in codes({"area"})  # unchecking one breaks the product
     assert "analysis.warn.leak_ratio" in codes({"mass", "volume"})
+    assert "analysis.warn.leak_sum" in codes({"men", "women"})
+    assert "analysis.warn.leak_difference" in codes({"reading", "previous"})
+    assert "analysis.warn.leak_difference" not in codes({"reading"})
 
 
 def test_the_pro_form_run_time_follows_the_size_of_the_data(owner, monkeypatch):

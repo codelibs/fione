@@ -1749,6 +1749,48 @@ def test_a_target_that_is_the_ratio_of_two_number_columns_is_named():
     assert (found.first, found.second, found.op) == ("mass", "volume", "/")
 
 
+def _sums(df, target, **kwargs):
+    columns = [profile_module._profile_column(c, df[c]) for c in df.columns]
+    return profile_module.sum_target(df, columns, target, **kwargs)
+
+
+def test_a_target_that_two_number_columns_add_up_to_or_differ_by_is_named():
+    rng = np.random.default_rng(0)
+    n = 3000
+    start = 1.7e9 + rng.integers(0, 365 * 86400, n)  # epoch seconds over a year
+    duration = rng.integers(60, 7200, n)
+    df = pd.DataFrame({"start": start, "end": start + duration, "duration": duration})
+    (found,), cut = _sums(df.assign(x=rng.normal(size=n)), "duration")
+    assert not cut and (found.first, found.second, found.op) == ("end", "start", "-")
+    meter = np.cumsum(rng.integers(0, 500, n)).astype(float)  # a cumulative reading
+    readings = pd.DataFrame({"reading": meter, "previous": np.r_[0.0, meter[:-1]]})
+    (found,), _ = _sums(readings.assign(use=readings.reading - readings.previous), "use")
+    assert (found.first, found.second, found.op) == ("reading", "previous", "-")
+    group = np.repeat(np.arange(60), n // 60)  # a level known once per group, a change from it
+    base = 11_000 + group * 37.0 + rng.normal(0, 400, 60)[group]
+    level = base + rng.normal(0, 30, n)
+    wells = pd.DataFrame({"level": level.round(2), "base": base.round(2)})
+    (found,), _ = _sums(wells.assign(change=(level - base).round(2)), "change")
+    assert (found.first, found.second, found.op) == ("level", "base", "-")
+    parts = pd.DataFrame({"men": rng.integers(100, 5000, n), "women": rng.integers(100, 5000, n)})
+    (found,), _ = _sums(parts.assign(people=parts.men + parts.women), "people")
+    assert found.op == "+" and {found.first, found.second} == {"men", "women"}
+
+
+def test_no_sum_for_two_alike_columns_noise_or_a_search_out_of_time():
+    rng = np.random.default_rng(1)
+    n = 3000
+    big = rng.normal(1e6, 1e4, n)  # two nearly equal large columns, a small unrelated target
+    decoy = pd.DataFrame({"a": big, "b": big + rng.normal(0, 1e-3, n), "y": rng.normal(0, 1, n)})
+    assert _sums(decoy, "y") == ([], False)
+    parts = pd.DataFrame({"men": rng.integers(100, 5000, n), "women": rng.integers(100, 5000, n)})
+    noisy = parts.assign(people=parts.men + parts.women + rng.normal(0, 300, n))
+    assert _sums(noisy, "people") == ([], False)
+    exact = parts.assign(people=parts.men + parts.women)
+    ticks = iter(range(0, 1000, 5))
+    assert _sums(exact, "people", clock=lambda: next(ticks)) == ([], True)
+
+
 def test_no_product_for_loose_numbers_a_narrow_target_few_combinations_or_one_column_alone():
     df = _sales(priced=0.0)  # nowhere the product
     assert _products(df) == ([], False)
