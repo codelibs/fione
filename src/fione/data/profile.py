@@ -76,6 +76,10 @@ _DETERMINES_MIN_SINGLES = 2
 # one class by chance covered at most 4.8% of its class over the local tables, a field filled in
 # after the outcome 28% and more.
 _ONE_CLASS_SHARE = 0.10
+# ... and the other classes must be absent from those rows beyond chance: if the other classes are
+# a share q of the rows, n rows hold none of them with probability (1 - q) ** n; above this, the
+# rows of a column filled on a tenth of a table whose rare class is 0.6% would count (0.3%)
+_ONE_CLASS_CHANCE = 1e-4
 _SCORE_BINS = 64
 _SCORE_SMOOTHING = 10.0
 _SCORE_MARGIN = 0.10
@@ -444,6 +448,9 @@ def _one_class_share(s: pd.Series, t: pd.Series) -> float | None:
         return None
     if t[placeholder.to_numpy()].nunique() < 2:
         return None
+    # rows that miss the other classes only by chance: of a rare class, many rows hold none
+    if (1 - (t != others.iloc[0]).mean()) ** len(others) > _ONE_CLASS_CHANCE:
+        return None
     share = len(others) / int((t == others.iloc[0]).sum())
     # all the rows of the class: the column tells that class from the rest, which the score on
     # the column alone finds and measures
@@ -457,8 +464,14 @@ def _leak_reason(
     if not paired.any():
         return None
     sp, tp = s[paired], t[paired]
-    # a column that has a value on a few rows only is not a copy of the target on those
-    if paired.sum() >= min(_LEAK_MIN_ROWS, int(t.notna().sum())) and _same_values(sp, tp):
+    # a column that has a value on a few rows only is not a copy of the target on those, nor one
+    # whose rows all hold one target value: a constant there equals the target by chance (a
+    # sparse column of zeros where the rare class is absent from the sample)
+    if (
+        paired.sum() >= min(_LEAK_MIN_ROWS, int(t.notna().sum()))
+        and tp.nunique() >= 2
+        and _same_values(sp, tp)
+    ):
         return IDENTICAL, 1.0
     if t_float is not None and _is_plain_numeric(s.dtype):
         x, y = _as_float(sp), t_float[paired]
@@ -511,7 +524,11 @@ def exact_suspects(
         if not paired.any():
             continue
         sp, tp = s[paired], t[paired]
-        if paired.sum() >= min(_LEAK_MIN_ROWS, int(t.notna().sum())) and _same_values(sp, tp):
+        if (
+            paired.sum() >= min(_LEAK_MIN_ROWS, int(t.notna().sum()))
+            and tp.nunique() >= 2
+            and _same_values(sp, tp)
+        ):
             suspects.append(LeakSuspect(col.name, IDENTICAL, 1.0))
         elif _determines(col, s, sp, tp):
             suspects.append(LeakSuspect(col.name, DETERMINES, 1.0))
