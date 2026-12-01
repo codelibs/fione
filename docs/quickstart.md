@@ -502,6 +502,12 @@ An expression is built from:
   which gives the number of such flags that are set, or `rowmax("p_*")`, the largest class
   probability of a prediction. `rowsum` of nothing but empty values is 0, `rowmean`, `rowmax` and
   `rowmin` are empty, and `rowcount` is the number of values that are not empty.
+- `listmean`, `listmin`, `listmax`, `liststd` and `listquantile(column, q)` (q from 0 to 1) of the
+  numbers in each value of a column of JSON lists (`[1.5, 2, 3]`, or lists of lists, whose numbers
+  all count; a `null` is left out): a list column holds one value per row, such as the pixels of
+  an image or the readings of a signal, and these give the row its own figures, such as
+  `listquantile(pixels, 0.9)` or `listmax(pixels) - listmean(pixels)`. A missing value, one that is
+  no list of numbers, or an empty list gives an empty result.
 
 A result that is infinite is empty: a division by zero (`a / 0`), `log(0)` or an overflow; the job
 reports how many rows had one, and an infinite value in a column counts as empty without a report.

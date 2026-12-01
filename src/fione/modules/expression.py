@@ -9,6 +9,7 @@ with ``*`` is matched by plain string comparison, never by a regular expression.
 """
 
 import ast
+import json
 import unicodedata
 
 import numpy as np
@@ -55,6 +56,9 @@ _TWO_FUNCTIONS = {
     "atan2": np.arctan2,
 }
 _ROW_FUNCTIONS = ("rowsum", "rowmean", "rowcount", "rowmax", "rowmin")
+# Statistics of the numbers in each value of a column of JSON lists (``[1.5, 2, 3]``, or lists of
+# lists, whose numbers all count); a null in a list is a missing number, left out.
+_LIST_FUNCTIONS = ("listmean", "listmin", "listmax", "liststd", "listquantile")
 FUNCTIONS = (
     *_UNARY_FUNCTIONS,
     *_TWO_FUNCTIONS,
@@ -65,10 +69,32 @@ FUNCTIONS = (
     "clip",
     "days",
     "number",
+    *_LIST_FUNCTIONS,
 )
 # The first number in a text: an optional sign, digits and an optional decimal part (or a decimal
 # part alone). A comma ends it, so thousands separators are not read ("1,200" is 1).
 _NUMBER_IN_TEXT = r"([-+]?(?:\d+(?:\.\d*)?|\.\d+))"
+
+
+def _numbers(value) -> np.ndarray:
+    """The numbers of a JSON list (of lists) as text, without the nulls; none for a missing value or
+    one that is no such list."""
+    if not isinstance(value, str):
+        return np.empty(0)
+    try:
+        parsed = json.loads(value)
+    except (ValueError, RecursionError):
+        return np.empty(0)
+    found: list[float] = []
+    stack = [parsed]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, (int, float)) and not isinstance(item, bool):
+            found.append(float(item))
+    numbers = np.array(found, dtype=float)
+    return numbers[np.isfinite(numbers)]
 
 
 def _glob(pattern: str):
@@ -272,6 +298,8 @@ class _Evaluator:
             return self.days(args)
         if name == "number":
             return self.number_in_text(args)
+        if name in _LIST_FUNCTIONS:
+            return self.list_statistic(name, args)
         if name in _ROW_FUNCTIONS:
             return self.row_function(name, args, depth)
         count = {"where": 3, "clip": 3, "isnull": 1}.get(name, 2 if name in _TWO_FUNCTIONS else 1)
@@ -306,7 +334,9 @@ class _Evaluator:
                     f' col("{arg.id}")'
                 )
             return label
-        example = "days(ordered)" if function == "days" else f"{function}(code)"
+        example = {"days": "days(ordered)", "number": "number(code)"}.get(
+            function, f"{function}(values)"
+        )
         raise ModuleError(
             f'{function}() takes a column name, such as {example} or {function}(col("a b"))'
         )
@@ -324,6 +354,40 @@ class _Evaluator:
             raise ModuleError(f"column '{label}' holds {kind} values, not text or numbers")
         found = series.astype("string").str.extract(_NUMBER_IN_TEXT, expand=False)
         return pd.to_numeric(found, errors="coerce").to_numpy(dtype="float64", na_value=np.nan)
+
+    def list_statistic(self, function: str, args: list) -> np.ndarray:
+        """``function`` of the numbers in each value of a column of JSON lists: their mean, least,
+        most, standard deviation (of the numbers themselves) or, for ``listquantile(column, q)``,
+        the quantile ``q`` (0 to 1); empty for a missing value, one that is no list of numbers, or
+        a list without numbers."""
+        q = None
+        if function == "listquantile":
+            if len(args) != 2 or not (
+                isinstance(args[1], ast.Constant)
+                and isinstance(args[1].value, (int, float))
+                and not isinstance(args[1].value, bool)
+                and 0 <= args[1].value <= 1
+            ):
+                raise ModuleError("listquantile() takes a column and a number from 0 to 1")
+            q, args = float(args[1].value), args[:1]
+        label = self.column_arg(function, args)
+        series = self.df[label]
+        if not (pd.api.types.is_string_dtype(series) or pd.api.types.is_object_dtype(series)):
+            raise ModuleError(f"column '{label}' holds {series.dtype} values, not lists")
+        reduce = {
+            "listmean": np.mean,
+            "listmin": np.min,
+            "listmax": np.max,
+            "liststd": np.std,
+            "listquantile": lambda a: np.quantile(a, q),
+        }[function]
+        # one row's numbers at a time: a column of long lists is not held as numbers all at once
+        out = np.full(self.rows, np.nan)
+        for i, value in enumerate(series):
+            numbers = _numbers(value)
+            if len(numbers):
+                out[i] = reduce(numbers)
+        return out
 
     def days(self, args: list) -> np.ndarray:
         """The days since 1970-01-01 of the column named by the argument, with the time of day
