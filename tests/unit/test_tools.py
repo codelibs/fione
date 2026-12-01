@@ -896,6 +896,95 @@ def test_propose_names_the_columns_the_test_data_lacks(env):
 
 
 @pytest.mark.parametrize(
+    ("test_columns", "joined", "compared"),
+    [
+        (["member"], True, True),  # the rows to predict by their id; the rest from the join
+        (["member"], False, False),  # not joined yet: its columns may still come
+        (["member", "label"], True, False),  # the column to predict: a list of answers
+        (["member", "shop"], True, False),  # a column of its own: another table
+    ],
+)
+def test_propose_compares_test_data_that_gives_only_the_key(env, test_columns, joined, compared):
+    # The rows to predict are given by their id alone; every other column comes from a table
+    # joined to the train and the test data alike. A column only the train file has is left out.
+    rng = np.random.default_rng(0)
+    ids = rng.permutation(10**6)[:60]
+    members = pd.DataFrame(
+        {"member": ids, "Age": rng.normal(size=60), "label": rng.normal(size=60)}
+    )
+    times = rng.integers(1, 4, 60)
+    visits = pd.DataFrame(
+        {"member": np.repeat(ids, times), "city": rng.choice(["a", "b"], times.sum())}
+    )
+    summary = visits.groupby("member").agg(rows=("city", "size"), city_nunique=("city", "nunique"))
+    test = pd.DataFrame({"member": ids[:5], "label": 0.0, "shop": "s"})[test_columns]
+    frames = [
+        ("members", DatasetType.TRAIN, members),
+        ("visits", DatasetType.TRAIN, visits),
+        ("joined", DatasetType.TRAIN, members.merge(summary, on="member")),
+        ("test", DatasetType.TEST, test),
+    ]
+    made = {
+        name: ingest.ingest_batches(env.storage, env.conn, env.project.id, name, kind, [frame])
+        for name, kind, frame in frames
+    }
+    params = {"other_dataset_id": made["visits"].id, "key": "member", "summarize": True}
+    if joined:
+        _finish_module(env, "join", made["members"].id, params, made["joined"].id)
+    try:
+        result = call(
+            env, "propose_training_config", {"dataset_id": made["joined"].id, "target": "label"}
+        )
+    finally:
+        for dataset in made.values():
+            projects.delete_dataset(env.conn, env.storage, dataset.id)
+    reasons = {s["column"]: s["code"] for s in result["ignored_suggestions"]}
+    if compared:
+        assert reasons == {"member": "id", "Age": "not_in_test"}
+        (warning,) = [w for w in result["warnings"] if w["code"].startswith("joined_columns")]
+        assert warning["params"]["columns"] == "rows, city_nunique"
+    else:
+        assert reasons == {"member": "id"}
+        assert not [w for w in result["warnings"] if "not_in_test" in w["code"]]
+
+
+def test_a_test_dataset_of_ids_leaves_out_a_column_calc_added_after_the_join(env):
+    # Known limit: a column a Calc job added to the joined data is no join's, so a test dataset
+    # of ids leaves it out, as a test dataset of some of the columns already did
+    rng = np.random.default_rng(0)
+    ids = rng.permutation(10**6)[:60]
+    members = pd.DataFrame({"member": ids, "label": rng.normal(size=60)})
+    times = rng.integers(1, 4, 60)
+    visits = pd.DataFrame({"member": np.repeat(ids, times), "x": rng.normal(size=times.sum())})
+    joined = members.merge(visits.groupby("member").agg(x_mean=("x", "mean")), on="member")
+    frames = [
+        ("members", DatasetType.TRAIN, members),
+        ("visits", DatasetType.TRAIN, visits),
+        ("joined", DatasetType.TRAIN, joined),
+        ("calc", DatasetType.TRAIN, joined.assign(x2=joined.x_mean * 2)),
+        ("test", DatasetType.TEST, pd.DataFrame({"member": ids[:5]})),
+    ]
+    made = {
+        name: ingest.ingest_batches(env.storage, env.conn, env.project.id, name, kind, [frame])
+        for name, kind, frame in frames
+    }
+    params = {"other_dataset_id": made["visits"].id, "key": "member", "summarize": True}
+    _finish_module(env, "join", made["members"].id, params, made["joined"].id)
+    calc = {"name": "x2", "expression": 'col("x_mean") * 2'}
+    _finish_module(env, "calc", made["joined"].id, calc, made["calc"].id)
+    try:
+        result = call(
+            env, "propose_training_config", {"dataset_id": made["calc"].id, "target": "label"}
+        )
+    finally:
+        for dataset in made.values():
+            projects.delete_dataset(env.conn, env.storage, dataset.id)
+    reasons = {s["column"]: s["code"] for s in result["ignored_suggestions"]}
+    assert reasons == {"member": "id", "x2": "not_in_test"}
+    assert "x_mean" not in result["config"]["ignored_columns"]
+
+
+@pytest.mark.parametrize(
     "later",
     [
         [],
@@ -4843,6 +4932,26 @@ def test_a_target_that_may_be_computed_from_columns_is_warned_about_and_nothing_
     assert "leak_derived_pair" in codes(result)  # translated in both languages
     assert result["config"]["ignored_columns"] == []
     assert result["ignored_suggestions"] == []
+
+
+def test_the_columns_the_test_data_lacks_are_left_out_also_with_a_derived_target(env):
+    table = _revenue_table()
+    made = [
+        ingest.ingest_batches(env.storage, env.conn, env.project.id, name, kind, [frame])
+        for name, kind, frame in (
+            ("revenue", DatasetType.TRAIN, table),
+            ("later", DatasetType.TEST, table.drop(columns=["revenue", "noise"]).head(50)),
+        )
+    ]
+    try:
+        result = call(
+            env, "propose_training_config", {"dataset_id": made[0].id, "target": "revenue"}
+        )
+    finally:
+        for dataset in made:
+            projects.delete_dataset(env.conn, env.storage, dataset.id)
+    assert "leak_derived_pair" in codes(result)
+    assert result["config"]["ignored_columns"] == ["noise"]
 
 
 def _decisions_table(n=3000, seed=0):
