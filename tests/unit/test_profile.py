@@ -1061,10 +1061,35 @@ def test_too_few_non_null_values_are_not_datetime():
             "2021年9月9日",
         ],
         ["2023-01", "2023-02", "2023-03", "2023-04", "2023-05", "2023-06"],
+        [  # SAS's datetime: the date and its time joined by a colon
+            "29JAN14:00:00:00",
+            "04SEP12:00:00:00",
+            "01FEB14:21:16:00",
+            "18SEP12:00:00:00",
+            "26JAN12:00:00:00",
+            "08NOV11:02:00:00",
+        ],
+        [
+            "29JAN2014:21:16",
+            "04SEP2012:08:05",
+            "01FEB2014:00:00",
+            "18SEP2012:12:30",
+            "26JAN2012:06:00",
+            "08NOV2011:23:59",
+        ],
     ],
 )
 def test_date_strings_are_datetime_across_formats(values):
     assert _kind(pd.Series(values * 5)) == "datetime"
+
+
+def test_a_date_joined_to_its_time_by_a_colon_reads_as_that_moment_and_nothing_else_does():
+    read = parse_datetimes(pd.Series(["29JAN14:21:16:00", "04sep2012:08:05", None]))
+    assert read.tolist()[:2] == [pd.Timestamp("2014-01-29 21:16"), pd.Timestamp("2012-09-04 08:05")]
+    assert pd.isna(read.iloc[2])
+    # codes that look a little like it stay what they are
+    others = pd.Series(["AB12:00:00", "29JAN14:", "29JAN14:99", "2014-01-29:10:00"] * 10)
+    assert _kind(others) != "datetime"
 
 
 def test_date_detection_samples_beyond_the_head_of_a_sorted_column():
