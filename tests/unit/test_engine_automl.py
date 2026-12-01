@@ -2057,6 +2057,9 @@ def test_a_date_column_without_a_time_column_is_pointed_out_once_and_not_with_on
     events = []  # a group column does not stand in for the order: the hint stays
     _fit(df.assign(user=df["day"] % 40), events, cv_group_column="user", **options)
     assert len([e for e in events if e.data.get("kind") == "time_hint"]) == 1
+    events = []  # the dates as the group column: the validation holds out whole dates already
+    _fit(df.assign(when=df["when"].str[:7]), events, cv_group_column="when", **options)
+    assert not [e for e in events if e.data.get("kind") == "time_hint"]
 
 
 def _walk(n=400, seed=0):

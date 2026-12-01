@@ -1048,6 +1048,7 @@ TEST_SEEN_SHARE = 0.9
 # ... and at most this share of the rows of every test dataset has a value the train rows hold: the
 # test rows are about other values, which a validation that holds out whole values mimics.
 TEST_UNSEEN_SHARE = 0.1
+TEST_BETWEEN_SHARE = 0.1  # of test rows dated within the training span: other days between
 
 
 # The dates of the test data are all after the training ones when at least this share of them is
@@ -1088,6 +1089,40 @@ def test_dates_later(
         if len(dates):
             shares.append(float((dates > last).mean()))
     return bool(shares) and all(share >= TEST_LATER_SHARE for share in shares)
+
+
+def test_dates_between(
+    storage,
+    conn,
+    dataset: Dataset,
+    column: str,
+    known: pd.Series,
+    dayfirst: bool | None = None,
+    sample_rows: int = _SAMPLE_ROWS,
+) -> bool:
+    """Whether every test dataset of the project that holds ``column`` has, in a sample of
+    ``sample_rows`` of its rows, at most ``TEST_UNSEEN_SHARE`` of them on a date of ``known`` (the
+    dates of the training rows) and at least ``TEST_BETWEEN_SHARE`` dated from the first to the
+    last of them, and at least one test dataset holds it: the rows to predict are of other dates
+    between the training ones. The dates are compared as read (``dayfirst``), in UTC, so a date
+    written in another form is the same date."""
+    if dataset.type != DatasetType.TRAIN:
+        return False
+    known = _utc_naive(known.dropna())
+    first, last, seen = known.min(), known.max(), set(known.unique())
+    shares = []
+    for other in projects.list_datasets(conn, dataset.project_id):
+        if other.type != DatasetType.TEST or column not in {name for name, _ in other.schema}:
+            continue
+        values = ingest.read_dataset_runs(storage, other, sample_rows, [column])[column]
+        dates = _utc_naive(parse_datetimes(values, dayfirst).dropna())
+        if len(dates):
+            shares.append(
+                (float(dates.isin(seen).mean()), float(dates.between(first, last).mean()))
+            )
+    return bool(shares) and all(
+        same <= TEST_UNSEEN_SHARE and between >= TEST_BETWEEN_SHARE for same, between in shares
+    )
 
 
 def test_seen_shares(
@@ -1267,6 +1302,34 @@ def new_values_column(
         if other_values_in_test(storage, conn, dataset, col.name, sample_rows):
             return col
     return None
+
+
+def _date_group_for_test(
+    ctx: ToolContext, dataset: Dataset, profile: DatasetProfile, target: str, rows: int
+) -> str | None:
+    """The date column (``date_time_column``) that repeats its dates over rows as a group column
+    does (``REPEATED_ID_GROUPS`` or more dates, ``REPEATED_ID_MIN_ROWS`` rows each on average)
+    and whose dates the rows of every test dataset of the project that holds it mostly lack,
+    though many fall within the span of the training dates (``test_dates_between``): the test
+    rows are of other days between those of the training rows. Else None; at once when the
+    project has no test data."""
+    if dataset.type != DatasetType.TRAIN or not any(
+        other.type == DatasetType.TEST
+        for other in projects.list_datasets(ctx.conn, dataset.project_id)
+    ):
+        return None
+    date = date_time_column(ctx, dataset, profile, target)
+    if not date:
+        return None
+    column, dates = date
+    if dates.nunique() < REPEATED_ID_GROUPS or len(dates) < REPEATED_ID_MIN_ROWS * dates.nunique():
+        return None
+    raw = ingest.read_dataset(ctx.storage, dataset, [column])[column]
+    first = None if pd.api.types.is_datetime64_any_dtype(raw) else is_day_first(raw)
+    known = parse_datetimes(raw, first)  # as the test dates are read
+    if not test_dates_between(ctx.storage, ctx.conn, dataset, column, known, first, rows):
+        return None
+    return column
 
 
 # Rows whose value of a column repeats and nearly always comes with one answer may be copies of one
@@ -2649,6 +2712,26 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
             )
         )
     elif (
+        time_arg is None
+        and time_index is None
+        and (dated := _date_group_for_test(ctx, dataset, profile, target, rows)) is not None
+    ):
+        # the test rows are of other days between those of the training rows: whole days held out,
+        # as the test is (a test after them is time_column's)
+        column = clean_text(dated)
+        overrides["cv_group_column"] = dated
+        warnings.append(
+            _warning(
+                "group_column_dates_for_test",
+                f"almost no row of the test data of this project has a date of column '{column}' "
+                "that the training rows hold, though many fall within their span: the rows to "
+                "predict are of other days, between those of the training rows. It is "
+                "proposed as group_column, so the validation holds out whole days as the test "
+                "does; it stays an input. Leave group_column empty to validate on shuffled rows",
+                column=column,
+            )
+        )
+    elif (
         task == "classification"
         and (tied := tied_values_column(ctx.storage, ctx.conn, dataset, profile, target, rows))
         is not None
@@ -2685,6 +2768,7 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
                 "group_column_for_test",
                 "group_column_not_in_test",
                 "group_column_new_values",
+                "group_column_dates_for_test",
             )
             warnings[:] = [w for w in warnings if w["code"] not in set_codes]
         if share > GROUP_CLASS_SHARE:  # removing them would remove most of the table
@@ -2777,7 +2861,7 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
                     column=column,
                 )
             )
-        else:
+        elif overrides.get("cv_group_column") != date[0]:  # else said as the group's warning
             warnings.append(
                 _warning(
                     "time_hint",
@@ -2790,6 +2874,7 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
             )
     if (
         panel_date is not None
+        and overrides.get("cv_group_column") != panel_date[0]  # whole dates are held out
         and time_index is None
         and time_arg is None
         and not repeated
@@ -2813,7 +2898,11 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
     # dates are left to the time checks, and a group column of other values in the test data to
     # its own warning
     elsewhere = {time_arg, time_index.name if time_index else None}
-    if any(w["code"] in ("group_column_for_test", "group_column_new_values") for w in warnings):
+    if any(
+        w["code"]
+        in ("group_column_for_test", "group_column_new_values", "group_column_dates_for_test")
+        for w in warnings
+    ):
         elsewhere.add(overrides["cv_group_column"])
     kept = [n for n in features if n not in set(ignored) and n not in elsewhere]
     new_groups = any(

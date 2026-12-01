@@ -2718,6 +2718,74 @@ def _dated_last_day(env):
         projects.delete_dataset(env.conn, env.storage, ds.id)
 
 
+def _even_days(label=None):
+    """Training rows on 200 even days from 2020-01-01, 10 rows each (``label``: the labels, else
+    from a number column), and those days."""
+    rng = np.random.default_rng(0)
+    days = pd.to_datetime("2020-01-01") + pd.to_timedelta(np.arange(0, 400, 2), unit="D")
+    train = pd.DataFrame(
+        {
+            "when": np.repeat(days, 10),
+            "shop": np.tile(np.arange(10), 200),
+            "x": rng.normal(size=2_000),
+        }
+    )
+    train["label"] = (
+        (train.x + rng.normal(size=len(train)) > 0).astype(int) if label is None else label
+    )
+    return train, days
+
+
+def test_propose_groups_by_the_date_when_the_test_days_are_others_between_the_training_ones(env):
+    # test rows on the odd days between the training ones (as yearly surveys of alternate years):
+    # no test day is a training day, and they fall within the training span
+    train, days = _even_days()
+    odd = pd.DataFrame({"when": np.repeat(days + pd.Timedelta(days=1), 3), "x": 0.0})
+    result = _propose_with_datasets(env, train, [odd])
+    found = codes(result)
+    assert "group_column_dates_for_test" in found
+    assert "time_hint" not in found and "series_key" not in found  # both would ask for time_column
+    assert result["config"]["cv_group_column"] == "when"
+    assert "when" not in result["config"]["ignored_columns"]  # it stays an input
+    # the training days themselves, also written in another form: shuffled validation fits, and
+    # the hints are as before
+    for when in (np.repeat(days, 3), np.repeat(days.strftime("%Y/%m/%d"), 3)):
+        same = _propose_with_datasets(env, train, [odd.assign(when=when)])
+        assert "group_column_dates_for_test" not in codes(same)
+        assert "time_hint" in codes(same) and "series_key" in codes(same)
+        assert same["config"]["cv_group_column"] is None
+
+
+@pytest.mark.parametrize("shift", ["before", "seconds"])
+def test_no_date_group_for_a_test_outside_the_span_or_dates_that_do_not_repeat(env, shift):
+    train, days = _even_days()
+    if shift == "before":  # other days, all before the training ones
+        test = pd.DataFrame({"when": days - pd.Timedelta(days=500), "x": 0.0})
+    else:  # times to the second, one per row, split at random: no time repeats in either
+        rng = np.random.default_rng(1)
+        seconds = pd.to_datetime("2020-01-01") + pd.to_timedelta(
+            rng.permutation(400 * 86_400)[:2_600], unit="s"
+        )
+        train = train.assign(when=seconds[:2_000])
+        test = pd.DataFrame({"when": seconds[2_000:], "x": 0.0})
+    result = _propose_with_datasets(env, train, [test])
+    assert "group_column_dates_for_test" not in codes(result)
+    assert result["config"]["cv_group_column"] is None
+
+
+def test_date_group_gives_way_to_a_class_on_a_single_day(env):
+    # a class seen on one day only: the proposal leaves the group out (training would refuse
+    # it), names the class, and the time hint is back
+    label = np.where(np.arange(2_000) < 3, "rare", np.where(np.arange(2_000) % 2, "a", "b"))
+    train, days = _even_days(label)
+    odd = pd.DataFrame({"when": np.repeat(days + pd.Timedelta(days=1), 3), "x": 0.0})
+    result = _propose_with_datasets(env, train, [odd])
+    found = codes(result)
+    assert result["config"]["cv_group_column"] is None
+    assert "group_column_dates_for_test" not in found and "time_hint" in found
+    assert "group_one_value_class" in found
+
+
 def test_propose_keeps_the_hint_without_a_test_dataset_and_leaves_a_given_column_alone(env):
     assert "time_hint" in codes(_propose_dated_with_test(env, None))
     given = _propose_dated_with_test(env, _days_after("2021-06-01"), time_column="when")
