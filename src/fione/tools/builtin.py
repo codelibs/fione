@@ -1982,6 +1982,15 @@ def _event_column(ctx, dataset, names, target, found, asked) -> str | None:
     return event
 
 
+# the warning of a target that two number columns compute, by its operation
+_COMPUTED_TARGETS = {
+    "*": ("leak_product", "multiplied by", "times a fixed number"),
+    "/": ("leak_ratio", "divided by", "times a fixed number"),
+    "+": ("leak_sum", "plus", "plus a fixed number"),
+    "-": ("leak_difference", "minus", "plus a fixed number"),
+}
+
+
 def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
     dataset = _dataset(ctx, args["dataset_id"])
     names = [name for name, _ in dataset.schema]
@@ -2137,12 +2146,12 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
         )
     for product in profile.products:
         first, second = clean_text(product.first), clean_text(product.second)
-        how = "multiplied by" if product.op == "*" else "divided by"
+        code, how, fixed = _COMPUTED_TARGETS[product.op]
         warnings.append(
             _warning(
-                "leak_product" if product.op == "*" else "leak_ratio",
+                code,
                 f"the target looks like the number column '{first}' {how} the number column "
-                f"'{second}' (times a fixed number) on the rows that have both. If the rows to "
+                f"'{second}' ({fixed}) on the rows that have both. If the rows to "
                 "predict will not have them, add them to ignored_columns",
                 first=first,
                 second=second,

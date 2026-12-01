@@ -53,6 +53,7 @@ from fione.projects.ingest import read_dataset, read_dataset_rows, read_dataset_
 from fione.projects.service import Dataset, DatasetNotFound, DatasetType
 from fione.schema import clean_text
 from fione.tools.builtin import (
+    _COMPUTED_TARGETS,
     _LINK_DATASETS,
     RARE_CLASS_SHARE,
     class_count,
@@ -394,7 +395,7 @@ def _warnings(dataset: Dataset, found, task: str, inputs: set[str]) -> list[tupl
         )
     for product in found.profile.products:
         if {product.first, product.second} <= inputs:
-            code = "leak_product" if product.op == "*" else "leak_ratio"
+            code = _COMPUTED_TARGETS[product.op][0]
             params = {"first": product.first, "second": product.second}
             out.append(("warning", f"analysis.warn.{code}", params))
     if found.profile.leak_partial:
