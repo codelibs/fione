@@ -988,13 +988,14 @@ def test_scoring_a_member_again_at_its_whole_share_gives_its_own_predictions(mon
     assert seen and all(np.allclose(b, a) for b, a in seen.values())
 
 
-def _rated_codes(n=3000, seed=0):
-    """A binary target whose rate follows a repeated number: the target rates of its values
-    are kept as derived features (cross-fitted, so the folds see other folds' rates)."""
+def _rated_codes(n=6000, seed=0):
+    """A binary target whose rate follows a repeated number (a decimal, so not read as codes of
+    categories): the target rates of its values are kept as derived features (ordered, so a row's
+    own target is not in its rate)."""
     rng = np.random.default_rng(seed)
-    code = rng.integers(0, 60, n)
-    df = pd.DataFrame({"code": code, "x": rng.normal(size=n), "day": np.arange(n)})
-    return df.assign(y=(rng.random(n) < rng.random(60)[code]).astype(int))
+    code = rng.integers(0, 300, n)
+    df = pd.DataFrame({"code": code + 0.5, "x": rng.normal(size=n), "day": np.arange(n)})
+    return df.assign(y=(rng.random(n) < rng.random(300)[code]).astype(int))
 
 
 @pytest.mark.parametrize("config", [{}, {"time_column": "day"}])

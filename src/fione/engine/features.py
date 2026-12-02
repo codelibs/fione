@@ -10,9 +10,11 @@ numeric columns whose whole numbers are labels
 gate below).
 ``Prep.fit`` fits the groups it is given on the training features alone, so they never see the
 target: a model can be scored on out-of-fold predictions without leaking, however many groups exist.
-The one exception is ``ValueEncoding``, which reads the target and hands the training rows values
-cross-fitted over folds (a row never sees its own target), while other rows get the rates of all
-the training rows.
+The one exception is ``ValueEncoding``, which reads the target and hands the training rows ordered
+statistics (the rate among the rows of the value that come before the row in a random order, so a
+row never sees its own target), while other rows get the rates of all the training rows. A model
+that reads the value itself as a category (CatBoost, the levels of the linear model) is not given
+the rate of that value (``Prep``): it would read the targets of the rows it is validated on.
 
 What does use the target is the choice of groups. ``select_groups`` judges each candidate
 group, in order, by what it adds to a small reference LightGBM on rows it samples: the group is
@@ -96,8 +98,10 @@ MAX_CANDIDATES = 40
 ENCODING_ROWS = 100_000  # rows the encodings of values are judged on: fewer show no gain
 ENCODING_ROWS_MAX = 300_000  # ... and more rows show more: judged on as many as the time covers
 ENCODING_MARGIN = 1.2  # of the time the repeats still to do took in the first, kept in hand
-ENCODING_FOLDS = 5  # a training row's encoding is read from the other folds
 ENCODING_SMOOTHING = 20.0  # rows' worth of the overall rate a value's own rate is pulled towards
+ENCODING_FOLDS = (
+    5  # a row's score of a model per value (``level_models``) is read from the other folds
+)
 ENCODING_MIN_LEVELS = 20  # a number needs this many distinct keys ...
 ENCODING_ROWS_PER_KEY = 5  # ... and at least this many rows per key on average to be encoded
 MAX_ENCODED_COLUMNS = 12  # numbers (the most useful by rank) whose values are encoded
@@ -983,13 +987,14 @@ class ValueEncoding(Group):
     """The rate of the target (as log-odds; the mean for a number) among the rows that share a
     number's whole part, its fraction in hundredths or its value, smoothed towards the overall
     rate, for numbers whose values repeat. The frame the group was fitted on (told by its
-    fingerprint) gets the rate of the other folds, never its own target; any other frame gets
-    the rate of all the training rows, and so does a copy or a pickle of the fitted group, which
-    do not keep the folds' values. Binary classification and regression only."""
+    fingerprint) gets the rate among the rows of the value that come before it in a random order,
+    never its own target; any other frame gets the rate of all the training rows, and so does a
+    copy or a pickle of the fitted group, which do not keep the ordered values. Binary
+    classification and regression only."""
 
     uses_target = True
     _logit = False  # class-level default: groups pickled before it existed give the rate itself
-    _oof = None  # (rows, features) of the training rows' cross-fitted values; kept by no copy
+    _oof = None  # (rows, features) of the training rows' ordered values; kept by no copy
     _seen = None  # (rows, hash of their values in order) the encodings were computed for
 
     def __init__(self, keys: list[tuple[str, str]]):
@@ -1017,9 +1022,8 @@ class ValueEncoding(Group):
     def _fit(self, X, y):
         y = np.asarray(y, dtype=float)
         self._prior = float(y.mean())
-        task = "classification" if len(np.unique(y)) == 2 else "regression"
         self._logit = set(np.unique(y)) == {0.0, 1.0}  # the rate of a class, not a two-valued mean
-        folds = make_folds(y, task, ENCODING_FOLDS, 0)
+        order = np.random.default_rng(0).permutation(len(X))
         m, prior = ENCODING_SMOOTHING, self._prior
         self._rates, self._sources, names = [], {}, []
         oof = np.empty((len(X), len(self._keys)), dtype=np.float32)
@@ -1031,13 +1035,14 @@ class ValueEncoding(Group):
             total = np.bincount(codes[known], weights=y[known], minlength=size)
             self._rates.append(pd.Series((total + prior * m) / (count + m), index=levels))
             oof[:, i] = prior
-            for _, held in folds:
-                c = codes[held]
-                ok = c >= 0
-                c = c[ok]
-                n_c = np.bincount(c, minlength=size)
-                s_c = np.bincount(c, weights=y[held][ok], minlength=size)
-                oof[held[ok], i] = (total[c] - s_c[c] + prior * m) / (count[c] - n_c[c] + m)
+            # A training row's rate is read from the rows of its value that come before it in a
+            # random order (an ordered statistic), so it never holds the row's own target, nor
+            # the sum of a fold's targets that its own is one of: a model that can tell the value
+            # apart reads that sum out of a rate taken from the other folds.
+            at = order[known[order]]
+            seen = pd.Series(y[at]).groupby(codes[at])
+            before = seen.cumsum().to_numpy() - y[at]
+            oof[at, i] = (before + prior * m) / (seen.cumcount().to_numpy() + m)
             name = f"{column}__{kind}_target"
             names.append(name)
             self._sources[name] = (column,)
@@ -1064,7 +1069,7 @@ class ValueEncoding(Group):
 
 class TextValueEncoding(ValueEncoding):
     """``ValueEncoding`` of the values of text or category columns: the rate of the target among
-    the rows that share a value, cross-fitted for the training rows, the rate of all of them for
+    the rows that share a value, ordered for the training rows, the rate of all of them for
     other rows; a value the training rows do not have (or no value) gets the overall rate."""
 
     def __init__(self, columns: list[str], judged_first: bool = False, values: int = 0):

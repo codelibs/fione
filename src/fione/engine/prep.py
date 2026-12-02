@@ -422,6 +422,12 @@ class Prep:
     _no_trend: tuple = ()  # view columns the linear view leaves out (see ``_fit_no_trend``)
     _level_at: dict = {}  # levels view column (``f3_l``) -> the input column it reads
     _native_at: dict = {}  # catboost view column (``f3``) -> frequency column it reads as text
+    # Rates of the target (``ValueEncoding``) of a column that a view reads as the value itself:
+    # the view holds a constant in their place (old: none), since a model that tells the value
+    # apart reads the targets of the rows it is validated on out of the rates. The columns stay
+    # where they are, so that the importances and contributions, which go by position, hold.
+    _rates_off_catboost: tuple = ()  # catboost view columns held constant
+    _rates_off_levels: tuple = ()  # levels view columns held constant
     codes: tuple = ()  # numeric columns also read as categories (``CodeLevels``; old: none)
     _code_shares: dict = {}  # code column -> share of the training rows with each value as text
     _code_unseen: dict = {}  # code column -> share given to a value not seen in training
@@ -582,9 +588,19 @@ class Prep:
             )
             if fitted.names
         )
+        native = {*self._native_at.values(), *self._category_at.values()}
+        levels = set(self._level_at.values())
+        off_catboost, off_levels = [], []
         for group in self.groups:
+            if group.uses_target:
+                for at, sources in enumerate(group.sources, start=len(self.feature_names)):
+                    if set(sources) <= native:
+                        off_catboost.append(f"f{at}")
+                    if set(sources) <= levels:
+                        off_levels.append(f"f{at}")
             self.feature_names += group.names
             self.sources += group.sources
+        self._rates_off_catboost, self._rates_off_levels = tuple(off_catboost), tuple(off_levels)
         check()
         base = self._base(X)
         numbers = base.drop(columns=list(self._category_at))
@@ -822,6 +838,8 @@ class Prep:
         for position, column in self._native_at.items():
             text = _whole_text(df[column]) if column in self.codes else _as_str(df[column])
             base[position] = text.fillna("__na__").astype(object)
+        for position in self._rates_off_catboost:
+            base[position] = 0.0
         return base
 
     def dense(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -907,6 +925,9 @@ class Prep:
             if self._category_at.get(c.split("_")[0]) in read and not c.endswith("_na")
         ]
         out = out.drop(columns=drop)
+        for column in out.columns:
+            if column.split("_")[0] in self._rates_off_levels:
+                out[column] = 0.0
         texts = []
         for name, column in self._level_at.items():
             values = df[column]

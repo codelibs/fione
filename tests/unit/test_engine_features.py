@@ -2077,6 +2077,33 @@ def test_value_encoding_gives_training_rows_rates_that_never_saw_their_own_targe
     assert other.iloc[0] > rates.iloc[-1]  # a new row with that value gets the rate with its label
 
 
+def test_value_encoding_gives_each_training_row_the_rate_of_the_rows_before_it_in_a_random_order():
+    rng = np.random.default_rng(3)
+    keys = np.repeat(np.arange(40), 6) * 1.5
+    y = rng.integers(0, 2, len(keys))
+    X = pd.DataFrame({"k": keys})
+    group = ValueEncoding([("k", "value")]).fit(X, y)
+    rates = group.transform(X)["k__value_target"].to_numpy()
+    order = np.random.default_rng(0).permutation(len(keys))  # the order the rates are read in
+    prior, expected, seen = y.mean(), np.empty(len(keys)), {}
+    for row in order:
+        total, count = seen.get(keys[row], (0.0, 0))
+        expected[row] = _odds(
+            (total + prior * features.ENCODING_SMOOTHING) / (count + features.ENCODING_SMOOTHING)
+        )
+        seen[keys[row]] = (total + y[row], count + 1)
+    assert rates == pytest.approx(expected, abs=1e-4)
+    # a row's rate holds no label of its own: changing it leaves the rate as it was, and moves
+    # the rates of the rows of its value that come after it
+    row = int(order[10])
+    flipped = y.copy()
+    flipped[row] = 1 - flipped[row]
+    other = ValueEncoding([("k", "value")]).fit(X, flipped).transform(X)["k__value_target"]
+    later = [r for r in order[11:] if keys[r] == keys[row]]
+    assert other.iloc[row] == pytest.approx(rates[row], abs=0.05)  # (the prior moved a little)
+    assert later and max(abs(other.iloc[r] - rates[r]) for r in later) > 0.1
+
+
 def test_value_encoding_reads_a_two_valued_number_as_a_mean_not_a_rate():
     X, _ = _prices()
     y = np.where(np.floor(X["price"].to_numpy()) % 2 == 0, 100.0, 200.0)
@@ -2112,6 +2139,17 @@ def test_select_groups_judges_value_encoding_on_more_rows_and_keeps_it_when_it_h
     kept, verdicts = select_groups(X, y, "classification", 5, 0, Deadline(3600))
     verdict = next(v for v in verdicts if v.group == "target rates of number values")
     assert verdict.adopted and any(isinstance(g, ValueEncoding) for g in kept)
+
+
+def test_select_groups_does_not_keep_value_encoding_on_targets_with_no_signal():
+    rng = np.random.default_rng(0)
+    n = 60000
+    key = rng.permutation(np.repeat(np.round(rng.uniform(0, 1000, n // 6 + 1), 3), 6)[:n])
+    X = pd.DataFrame({"key": key, "noise": rng.normal(size=n)})
+    y = rng.integers(0, 2, n)  # a key of 6 rows a value, and a target that tells nothing of it
+    kept, verdicts = select_groups(X, y, "classification", 5, 0, Deadline(3600))
+    assert not any(isinstance(g, ValueEncoding) for g in kept)
+    assert all(not v.adopted for v in verdicts if v.group == "target rates of number values")
 
 
 def test_select_groups_does_not_encode_values_for_many_classes_or_grouped_folds():

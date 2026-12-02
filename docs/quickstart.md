@@ -1101,9 +1101,12 @@ validation (the "Add derived features" option, `feature_engineering` in the API,
   is not a key) whose values' target rates differ beyond noise gets, for a binary or number
   target, the smoothed rate of the target among the rows that share the value (as log-odds for a
   binary target). At most six columns are encoded, the ones whose rates differ most first, and
-  500,000 values in all, since the rates are kept with the model. A training row gets the rate of
-  the other folds, any other row the rate of all the training rows, and a value the training rows
-  do not have, or no value, the overall rate. A quick look at all the rows of each column decides
+  500,000 values in all, since the rates are kept with the model. A training row gets the rate
+  among the rows of its value that come before it in a random order (so the rate holds none of the
+  row's own target), any other row the rate of all the training rows, and a value the training rows
+  do not have, or no value, the overall rate. CatBoost, which reads such a column as text, and the
+  one-hot levels of the linear model are given a constant in place of its rate: a model that can
+  tell the value apart would read the targets of the rows it is validated on out of it. A quick look at all the rows of each column decides
   whether it is a candidate. When the rates differ strongly the group is judged first, before the
   other groups, on 50 rows for each value of the column with most values (at least the gate's own
   rows, at most 100,000, and up to 300,000 when the time covers them: a sample holds too few rows

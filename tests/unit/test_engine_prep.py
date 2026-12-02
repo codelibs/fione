@@ -1417,3 +1417,55 @@ def test_a_linear_family_fitted_in_one_year_predicts_a_later_year_like_the_mean(
 def test_a_list_nested_too_deep_is_no_list_value_and_no_error():
     values = [str([i, i + 1]) for i in range(40)] + ["[" * 100_000]
     assert number_list_shape(pd.Series(values)) == (1, 0)  # 1 of 41 is not a list
+
+
+def test_the_rate_of_a_value_a_model_reads_as_the_value_is_left_out_of_that_models_view():
+    from fione.engine.features import TextValueEncoding
+
+    rng = np.random.default_rng(0)
+    shops = rng.integers(0, 300, 6000).astype(str)
+    X = pd.DataFrame({"shop": shops, "x": rng.normal(size=6000)})
+    y = (rng.random(6000) < 0.1 + 0.5 * (shops.astype(int) % 2)).astype(int)
+    prep = Prep().fit(X, [TextValueEncoding(["shop"])], y)
+    rate = [i for i, n in enumerate(prep.feature_names) if n == "shop__text_target"]
+    assert len(rate) == 1 and prep._native_at  # the shop is read as text by CatBoost
+    at = f"f{rate[0]}"
+    tree, catboost = prep.tree(X), prep.catboost(X)
+    assert tree.shape[1] == catboost.shape[1] == len(prep.feature_names)  # no column moves
+    assert tree[at].nunique() > 1  # the trees keep the rate
+    assert (catboost[at] == 0.0).all()  # CatBoost reads the shop itself: a constant in its place
+    # a Prep fitted before the views held rates constant has none to hold
+    old = Prep().fit(X, [TextValueEncoding(["shop"])], y)
+    old._rates_off_catboost = old._rates_off_levels = ()
+    assert old.catboost(X)[at].nunique() > 1
+
+
+def test_a_model_that_reads_the_value_itself_learns_nothing_from_the_rate_of_random_targets():
+    import catboost as cb
+    from sklearn.metrics import roc_auc_score
+
+    from fione.engine.features import TextValueEncoding
+    from fione.engine.search import make_folds
+
+    rng = np.random.default_rng(0)
+    shops = np.concatenate(
+        [np.full(int(c), f"v{i}") for i, c in enumerate(rng.integers(2, 41, 2000))]
+    )
+    shops = rng.permutation(shops)[:20000]
+    X = pd.DataFrame({"shop": shops, "x": rng.normal(size=len(shops))})
+    y = rng.integers(0, 2, len(shops))  # the target tells nothing of the shop
+    view = Prep().fit(X, [TextValueEncoding(["shop"])], y).catboost(X)
+    cats = [i for i, t in enumerate(view.dtypes) if t is np.dtype(object)]
+    oof = np.empty(len(y))
+    for a, b in make_folds(y, "classification", 5, 0):
+        model = cb.CatBoostClassifier(
+            iterations=200,
+            learning_rate=0.1,
+            depth=6,
+            verbose=0,
+            random_seed=0,
+            thread_count=4,
+            allow_writing_files=False,
+        )
+        oof[b] = model.fit(view.iloc[a], y[a], cat_features=cats).predict_proba(view.iloc[b])[:, 1]
+    assert roc_auc_score(y, oof) < 0.55  # a rate read out of the fold sums scored 0.80
