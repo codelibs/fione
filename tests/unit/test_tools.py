@@ -1492,6 +1492,31 @@ def test_propose_does_not_warn_when_the_test_rows_are_drawn_like_the_training_ro
     )
 
 
+def _wide_table(rows=600, columns=60, seed=0):
+    rng = np.random.default_rng(seed)
+    frame = pd.DataFrame(
+        rng.normal(size=(rows, columns)), columns=[f"w{i}" for i in range(columns)]
+    )
+    frame["y"] = frame["w0"] + rng.normal(size=rows)
+    return frame
+
+
+def test_a_table_wider_than_the_shift_check_reads_is_checked_over_columns_spread_across_it(
+    env, monkeypatch
+):
+    monkeypatch.setattr(builtin, "SHIFT_MAX_COLUMNS", 20)
+    frame = _wide_table()
+    # the rows to predict were chosen by the last column, which is read: the columns are spread
+    # from the first to the last
+    high = frame["w59"] > frame["w59"].quantile(0.8)
+    warning = _shifted(_propose_train_and_test(env, frame[~high], frame[high].drop(columns="y")))
+    assert warning is not None and warning["params"]["columns"].startswith("'w59'")
+    assert float(warning["params"]["auc"]) > 0.9
+    picked = np.random.default_rng(1).random(len(frame)) < 0.25
+    like = _propose_train_and_test(env, frame[~picked], frame[picked].drop(columns="y"))
+    assert _shifted(like) is None
+
+
 def test_the_shift_check_leaves_dates_to_the_time_checks_and_needs_enough_rows(env):
     frame = _table()
     frame["when"] = pd.date_range("2020-01-01", periods=len(frame), freq="D")

@@ -181,7 +181,7 @@ it, is left out too and warned of; one that only scores high as a possible leak 
 warning. A column the proposal leaves out (an id, or one the test data lacks or holds no value in)
 is not warned of as a possible leak. It also checks whether the rows of those datasets look like the
 training rows: a quick model tries to tell them apart on up to 5,000 rows of each (fewer on a wide
-table, none past 600 columns), over the number and category columns the proposal keeps (dates are
+table; of one wider than 600 columns, 600 spread across its width), over the number and category columns the proposal keeps (dates are
 left to the checks on time, and a column proposed as group_column because the test data holds
 other values of it to that warning). When it can (an AUC of 0.60 or more; rows drawn like the training rows give about 0.5), the
 card names the three columns it relied on most and says the validation score may not hold on those
