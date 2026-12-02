@@ -2002,7 +2002,7 @@ def _sibling_warning(target: str, siblings: list[str]) -> dict | None:
 SHIFT_ROWS = 5_000  # rows read of each side, spread over the file
 SHIFT_CELLS = 300_000  # ... fewer on a wide table, so the check takes a few seconds at most
 SHIFT_MIN_ROWS = 50  # rows of each side the check needs
-SHIFT_MAX_COLUMNS = 600  # more columns are not checked: too few rows would be read of each side
+SHIFT_MAX_COLUMNS = 600  # columns read: a wider table is checked over this many, spread across it
 SHIFT_MAX_LEVELS = 200  # a text column of more values is not read by the check
 SHIFT_TREES = 50
 SHIFT_AUC = 0.60  # from this AUC the warning is given
@@ -2039,8 +2039,9 @@ def shift_from_training(
     absent = [n for n in compared if n not in columns]
     if dataset.type != DatasetType.TRAIN or not later or not columns:
         return None
-    if len(columns) > SHIFT_MAX_COLUMNS:
-        return None
+    if len(columns) > SHIFT_MAX_COLUMNS:  # too few rows would be read of each side
+        spread = np.linspace(0, len(columns) - 1, SHIFT_MAX_COLUMNS).astype(int)
+        columns = [columns[i] for i in spread]
     side = max(min(SHIFT_ROWS, SHIFT_CELLS // len(columns)), SHIFT_MIN_ROWS)
     keyed = group is not None and group not in columns and group in {n for n, _ in dataset.schema}
     read = [*columns, group] if keyed else columns
