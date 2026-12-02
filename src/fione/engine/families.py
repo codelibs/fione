@@ -37,9 +37,10 @@ phase of the search (``fione.engine.automl``): more words, word and character n-
 text view without the derived features. They differ from it only in what they read.
 
 LinearBoost is a late family too: a linear model on the ``linear`` view and small trees boosted
-from its margin. LightGBM, XGBoost and CatBoost also start with a trial of very small trees
-(``starts``) and may choose them: trees of two to four leaves can beat the defaults where the
-signal is mostly additive.
+from its margin. LinearOpen is the same on the ``linear_open`` view, which does not clip the
+numbers, for a regression where a number has outliers that the target follows. LightGBM, XGBoost and
+CatBoost also start with a trial of very small trees (``starts``) and may choose them: trees of
+two to four leaves can beat the defaults where the signal is mostly additive.
 
 LightGBM_L1, XGBoost_L1 and CatBoost_L1 are the boosting families with an L1 objective: they
 learn the median of the target, which a heavy-tailed target makes a better prediction for the
@@ -877,6 +878,21 @@ class Linear(FamilySpec):
 SPLINE_MAX_CELLS = 100_000_000  # rows x columns of the splines view, at most
 
 
+class LinearOpen(LinearBoost):
+    """``LinearBoost`` on the ``linear_open`` view, the linear view with the numbers not
+    clipped. Where the target follows a number that has outliers (a price on an earlier price),
+    the clip flattens the line there and the linear part misses it by the size of the outliers;
+    trees cannot follow the line past the values they have seen. A late candidate, run only for a
+    regression on data with a number that the clip cuts."""
+
+    name = "LinearOpen"
+    view = "linear_open"
+
+    @classmethod
+    def applies(cls, prep, X: pd.DataFrame) -> bool:
+        return bool(prep._clipped)
+
+
 class LinearSpline(Linear):
     """``Linear`` on the splines view: the linear view and a hinge at each knot of every number
     with many values, so that each number has its own piecewise linear curve (an additive model
@@ -1417,6 +1433,7 @@ FAMILIES: dict[str, type[FamilySpec]] = {
     for spec in (
         LightGBM,
         LinearBoost,
+        LinearOpen,
         XGBoost,
         CatBoost,
         RandomForest,
