@@ -252,6 +252,30 @@ def test_find_table_links_matches_a_key_named_for_its_table(env):
     assert link["relation"] == "one_to_many" and link["one_row_per_key"] == by_name["customers"]
 
 
+def test_find_table_links_matches_the_id_of_a_table_that_a_small_share_of_its_rows_uses(env):
+    rng = np.random.default_rng(0)
+    ids = rng.choice(np.arange(10 * 5000), 5000, replace=False)  # not a run of numbers
+    customers = pd.DataFrame({"id": ids, "city": ["a", "b"] * 2500})
+    # 150 customers of 5,000 (3%) have orders
+    orders = pd.DataFrame({"customer_id": ids[:150][np.arange(600) % 150], "total": range(600)})
+    by_name = _ingest(env, env.b, customers=customers, orders=orders)
+    (link,) = call(env, "find_table_links", {"project_id": env.b.id})["links"]
+    assert link["datasets"] == [by_name["customers"], by_name["orders"]]
+    assert link["columns"] == ["id", "customer_id"] and link["basis"] == "table_id"
+
+
+def test_find_table_links_does_not_match_the_id_of_a_table_with_a_run_of_numbers_or_few_keys(env):
+    customers = pd.DataFrame({"id": range(5000), "city": ["a", "b"] * 2500})
+    rows = pd.DataFrame({"customer_id": [i % 150 for i in range(600)], "total": range(600)})
+    _ingest(env, env.b, customers=customers, orders=rows)
+    assert call(env, "find_table_links", {"project_id": env.b.id})["links"] == []  # a run of ids
+    few = pd.DataFrame({"id": range(0, 50000, 10), "city": ["a", "b"] * 2500})
+    fewer = pd.DataFrame({"customer_id": [i % 20 * 10 for i in range(200)], "total": range(200)})
+    other = projects.create_project(env.conn, env.users.owner, "Few keys")
+    _ingest(env, other, customers=few, orders=fewer)
+    assert call(env, "find_table_links", {"project_id": other.id})["links"] == []  # 20 keys
+
+
 def test_find_table_links_matches_similar_names_and_leaves_same_names_unmarked(env):
     people = pd.DataFrame({"cust_id": range(1, 61), "pid": range(100, 160)})
     visits = pd.DataFrame({"customer_id": [i % 60 + 1 for i in range(200)], "pid": range(100, 300)})
