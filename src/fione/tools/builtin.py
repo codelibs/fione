@@ -3193,7 +3193,16 @@ def _link(
     if basis != link_names.SAME_NAME and (
         len(values_a & values_b) / max(len(values_a), len(values_b)) < _MIN_COVERAGE
     ):
-        return None  # a few small ids inside a long id column: they overlap by chance
+        # a few small ids inside a long id column overlap by chance; but many keys that no run of
+        # numbers explains, in a column that names the id of that very table, are the rows of
+        # that table that this one uses (3,000 customers of a table of 250,000)
+        inter = values_a & values_b
+        if not (
+            basis == link_names.TABLE_ID
+            and len(inter) >= _MIN_VALUE_KEYS
+            and not _is_sequence(inter)
+        ):
+            return None
     if basis == link_names.VALUES:
         # one side is the key and most values of the other are in it
         if unique_a == unique_b:

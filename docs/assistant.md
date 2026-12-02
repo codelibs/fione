@@ -208,7 +208,9 @@ id-like names (the word id, or a last word such as key, number or code) that dif
 values. A name that differs only by a short word (`sk_id_bureau` and `bureau_id`) or by an
 abbreviation (`cust` and `customer`) counts; a name with another word does not (`item_id` and
 `item_category_id`). A link whose names are not the same also needs the shared values to be at
-least 5% of the longer column, so a few small ids inside a long id column are not a link. A pair
+least 5% of the longer column, so a few small ids inside a long id column are not a link; the id of
+a table and a column named for it (`customers.id` and `orders.customer_id`) is a link below 5% too,
+when at least 100 of its values are shared and they are not a run of consecutive whole numbers. A pair
 whose names are unrelated is compared by its values alone only when one side has one row per
 value (at least 100 of them; a run of consecutive whole numbers, such as a row number, counts
 only when the other column has at least 30% of it), most values of the other side are among them, and both columns are named like an id or are not
