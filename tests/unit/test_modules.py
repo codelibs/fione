@@ -2453,6 +2453,27 @@ def test_rolling_takes_the_rows_before_in_the_order_of_a_column_within_a_group()
     assert list(out["v_before2_max"].fillna(-1)) == [20.0, -1, 10.0, 30.0, -1, 1.0]
 
 
+def test_rolling_summarizes_the_order_column_itself_as_the_order_of_the_rows_before():
+    # the time of the row before: what the time since the previous event is made from
+    df = pd.DataFrame({"g": [1, 1, 1, 1, 2], "t": [30, 10, 20, 30, 5], "v": [3, 1, 2, 4, 9]})
+    params = {"order": "t", "by": ["g"], "columns": ["t"], "window": 1, "stats": "max"}
+    out, _ = run_op("rolling", df, params)
+    assert list(out.columns) == ["g", "t", "v", "t_before1_max"]
+    # the two rows of time 30 both read time 20, not each other
+    assert list(out["t_before1_max"].fillna(-1)) == [20, -1, 10, 20, -1]
+    # named with other columns, it is summarized with them
+    both, _ = run_op("rolling", df, {**params, "columns": ["t", "v"]})
+    assert list(both.columns) == ["g", "t", "v", "t_before1_max", "v_before1_max"]
+    with pytest.raises(ModuleError, match="only the by columns"):
+        run_op("rolling", df, {**params, "columns": ["g"]})
+    # an order column of dates is not summarized: it is left out of the columns
+    dates = df.assign(t=["2015-07-03", "2015-07-01", "2015-07-02", "2015-07-03", "2015-07-01"])
+    dated, _ = run_op("rolling", dates, {**params, "columns": ["t", "v"]})
+    assert list(dated.columns) == ["g", "t", "v", "v_before1_max"]
+    with pytest.raises(ModuleError, match="an order column of dates"):
+        run_op("rolling", dates, params)
+
+
 def test_rolling_sums_and_counts_all_the_rows_before_with_a_window_wider_than_the_group():
     df = pd.DataFrame(
         {

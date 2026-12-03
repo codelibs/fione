@@ -471,6 +471,13 @@ empty values and is left out of the windows of the others. A `window` wider than
 running total (`signal_before1000000_sum`) and `count` the number of earlier rows that hold a
 value; a row with no earlier row, or none that holds a value, stays empty.
 
+The `order` column can be one of the `columns` too, when it holds numbers (an order column of
+dates named there is left out). With a `window` of 1 before and the statistic `max`,
+`time_before1_max` is the time of the group's previous event, and **Add a calculated column**
+with `time - time_before1_max` gives the time since it. Whole numbers above about 9 × 10^15,
+such as nanosecond timestamps, are rounded here; give such times in microseconds or longer
+units.
+
 ## The rank within a group
 
 A value is often meaningful only against the others of its group: a player's damage compared
