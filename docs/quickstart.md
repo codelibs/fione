@@ -609,6 +609,30 @@ A regression target with no value below 0 (a price, a count) never gets a predic
 scores of the training are those of the predictions before this, and the explanation of a row
 shows the prediction it adds up to.
 
+## Learning the difference from a column
+
+Some regression targets stay near a numeric column: a price near the last price, a reading near the
+previous reading, a result near an earlier estimate. Set "Learn the difference from" to that column
+(`base_column` in the API): the models learn the target minus the column, and every prediction adds
+the column back. The models then spend their effort on the step rather than on repeating the column,
+and a value of the column beyond the training range still moves the prediction with it.
+
+- The column stays an input, must be numeric, and must hold a number on every row, in the training
+  data and on the rows to predict. Batch prediction refuses data with a row that has none, and Fione
+  Serving answers such a row with an error of its own.
+- Models are ranked by RMSE (*Automatic*), MAE, MSE, the median absolute error or, for a quantile,
+  the pinball loss: the errors that are the same for the difference and for the target.
+- The model's scores, the diagnostics, the leaderboard and the predictions are of the target. The
+  notices about R-squared, the importance of the columns and the derived features are of the
+  difference, so the base column itself counts there for little. In a row's explanation, the column
+  also carries the value that is added back.
+- Regression only; it cannot be combined with the logarithm or with an `event_column`.
+
+Use it only when the column is known for the rows to predict, and compare with a model without it on
+rows held out by hand. The assistant's training proposal takes the column when you name it, and
+suggests it when the target differs from a closely correlated column by little; it never sets it
+unasked.
+
 ## Quantities that multiply
 
 When the target is a product, a ratio or a power of the inputs (a force from two charges and their

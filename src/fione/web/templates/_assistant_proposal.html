@@ -39,6 +39,10 @@
     <dt>{{ t('train.f.sort_metric') }}</dt>
     <dd>{{ t('train.metric.' ~ (c.sort_metric | lower)) }}</dd>
     {% endif %}
+    {% if c.base_column %}
+    <dt>{{ t('train.f.base_column') }}</dt>
+    <dd>{{ c.base_column }}</dd>
+    {% endif %}
     {% if c.cv_group_column %}
     <dt>{{ t('train.f.cv_group_column') }}</dt>
     <dd>{{ c.cv_group_column }}</dd>

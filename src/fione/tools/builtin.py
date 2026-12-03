@@ -879,6 +879,23 @@ def is_skewed_target(y: pd.Series, task: str) -> bool:
     return target_skewness(y, task) is not None
 
 
+# base_column is suggested for a column from which the target differs by at most this share of its
+# own spread (a price from the last price; a column that only moves with it, on another scale, does
+# not pass).
+NEAR_SPREAD = 0.2
+
+
+def _stays_near(sample: pd.DataFrame, target: str, columns: list[str]) -> str | None:
+    """The column of ``columns`` the target stays nearest to, within ``NEAR_SPREAD``, or None."""
+    y = pd.to_numeric(sample[target], errors="coerce")
+    spread = {}
+    for column in columns:
+        if pd.api.types.is_numeric_dtype(sample[column]):
+            spread[column] = (y - sample[column]).std() / y.std()
+    near = {c: v for c, v in spread.items() if v <= NEAR_SPREAD}
+    return min(near, key=near.get) if near else None
+
+
 def target_skewness(y: pd.Series, task: str) -> float | None:
     """The skewness of a regression target that ``is_skewed_target``, else None."""
     y = y.dropna()
@@ -2534,16 +2551,29 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
                 n=f"{len(left_out):,}",
             )
         )
+    base = None
+    if "base_column" in args:
+        try:
+            base = _resolve_column(columns, args["base_column"])
+        except ToolError:
+            raise ToolError("base_column is not a column of the dataset") from None
+        if base == target or not _is_plain(base):
+            raise ToolError("base_column must be a plain-text column other than the target")
     # A column the proposal leaves out (an id, not in the test data, ...) cannot leak, so it is
     # not warned of. A column that gives the target away exactly (the same values, or a value
     # that fixes the target) is left out too, as on the analysis page; one that only scores
     # high is warned of and stays in.
+    near = []  # columns the target may stay near, which base_column would learn it from
     for suspect in profile.leak_suspects:
         if suspect.column in set(ignored):
             continue
         name, reason = clean_text(suspect.column), clean_text(suspect.reason)
         code = leak_code(suspect.reason)
         if suspect.reason in SCORE_REASONS:  # a strong legitimate column can score as high
+            if code == "leak_correlated" and _is_plain(suspect.column):
+                if suspect.column == base:  # the user builds on it, knowing it
+                    continue
+                near.append(suspect.column)
             warnings.append(
                 _warning(
                     code,
@@ -2559,6 +2589,19 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
         warnings.append(_warning(code, f"column '{name}': {reason}", column=name))
         if _is_plain(suspect.column):  # however many ids are listed
             ignored.append(suspect.column)
+    if base is None and event is None and found.task == "regression" and near:
+        sample = ingest.read_dataset_runs(ctx.storage, dataset, rows, [target, *near])
+        if column := _stays_near(sample, target, near):
+            name = clean_text(column)
+            warnings.append(
+                _warning(
+                    "base_column_hint",
+                    f"the target stays near the column '{name}': if it is known for the rows to "
+                    f"predict, base_column '{name}' learns the difference from it, which is "
+                    "often more accurate. Propose again with base_column to set it",
+                    column=name,
+                )
+            )
     if event is not None:
         # the event of a survival time is no input, nor a column that gives it away (1 - event,
         # the cause of the event): the rows to predict have neither
@@ -2587,7 +2630,7 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
                 )
             )
             ignored.append(suspect.column)
-    skewness = target_skewness(found.y, task) if event is None else None
+    skewness = target_skewness(found.y, task) if event is None and base is None else None
     # a target_transform or a sort_metric named in the call (how the user is scored) is theirs
     log1p = (
         skewness is not None
@@ -2689,6 +2732,8 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
         overrides["target_transform"] = "log1p"
     if event is not None:
         overrides["event_column"] = event
+    if base is not None:  # the difference is ranked by an error in the target's units
+        overrides |= {"base_column": base, "sort_metric": "auto"}
     overrides |= {
         k: args[k]
         for k in (
@@ -3004,10 +3049,19 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
         if pd.api.types.is_numeric_dtype(found.y) and found.y.min() <= -1:
             raise ToolError("target_transform 'log1p' needs target values above -1")
     classes = class_count(found.y, task)
+    if base is not None:
+        # an id is only a guess from the values (whole numbers, each once), which naming it
+        # overrules; every other reason to leave a column out means predictions could not use it
+        why = [s for s in suggestions if s["column"] == clean_text(base) and s["code"] != "id"]
+        if why or base in left_out:
+            reason = why[0]["reason"] if why else "constant column"
+            raise ToolError(f"base_column cannot be used, as the column is left out: {reason}")
+        ignored = [n for n in ignored if n != base]
+        suggestions = [s for s in suggestions if s["column"] != clean_text(base)]
     try:
         config = TrainConfig(
             target=target,
-            task=task,
+            task=task if base is None else "regression",
             **{"max_runtime_secs": _runtime_secs(dataset, profile, classes), **overrides},
             ignored_columns=ignored,
         ).validate()
@@ -4093,7 +4147,7 @@ for _tool in (
         "rows stay together); event_column (a column of 0 and 1, 1 when the event happened, "
         "next to a target that is the time to it, cut short where it is 0: survival); "
         "time_column (a date or time column when the rows to predict are later: the "
-        "validation follows its order).",
+        "validation follows its order); base_column (the target stays near it).",
         _schema(
             {
                 "dataset_id": _ID,
@@ -4108,6 +4162,7 @@ for _tool in (
                 "group_column": _COLUMN,
                 "event_column": _COLUMN,
                 "time_column": _COLUMN,
+                "base_column": _COLUMN,
             },
             ["dataset_id", "target"],
         ),

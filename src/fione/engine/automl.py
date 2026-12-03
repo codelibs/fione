@@ -117,7 +117,13 @@ from fione.engine.ensemble import caruana
 from fione.engine.events import Event, EventSink, jsonable
 from fione.engine.families import FAMILIES, MAX_ROUNDS, FamilySpec
 from fione.engine.features import DateDifferences, repeated_blocks, select_groups
-from fione.engine.model import Member, TrainedModel, feature_importance
+from fione.engine.model import (
+    AddedColumn,
+    Member,
+    TrainedModel,
+    base_values,
+    feature_importance,
+)
 from fione.engine.prep import (
     Prep,
     Task,
@@ -1392,6 +1398,11 @@ class AutoML:
             raise ConfigError(f"event column '{c.event_column}' is not in the data")
         if extra is not None and (survival or c.time_column is not None):
             raise ConfigError("extra rows cannot be used with an event_column or a time_column")
+        level = None  # with a base_column, what the learned target lacks of the target
+        if c.base_column is not None:
+            df, level = _less_base(df, c.target, c.base_column)
+            if extra is not None and c.target in extra.columns:  # (else refused below)
+                extra, _ = _less_base(extra, c.target, c.base_column)
         not_features = [c.target, *c.ignored_columns, *([c.event_column] if survival else [])]
         own_df, own = df, len(df)
         if extra is not None:
@@ -1403,6 +1414,9 @@ class AutoML:
         X_own = X.iloc[:own]
         target = own_df[c.target]  # (the notices and the label type are those of the own rows)
         task: Task = infer_task(target) if c.task == "auto" else c.task
+        if level is not None:
+            task = "regression"  # (a difference, however few its values)
+            level = level[:own]
         if c.quantile is not None and task != "regression":
             raise ConfigError("quantile needs a regression, but the target is a classification")
         if survival and task != "regression":
@@ -1508,7 +1522,17 @@ class AutoML:
             if (y <= -1).any():
                 raise ConfigError("target_transform 'log1p' needs target values above -1")
             y = np.log1p(y)
-        if task == "regression" and not survival:
+        if level is not None:
+            self._notice(
+                f"the models learn '{c.target}' minus '{c.base_column}', and every prediction "
+                f"adds '{c.base_column}' back: the notices about R-squared, the feature "
+                "importance and the derived features are of that difference, and a constant in "
+                f"them means '{c.base_column}' plus a constant; the model's scores are of "
+                f"'{c.target}'",
+                kind="base_column",
+                column=c.base_column,
+            )
+        elif task == "regression" and not survival:
             if c.task == "auto" and c.quantile is None:
                 self._notice_class_codes(y_seen[:own])
             self._zero_inflated_notice(y_seen[:own])
@@ -1757,6 +1781,10 @@ class AutoML:
         )
         final = {member.key: member.weight for member in members}
         blended = original(_blend(oof, final))
+        # (the target and the blend as the model delivers them)
+        given, delivered = y_seen[rows], blended
+        if level is not None:
+            given, delivered = given + level[rows], blended + level[rows]
         if tuned or rating_cuts:
             prior = metrics.tune_prior(sort_metric, y_seen[rows], blended)
         elif cost:
@@ -1766,7 +1794,7 @@ class AutoML:
             found = (
                 None
                 if survival
-                else diagnostics(task, y_seen[rows], blended, classes, seed=c.seed, prior=prior)
+                else diagnostics(task, given, delivered, classes, seed=c.seed, prior=prior)
             )
         except Exception as e:
             found = None
@@ -1808,7 +1836,7 @@ class AutoML:
             prep=prep,
             members=members,
             label_dtype=target.dtype,
-            cv_predictions=_spread(blended, rows, own) if c.keep_cv_predictions else None,
+            cv_predictions=_spread(delivered, rows, own) if c.keep_cv_predictions else None,
             cv_models={n: r.models for n, r in results.items() if "#" not in n}
             if c.keep_cv_models
             else None,
@@ -1817,12 +1845,16 @@ class AutoML:
             features=tried,
             class_prior=prior,
             proba_shift=shift,
+            added=None if level is None else AddedColumn(float(level.mean())),
             target_floor=0.0
-            if task == "regression" and not survival and not rating_cuts and y_seen[:own].min() >= 0
+            if task == "regression"
+            and not survival
+            and not rating_cuts
+            and (y_seen[:own] if level is None else y_seen[:own] + level).min() >= 0
             else None,
         )
         if task == "regression" and not survival and c.quantile is None and not rating_cuts:
-            self._notice_baseline(X, y_seen[rows], rows, blended, sort_metric)
+            self._notice_baseline(X, given, rows, delivered, sort_metric)
         named = self._notice_frequency_encoded_values(prep, X_own, model.feature_importance)
         self._notice_group_column_input(X_own, model.feature_importance, named)
         median_ran = any(member.spec.median for member in members)
@@ -1838,6 +1870,8 @@ class AutoML:
         )
         if not too_good:  # a score that good is the news, whatever the rows
             self._notice_small_data(task, model, len(rows), finished)
+        if level is not None:  # the notices above judged the difference the models learned
+            model.metrics = metrics.summary(task, given, delivered, prior, c.quantile)
         self._event(
             "finished",
             stop_reason=stop_reason,
@@ -2789,6 +2823,14 @@ def _booleans(values: pd.Series, name: str) -> pd.Series:
 
     read_values = values.map(read)
     return read_values.astype(bool) if read_values.notna().all() else read_values.astype(object)
+
+
+def _less_base(df: pd.DataFrame, target: str, column: str) -> tuple[pd.DataFrame, np.ndarray]:
+    """``df`` with its target less the base_column, and the numbers of that column."""
+    level = base_values(df, column)
+    if not pd.api.types.is_numeric_dtype(df[target]) or pd.api.types.is_bool_dtype(df[target]):
+        raise ConfigError(f"base_column needs a target of numbers, but '{target}' is not one")
+    return df.assign(**{target: df[target] - level}), level
 
 
 def _learned_mix(y: np.ndarray, weight: np.ndarray | None, classes: int) -> np.ndarray:

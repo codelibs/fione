@@ -149,6 +149,11 @@ def check_inputs(model: TrainedModel, df: pd.DataFrame) -> None:
     missing = [c for c in model.prep.columns if c not in df.columns]
     if missing:
         raise PredictInputError(f"missing columns: {missing}")
+    if model.config.base_column is not None:
+        try:
+            model.base_values(df)
+        except ConfigError as e:
+            raise PredictInputError(str(e)) from None
     numeric = model.prep.numeric_columns
     for column in model.prep.columns:
         if column not in numeric and unencodable_text(df[column]).any():

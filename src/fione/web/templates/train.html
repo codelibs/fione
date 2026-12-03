@@ -173,6 +173,15 @@
           {{ error("target_transform") }}
         </div>
         <div class="field">
+          <label class="field__label" for="f-base_column">{{ t('train.f.base_column') }}</label>
+          <select class="input input-md input-limited" id="f-base_column" name="base_column"{{ described("base_column") }}>
+            <option value="">{{ t('train.base.none') }}</option>
+            {% for col in columns if not col.target and (col.profile.kind == "numeric" or values.base_column == col.profile.name) %}<option value="{{ col.profile.name }}"{% if values.base_column == col.profile.name %} selected{% endif %}>{{ col.profile.name }}</option>{% endfor %}
+          </select>
+          <p class="field__hint" id="base_column-hint">{{ t('train.h.base_column') }}</p>
+          {{ error("base_column") }}
+        </div>
+        <div class="field">
           <label class="field__label" for="f-cv_group_column">{{ t('train.f.cv_group_column') }}</label>
           <select class="input input-md input-limited" id="f-cv_group_column" name="cv_group_column"{{ described("cv_group_column") }}>
             <option value="">{{ t('train.group.none') }}</option>
