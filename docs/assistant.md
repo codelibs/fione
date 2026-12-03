@@ -165,7 +165,8 @@ take to prepare (about 5 ms per column at 20,000 columns and 10 ms at 100,000, o
 more), it says that the run may end without a model. When the table has at least 500 input columns
 and 10 times as many columns as rows, it says that the validation score may look better than the
 model does on new rows. It lists at most 200 columns to leave out, ids first; it counts the
-others: columns that hold one value in the rows examined, which training leaves out by itself,
+others: columns that hold one value in the rows examined, which training leaves out by itself
+(they give way in the list to a column that the test data lacks or leaves empty),
 and ids beyond the 200, which stay in the training unless you ignore them. When the project already has a test or prediction dataset, the card also
 warns about columns the model would learn from that those datasets lack (all of them, also past
 the 5,000 examined), because predicting needs every column the model learned from. A dataset

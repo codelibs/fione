@@ -2146,6 +2146,29 @@ def _shift_warning(found: tuple[float, list[str], list[str]] | None) -> dict | N
     )
 
 
+def _make_room(
+    ignored: list[str],
+    suggestions: list[dict],
+    left_out: list[str],
+    constants: set[str],
+    wanted: int,
+) -> None:
+    """Moves constant columns from the end of ``ignored`` to ``left_out`` until ``wanted`` more
+    columns fit under the cap. Training leaves a constant column out itself, so it gives way to a
+    column that would else stay in the training and be missing from the data to predict."""
+    over = len(ignored) + wanted - _MAX_IGNORED_LISTED
+    if over <= 0:
+        return
+    moved = [n for n in reversed(ignored) if n in constants][:over]
+    gone = set(moved)
+    ignored[:] = [n for n in ignored if n not in gone]
+    names = {clean_text(n) for n in gone}
+    suggestions[:] = [
+        item for item in suggestions if not (item["code"] == "constant" and item["column"] in names)
+    ]
+    left_out.extend(moved)
+
+
 def _columns_not_in_test(absent: list[str]) -> dict | None:
     """The warning for the columns the model would learn from that no test or predict dataset of
     the project has, or None."""
@@ -2322,6 +2345,7 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
     unlisted_ids = len(id_names) - len(listed_ids)  # these stay in the training
     constant_room = _MAX_IGNORED_LISTED - len(listed_ids)
     left_out: list[str] = []  # columns of one value that training leaves out itself, not listed
+    constant_names = {c.name for c in profile.columns if c.kind == "constant"}
     for col in profile.columns:
         if col.name == target:
             kind = "constant" if col.n_unique <= 1 else col.kind  # blanks do not make it vary
@@ -2371,15 +2395,6 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
                 f"{unlisted_ids:,} more columns look like ids and are not in ignored_columns, "
                 "so training uses them; ignore them by hand if they name rows",
                 n=f"{unlisted_ids:,}",
-            )
-        )
-    if left_out:
-        warnings.append(
-            _warning(
-                "constants_left_out",
-                f"{len(left_out):,} more columns hold one value on every row examined and are "
-                "not listed in ignored_columns; training leaves such columns out itself",
-                n=f"{len(left_out):,}",
             )
         )
     if profile.derived is not None:
@@ -2453,8 +2468,12 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
         and target not in {n for n, _ in other.schema}
         for name, _ in other.schema
     } | {name for _, _, added in joins for name in added}
-    room = max(_MAX_IGNORED_LISTED - len(ignored), 0)  # shared with the ids and constants
-    left_out_here = [n for n in lacking if n not in elsewhere and _is_plain(n)][:room]
+    # The list is shared with the ids and constants; constants give way, as training leaves them
+    # out itself, so that no column the test data lacks stays in.
+    candidates = [n for n in lacking if n not in elsewhere and _is_plain(n)]
+    _make_room(ignored, suggestions, left_out, constant_names, len(candidates))
+    room = max(_MAX_IGNORED_LISTED - len(ignored), 0)
+    left_out_here = candidates[:room]
     for name in left_out_here:
         suggestions.append(
             {"column": clean_text(name), "reason": "not in the test data", "code": "not_in_test"}
@@ -2491,8 +2510,10 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
         )
         if n not in elsewhere
     ]
+    candidates = [n for n in empty if _is_plain(n)]
+    _make_room(ignored, suggestions, left_out, constant_names, len(candidates))
     room = max(_MAX_IGNORED_LISTED - len(ignored), 0)
-    left_empty = [n for n in empty if _is_plain(n)][:room]
+    left_empty = candidates[:room]
     for name in left_empty:
         suggestions.append(
             {
@@ -2504,6 +2525,15 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
         ignored.append(name)
     if warning := _columns_empty_in_test([n for n in empty if n not in set(left_empty)]):
         warnings.append(warning)
+    if left_out:
+        warnings.append(
+            _warning(
+                "constants_left_out",
+                f"{len(left_out):,} more columns hold one value on every row examined and are "
+                "not listed in ignored_columns; training leaves such columns out itself",
+                n=f"{len(left_out):,}",
+            )
+        )
     # A column the proposal leaves out (an id, not in the test data, ...) cannot leak, so it is
     # not warned of. A column that gives the target away exactly (the same values, or a value
     # that fixes the target) is left out too, as on the analysis page; one that only scores
