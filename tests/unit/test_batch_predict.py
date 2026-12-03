@@ -10,6 +10,7 @@ from predict_models import (
     classifier,
     features,
     padded_text_regressor,
+    question_text_regressor,
     regressor,
     thousands_text_regressor,
 )
@@ -463,6 +464,34 @@ def test_a_column_learned_as_text_with_blanks_around_numbers_but_read_as_numbers
     assert str(e.value) == (
         "column 'color' was learned as text with blanks around its numbers (such as ' 12'), but "
         "the file now reads it as numbers: train the model again on the current upload"
+    )
+
+
+def test_a_column_learned_as_text_with_question_marks_but_read_as_numbers_is_refused():
+    model = question_text_regressor()
+    text = features(10).assign(color=["12", "?", "7", *["7"] * 7])
+    assert len(batch_predict(model, text)) == 10
+    numbers = features(10).assign(color=[12.0, np.nan, 7.0, *[7.0] * 7])
+    with pytest.raises(PredictInputError) as e:
+        batch_predict(model, numbers)
+    assert str(e.value) == (
+        "column 'color' was learned as text with ? among its numbers, but the file now reads it "
+        "as numbers: train the model again on the current upload"
+    )
+    whole = batch_predict(model, features(10).assign(color=[12, 7] * 5))  # no ? in this file
+    as_text = batch_predict(model, features(10).assign(color=["12", "7"] * 5))
+    pd.testing.assert_frame_equal(whole.drop(columns="color"), as_text.drop(columns="color"))
+    with pytest.raises(PredictInputError, match="learned as text with \\?"):
+        batch_predict(model, features(10).assign(color=[12.0, 7.0] * 5))  # 12.0 is not 12
+
+
+def test_a_question_mark_in_a_numeric_column_is_a_missing_value(reg):
+    df = features(10).astype({"x": object})
+    df.loc[df.index[0], "x"] = "?"
+    marked = batch_predict(reg, df)
+    df.loc[df.index[0], "x"] = None
+    pd.testing.assert_frame_equal(
+        marked.drop(columns=df.columns), batch_predict(reg, df).drop(columns=df.columns)
     )
 
 

@@ -771,6 +771,13 @@ def _text(values, delimiter=","):
         (["5.", " NA"], "double", [5.0, None]),
         ([" 12345678901234567", " NA", "1"], "int64", [12345678901234567, None, 1]),
         ([" 35", " NA", "1,200"], "int64", [35, None, 1200]),  # with thousands separators
+        (["0.5", "?", "0.7"], "double", [0.5, None, 0.7]),
+        (["1", " ? "], "int64", [1, None]),
+        (["?", "12", "NA"], "int64", [None, 12, None]),
+        (["?", "word"], "string", None),
+        (["?", "?"], "string", None),  # no number at all
+        (["007", "?"], "string", None),  # a leading zero is a code
+        (["??", "7"], "string", None),  # only a single ? is a marker
         ([" 35", "abc", " NA"], "string", None),  # a word among the numbers
         ([" 35", "None", " NA"], "string", None),  # the reader does not read None as missing
         ([" NA", "word", "other"], "string", None),  # a marker among words
@@ -853,6 +860,10 @@ def test_a_rewritten_wide_table_keeps_its_row_groups_small(conn, storage, projec
         ([" 12", "7", "1,200"], [" 12"]),
         ([" NA", "7"], [" NA"]),
         (["7", "12"], []),  # no blanks
+        (["?", "0.5"], ["?"]),
+        ([" 12", "?", "7"], [" 12", "?"]),
+        (["?", "abc"], []),
+        (["?"], []),
         ([" 12", "abc"], []),  # a word
         ([" NA", " NA"], []),  # no number
         ([" 12", "99999999999999999999"], []),  # beyond int64, as an upload keeps it text
@@ -861,7 +872,7 @@ def test_a_rewritten_wide_table_keeps_its_row_groups_small(conn, storage, projec
     ],
 )
 def test_levels_with_blanks_around_numbers_are_the_ones_an_upload_reads_as_numbers(levels, shown):
-    found = ingest.blank_padded_numbers(pd.Series(levels, dtype=object))
+    found = ingest.marked_numbers(pd.Series(levels, dtype=object))
     assert found.tolist() == shown
 
 

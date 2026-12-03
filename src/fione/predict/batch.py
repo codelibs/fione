@@ -8,7 +8,7 @@ import pandas as pd
 from fione.engine import explain
 from fione.engine.config import ConfigError
 from fione.engine.model import TrainedModel
-from fione.projects.ingest import THOUSANDS_NUMBER, blank_padded_numbers
+from fione.projects.ingest import THOUSANDS_NUMBER, marked_numbers
 
 PREDICT = "predict"
 CHUNK_ROWS = 50_000
@@ -133,7 +133,8 @@ def unencodable_text(values: pd.Series) -> pd.Series:
 def unreadable_numbers(values: pd.Series) -> pd.Series:
     """True where ``values`` holds something a numeric column cannot read as a number.
 
-    Missing values and blank text count as missing, as in the engine, so they are readable.
+    Missing values, blank text and ``?`` count as missing, as in the engine, so they are
+    readable.
     Text that is not valid Unicode is unreadable. A value like ``1e999`` reads as infinity,
     which the engine treats as missing.
     """
@@ -141,7 +142,7 @@ def unreadable_numbers(values: pd.Series) -> pd.Series:
         return pd.Series(False, index=values.index)
     broken = unencodable_text(values)
     values = values.mask(broken)
-    blank = values.astype(str).str.strip() == ""
+    blank = values.astype(str).str.strip().isin(["", "?"])
     return (pd.to_numeric(values, errors="coerce").isna() & values.notna() & ~blank) | broken
 
 
@@ -173,12 +174,25 @@ def check_inputs(model: TrainedModel, df: pd.DataFrame) -> None:
                 "again on the current upload"
             )
         if pd.api.types.is_numeric_dtype(df[column].dtype) and len(
-            padded := blank_padded_numbers(levels)
+            marked := marked_numbers(levels)
         ):
+            first = marked.iloc[0]
+            # whole numbers with no gap held no ?, so an upload reads them as it always did,
+            # and they turn back into the learned text (a float would read 12 as 12.0)
+            if (
+                first == "?"
+                and pd.api.types.is_integer_dtype(df[column].dtype)
+                and not df[column].isna().any()
+            ):
+                continue
+            how = (
+                "? among its numbers"
+                if first == "?"
+                else f"blanks around its numbers (such as {first!r})"
+            )
             raise PredictInputError(
-                f"column {column!r} was learned as text with blanks around its numbers (such as "
-                f"{padded.iloc[0]!r}), but the file now reads it as numbers: train the model "
-                "again on the current upload"
+                f"column {column!r} was learned as text with {how}, but the file now reads it "
+                "as numbers: train the model again on the current upload"
             )
     for column in numeric:
         values = df[column]

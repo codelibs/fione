@@ -66,6 +66,14 @@ def thousands_text_regressor() -> TrainedModel:
 
 
 @cache
+def question_text_regressor() -> TrainedModel:
+    """``color`` as text: numbers and ``?``, as an older upload kept it."""
+    frame = training_frame()
+    frame["color"] = frame["color"].map(dict(zip(COLORS, ["12", "?", "7"], strict=True)))
+    return _fit("value", "判定", frame)
+
+
+@cache
 def padded_text_regressor() -> TrainedModel:
     """``color`` as text: numbers with blanks around them and a missing marker with blanks."""
     frame = training_frame()
