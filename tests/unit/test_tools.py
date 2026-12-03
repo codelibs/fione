@@ -3752,6 +3752,50 @@ def test_thousands_of_constant_columns_are_not_all_listed_but_an_id_past_them_is
     assert len(json.dumps(result)) <= MAX_RESULT_BYTES
 
 
+def test_a_column_the_test_data_lacks_is_left_out_past_the_constants_that_fill_the_list(env):
+    rng = np.random.default_rng(7)
+    constants = {f"k{i:03d}": np.ones(40, dtype=np.int8) for i in range(250)}
+    frame = pd.DataFrame(
+        constants | {"a": rng.normal(size=40), "extra": rng.normal(size=40), "y": np.arange(40) % 2}
+    )
+    ds = ingest.ingest_batches(
+        env.storage, env.conn, env.project.id, "consts", DatasetType.TRAIN, [frame]
+    )
+    test = pd.DataFrame(
+        {"a": rng.normal(size=5), **{c: np.ones(5, dtype=np.int8) for c in constants}}
+    )
+    ingest.ingest_batches(env.storage, env.conn, env.project.id, "later", DatasetType.TEST, [test])
+    result = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "y"})
+    ignored = result["config"]["ignored_columns"]
+    assert "extra" in ignored and len(ignored) == builtin._MAX_IGNORED_LISTED
+    assert not [w for w in result["warnings"] if w["code"].startswith("columns_not_in_test")]
+    reasons = {s["column"]: s["code"] for s in result["ignored_suggestions"]}
+    assert reasons["extra"] == "not_in_test" and len(reasons) == builtin._MAX_IGNORED_LISTED
+    warning = next(w for w in result["warnings"] if w["code"] == "constants_left_out")
+    assert warning["params"] == {"n": "51"}  # 250 constants, 199 of them listed
+
+
+def test_a_column_the_test_data_leaves_empty_is_left_out_past_the_constants_that_fill_the_list(env):
+    rng = np.random.default_rng(8)
+    constants = {f"k{i:03d}": np.ones(40, dtype=np.int8) for i in range(250)}
+    frame = pd.DataFrame(
+        constants | {"a": rng.normal(size=40), "extra": rng.normal(size=40), "y": np.arange(40) % 2}
+    )
+    ds = ingest.ingest_batches(
+        env.storage, env.conn, env.project.id, "consts", DatasetType.TRAIN, [frame]
+    )
+    test = pd.DataFrame(
+        {"a": rng.normal(size=30), "extra": [None] * 30}
+        | {c: np.ones(30, dtype=np.int8) for c in constants}
+    )
+    ingest.ingest_batches(env.storage, env.conn, env.project.id, "later", DatasetType.TEST, [test])
+    result = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "y"})
+    ignored = result["config"]["ignored_columns"]
+    assert "extra" in ignored and len(ignored) == builtin._MAX_IGNORED_LISTED
+    reasons = {s["column"]: s["code"] for s in result["ignored_suggestions"]}
+    assert reasons["extra"] == "empty_in_test"
+
+
 def test_thousands_of_id_columns_do_not_make_the_proposal_too_large(env):
     rng = np.random.default_rng(5)
     frame = pd.DataFrame(
