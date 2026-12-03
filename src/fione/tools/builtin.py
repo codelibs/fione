@@ -1124,6 +1124,35 @@ def test_dates_later(
     return bool(shares) and all(share >= TEST_LATER_SHARE for share in shares)
 
 
+def larger_numbers_in_test(
+    storage, conn, dataset: Dataset, column: str, sample_rows: int = _SAMPLE_ROWS
+) -> pd.Series | None:
+    """The training values of ``column`` when it may count the time of each row, with the rows to
+    predict after the training ones: a number with ``TIME_REPEATED_VALUES`` or more different
+    values and no missing one, each on two training rows or more on average (the hour or the step
+    of a row), where every test dataset of the project that holds it has in at least
+    ``TEST_LATER_SHARE`` of its rows (a sample of ``sample_rows``) a value above all of them, and
+    at least one test dataset holds it; else None."""
+    if dataset.type != DatasetType.TRAIN:
+        return None
+    values = ingest.read_dataset(storage, dataset, [column])[column]
+    if not pd.api.types.is_numeric_dtype(values) or values.isna().any():
+        return None
+    distinct = values.nunique()
+    if distinct < TIME_REPEATED_VALUES or len(values) < 2 * distinct:
+        return None
+    last = values.max()
+    shares = []
+    for other in projects.list_datasets(conn, dataset.project_id):
+        if other.type != DatasetType.TEST or column not in {name for name, _ in other.schema}:
+            continue
+        read = ingest.read_dataset_runs(storage, other, sample_rows, [column])[column]
+        later = pd.to_numeric(read, errors="coerce").dropna()
+        if len(later):
+            shares.append(float((later > last).mean()))
+    return values if shares and all(share >= TEST_LATER_SHARE for share in shares) else None
+
+
 def test_dates_between(
     storage,
     conn,
@@ -1805,6 +1834,23 @@ def _order_works(found: Proposal, order: pd.Series) -> bool:
     try:
         y, _, nfolds = validate_target(found.y, found.task, TrainConfig.nfolds)
         make_time_folds(pd.factorize(order, sort=True)[0], y, found.task, nfolds)
+    except ConfigError:
+        return False
+    return True
+
+
+def _group_order_works(
+    ctx: ToolContext, dataset: Dataset, found: Proposal, order: pd.Series, group: str
+) -> bool:
+    """``_order_works`` with ``group`` as the group column too: training places a group by its
+    last row, so groups that all end at the same time leave nothing to validate on."""
+    if not _order_works(found, order):
+        return False
+    groups = ingest.read_dataset(ctx.storage, dataset, [group])[group]
+    try:
+        y, _, nfolds = validate_target(found.y, found.task, TrainConfig.nfolds)
+        codes = pd.factorize(groups, use_na_sentinel=False)[0]
+        make_time_folds(pd.factorize(order, sort=True)[0], y, found.task, nfolds, codes)
     except ConfigError:
         return False
     return True
@@ -3028,6 +3074,31 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
     shift = shift_from_training(ctx.storage, ctx.conn, dataset, profile, kept, group)
     if warning := _shift_warning(shift):
         warnings.append(warning)
+        # unless a time column is set or offered already
+        if "time_column" not in overrides and not repeated and panel_date is None:
+            for name in shift[1]:
+                values = larger_numbers_in_test(ctx.storage, ctx.conn, dataset, name, rows)
+                group = overrides.get("cv_group_column")
+                if values is not None and (
+                    _order_works(found, values)
+                    if group is None
+                    else _group_order_works(ctx, dataset, found, values, group)
+                ):
+                    column = clean_text(name)
+                    warnings.append(
+                        _warning(
+                            "time_test_larger",
+                            f"the values of column '{column}' in the test data are all larger "
+                            "than those of the training rows. If it counts time (the hour or the "
+                            "step of each row, say), the rows to predict follow the ones the "
+                            "model learns from: time_column set to it validates later rows after "
+                            "earlier ones, so the score is not too good; it turns the search for "
+                            "derived features off. If it does not count time, leave time_column "
+                            "empty",
+                            column=column,
+                        )
+                    )
+                    break
     if "sort_metric" in overrides:
         overrides["sort_metric"] = _metric_for(
             overrides["sort_metric"], found.y, task, survival=event is not None
