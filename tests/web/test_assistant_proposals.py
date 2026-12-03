@@ -105,6 +105,24 @@ def test_the_card_shows_the_settings_that_are_not_the_default(setup):
     assert "Ranking metric" in html and "Quadratic weighted kappa (classification)" in html
 
 
+def test_a_base_column_is_shown_on_the_card_and_trained_with(setup):
+    world, proposal = proposal_of(setup, target="sepal width (cm)")
+    changed = dict(proposal.config, task="auto", base_column="petal width (cm)", sort_metric="auto")
+    changed["ignored_columns"] = []
+    with closing(connect(world.client)) as conn:
+        conn.execute(
+            "UPDATE chat_proposals SET config_json = ? WHERE id = ?",
+            (json.dumps(changed), proposal.id),
+        )
+        conn.commit()
+    world.login("ed")
+    assert "Learn the difference from" in world.client.get(world.path(page_of(proposal))).text
+    assert post(world, "confirm", proposal).status_code == 303
+    _, job_id = stored(world, proposal)
+    with closing(connect(world.client)) as conn:
+        assert jobs.get_job(conn, job_id).payload["config"]["base_column"] == "petal width (cm)"
+
+
 def test_the_card_shows_the_event_column_of_a_time_that_may_be_cut_short(setup):
     world, proposal = proposal_of(setup)
     page = f"/projects/{world.p}/assistant?c={proposal.conversation_id}"

@@ -298,6 +298,8 @@ def submit_training(
         raise ConfigError(f"unknown columns in ignored_columns: {unknown}")
     if config.cv_group_column is not None and config.cv_group_column not in columns:
         raise ConfigError(f"cv_group_column '{config.cv_group_column}' is not in the data")
+    if config.base_column is not None and config.base_column not in columns:
+        raise ConfigError(f"base_column '{config.base_column}' is not in the data")
     if config.time_column is not None and config.time_column not in columns:
         raise ConfigError(f"time column '{config.time_column}' is not in the data")
     if config.event_column is not None and config.event_column not in columns:
@@ -363,6 +365,8 @@ def check_target(
     except KeyError:  # storage: no such object
         raise DatasetNotFound(dataset.id) from None
     resolved = infer_task(y) if task == "auto" else task
+    if config is not None and config.base_column is not None:
+        resolved = "regression"  # (as AutoML.fit reads the difference, however few its values)
     encoded, classes, _ = validate_target(y, resolved, nfolds)
     if config is not None:
         if config.quantile is not None and resolved != "regression":

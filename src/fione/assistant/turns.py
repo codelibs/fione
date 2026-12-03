@@ -128,7 +128,14 @@ def _acknowledgement(kind: str, result: dict, args: dict | None = None) -> dict:
     else:
         summary = {
             k: config.get(k)
-            for k in ("target", "task", "ignored_columns", "cv_group_column", "time_column")
+            for k in (
+                "target",
+                "task",
+                "ignored_columns",
+                "cv_group_column",
+                "time_column",
+                "base_column",
+            )
         }
     warnings = [w["message"] for w in result.get("warnings") or [] if isinstance(w, dict)]
     return {

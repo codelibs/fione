@@ -402,6 +402,21 @@ def test_metrics_and_seed_the_engine_cannot_use_are_refused_up_front(
     assert job_count(conn) == 0
 
 
+def test_a_base_column_is_checked_at_submit_as_a_regression(conn, storage, owner, project):
+    last = [10 * (i % 3) for i in range(60)]
+    frame = pd.DataFrame({"last": last, "price": [v + i % 2 for i, v in enumerate(last)]})
+    frame = frame.assign(price=frame["price"] % 3)  # few whole numbers: classes without a base
+    data = io.BytesIO(frame.to_csv(index=False).encode())
+    dataset = ingest_csv(storage, conn, project.id, "few", DatasetType.TRAIN, data)
+    config = {**CONFIG, "target": "price", "base_column": "last", "sort_metric": "rmse"}
+    with pytest.raises(ConfigError, match="base_column 'nope' is not in the data"):
+        models.submit_training(
+            conn, storage, owner, project.id, dataset.id, {**config, "base_column": "nope"}
+        )
+    job = models.submit_training(conn, storage, owner, project.id, dataset.id, config)
+    assert job.payload["config"]["base_column"] == "last"
+
+
 def test_a_tuned_decision_needs_a_metric_that_counts_right_answers(conn, storage, owner, project):
     frame = pd.read_csv(io.BytesIO(iris_csv()))
     two = frame[frame["species"] != "virginica"]
