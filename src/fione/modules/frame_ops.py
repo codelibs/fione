@@ -1301,12 +1301,12 @@ _op(
             "type": "string",
             "maxLength": 1000,
             "description": (
-                'numbers and columns (col("a b") for a name with spaces or symbols); + - * / **'
+                'numbers and columns (col("a b") for names with spaces or symbols); + - * / **'
                 ' == != < <= > >= & | ~ (1 or 0; team == "home" for text); abs sqrt log log1p exp'
                 " floor sin cos radians min2 max2 mod2 atan2 clip isnull where(cond, x, y); rowsum"
                 ' rowmean rowcount rowmax rowmin of values or patterns ("x_*"); days(date column);'
-                " number(text column); listmean listmin listmax liststd listquantile(column, q)"
-                " of a column of JSON lists; nan. Infinite is empty."
+                " number(text column); rownumber(); listmean listmin listmax liststd"
+                " listquantile(column, q) of JSON lists; nan. Infinite is empty."
             ),
         },
     },

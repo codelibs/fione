@@ -516,6 +516,9 @@ An expression is built from:
   `min2(x, y)` and `max2(x, y)` (the smaller and larger of two values), `mod2(x, y)` (the remainder of `x` over `y`, with the sign of `y`; empty for a `y` of 0:
   `mod2(month_index, 12)` is the month of the year), `clip(x, low, high)`, `isnull(x)` (1 where `x` is empty) and `where(condition, x, y)`
   (`x` where the condition is true, `y` elsewhere).
+- `rownumber()` for the position of the row, 1 for the first. On its own it makes a column of
+  whole numbers, such as the order of the rows of a file listed in time order (see
+  [Data that follows time](#data-that-follows-time)).
 - `days(column)` for a column of dates, or of text written year-month-day (`2015-07-01`, with a time
   of day if you like): the days since 1970-01-01, with the time of day as a fraction, and empty
   for a missing date. A column of whole numbers that training reads as dates is one too: dates
@@ -815,6 +818,12 @@ Each fold learns from almost all the rows, so a trial takes longer and fewer tri
 time. A window with no row gives no fold, and windows that leave fewer earlier rows than the
 first window holds are refused. Whole-number dates (20141021, a Unix time) are counted in days
 too, as the date features read them.
+
+When the rows are listed in time order but no column says so, add the calculated column
+`rownumber()`, choose it as the time column and leave it out of the inputs (among the ignored
+columns), so that the rows to predict do not need it. A proposal that is not told the time column
+leaves such a column out as an id; one that is given it as `time_column` keeps it as an input.
+
 The assistant's proposal does not set it for you, but takes it (`time_column`, a column other than
 the target with a value on every row). When a column of dates exists and a test dataset of the
 project holds it with at least 99% of its dates after the last training date, the proposal says so
