@@ -286,8 +286,9 @@ THOUSANDS_NUMBER = r"^-?([1-9][0-9]{0,2}(,[0-9]{3})+|0|[1-9][0-9]*)(\.[0-9]+)?$"
 _PLAIN_NUMBER = r"^[+-]?((0|[1-9][0-9]*)(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$"
 _FLOAT_MARK = r"[.eE]"
 _SMALL_INTEGER = r"^(-?[1-9][0-9]{0,14}|0)$"  # at most 15 digits: a float64 holds it exactly
-# what the CSV reader reads as missing; after trimming blanks, a cell like this is missing too
-_NULL_TEXTS = pa.array(pacsv.ConvertOptions().null_values)
+# what the CSV reader reads as missing, and ?, which it reads as text; in a column of numbers a
+# cell like this, after trimming blanks, is missing
+_NULL_TEXTS = pa.array([*pacsv.ConvertOptions().null_values, "?"])
 
 
 def _group_rows(columns: int) -> int:
@@ -318,19 +319,19 @@ def _integers(numbers: pa.Array) -> pa.Array:
     return pc.replace_substring_regex(pc.replace_substring(whole, ",", ""), r"^\+", "")
 
 
-def blank_padded_numbers(levels: pd.Series) -> pd.Series:
+def marked_numbers(levels: pd.Series) -> pd.Series:
     """The values of ``levels`` (the values a model learned for a text column) that have blanks
-    around them, the numbers first, when all of them are numbers or missing markers once
-    trimmed, one is a number, and none is beyond what an upload reads as a number (see
+    around them or are ``?``, the numbers first, when all of them are numbers or missing markers
+    once trimmed, one is a number, and none is beyond what an upload reads as a number (see
     ``_number_columns``): the column an upload now reads as numbers. Empty when the levels are
     anything else."""
     text = levels[levels.map(lambda value: isinstance(value, str))]
     trimmed = text.str.strip()
-    padded = text[text != trimmed]
+    marked = text[(text != trimmed) | (trimmed == "?")]
     markers = trimmed.isin(_NULL_TEXTS.to_pylist())
     numbers = trimmed[~markers]
-    none = padded.iloc[:0]
-    if not len(padded) or not len(numbers) or len(text) != len(levels):
+    none = marked.iloc[:0]
+    if not len(marked) or not len(numbers) or len(text) != len(levels):
         return none
     if not (numbers.str.fullmatch(_PLAIN_NUMBER) | numbers.str.fullmatch(THOUSANDS_NUMBER)).all():
         return none
@@ -339,8 +340,8 @@ def blank_padded_numbers(levels: pd.Series) -> pd.Series:
     limit = _MAX_EXACT_FLOAT_INT if fraction else 2**63 - 1
     if any(abs(int(value)) > limit for value in whole):
         return none
-    is_marker = markers[padded.index]
-    return pd.concat([padded[~is_marker], padded[is_marker]])  # a number first, to show
+    is_marker = markers[marked.index]
+    return pd.concat([marked[~is_marker], marked[is_marker]])  # a number first, to show
 
 
 def _scan_number_column(file: pq.ParquetFile, name: str, thousands: bool) -> pa.DataType | None:
@@ -355,6 +356,7 @@ def _scan_number_column(file: pq.ParquetFile, name: str, thousands: bool) -> pa.
         trimmed, missing = _trimmed(values)
         numbers = pc.filter(trimmed, pc.invert(missing))
         marked = marked or pc.any(pc.not_equal(values, trimmed)).as_py()
+        marked = marked or pc.any(pc.equal(trimmed, "?")).as_py()
         if len(numbers) and pc.all(pc.match_substring_regex(numbers, _SMALL_INTEGER)).as_py():
             number = True  # the usual column: whole numbers a float64 holds exactly
         elif len(numbers):
@@ -379,14 +381,14 @@ def _scan_number_column(file: pq.ParquetFile, name: str, thousands: bool) -> pa.
 
 def _number_columns(parquet: Path, schema: pa.Schema, thousands: bool) -> dict[str, pa.DataType]:
     """The text columns of ``parquet`` whose values, trimmed of surrounding blanks, are all
-    numbers (or missing: empty, ``NA``, ``null``...), with the number type each reads as: int64,
-    or float64 when a value has a fraction or an exponent. At least one value must show a
+    numbers (or missing: empty, ``NA``, ``null``, ``?``...), with the number type each reads as:
+    int64, or float64 when a value has a fraction or an exponent. At least one value must show a
     thousands separator (``16,853``, ``1,234,567.5``, in a comma-delimited file only: elsewhere a
-    comma may be a decimal one) or blanks around it (``' 35'``, ``'12 '``), and one must be a
-    number, so ``0,123`` and other text stay text, as do numbers with a leading zero, whole
-    numbers beyond int64, and whole numbers beyond what a float64 holds exactly in a column with
-    fractions. The columns are scanned one at a time, so a table of many text columns is not read
-    in full for the few that stay candidates."""
+    comma may be a decimal one), blanks around it (``' 35'``, ``'12 '``) or be ``?``, and one
+    must be a number, so ``0,123`` and other text stay text, as do numbers with a leading zero,
+    whole numbers beyond int64, and whole numbers beyond what a float64 holds exactly in a column
+    with fractions. The columns are scanned one at a time, so a table of many text columns is not
+    read in full for the few that stay candidates."""
     found = {}
     with pq.ParquetFile(parquet) as file:
         for field in schema:
