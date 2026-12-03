@@ -20,7 +20,8 @@ spec 5.1/5.7) and spends it in phases:
    ``Family#2`` and ``Family#3``.
    After them come the *late* families (``LATE_ORDER``: LinearWide, for data with categorical
    columns that the linear view cuts short; the variants of TextLinear, for data with prose; and
-   LinearBoost, small trees boosted from a linear model; LinearSpline, a linear model with a
+   LinearBoost, small trees boosted from a linear model, and LinearOpen, the same on numbers
+   that are not clipped, for a regression on data with outliers; LinearSpline, a linear model with a
    curve for each number), and for a regression ranked by MAE,
    MEDAE or SMAPE with no ``quantile``, the L1 variants of the boosting families
    (``MEDIAN_ORDER``: LightGBM_L1, XGBoost_L1, CatBoost_L1, which learn the median; each after the
@@ -31,8 +32,8 @@ spec 5.1/5.7) and spends it in phases:
    leave), never the time of the later phases:
    each one the search time still left times its ``LATE_WEIGHTS`` share among the late families
    not yet run, and only when its first trial is expected to fit in that share (``cost`` times
-   the first trial of its reference family: TextLinear, Linear for LinearWide, LinearBoost and
-   LinearSpline,
+   the first trial of its reference family: TextLinear, Linear for LinearWide, LinearBoost,
+   LinearOpen and LinearSpline,
    the boosting family itself for its L1 variant). A late
    family that does not apply to the data is not run and changes nothing; one that does not
    improve the ensemble gets weight 0 from ``caruana``.
@@ -186,13 +187,15 @@ LATE_ORDER = (
     "TextLinearPlain",
     "TextLinearWide",
     "LinearBoost",
+    "LinearOpen",
     "LinearSpline",
     *MEDIAN_ORDER,
 )
 # sum 1; LinearBoost comes after the text ones and takes what they leave. LinearSpline has a
 # nominal weight: it takes what is left only where no median variant follows it, so LinearBoost
-# keeps nearly all the time it had.
-LATE_WEIGHTS = {
+# keeps nearly all the time it had. LinearOpen takes 1/16, and the others are scaled alike, so
+# that their shares are what they were wherever it does not apply.
+_OTHER_LATE_WEIGHTS = {
     "LinearWide": 5 / 64,
     "TextLinearChar": 25 / 128,
     "TextLinearPlain": 25 / 256,
@@ -202,6 +205,10 @@ LATE_WEIGHTS = {
     "LightGBM_L1": 59 / 256,
     "XGBoost_L1": 15 / 128,
     "CatBoost_L1": 15 / 128,
+}
+LATE_WEIGHTS = {
+    "LinearOpen": 1 / 16,
+    **{name: weight * 15 / 16 for name, weight in _OTHER_LATE_WEIGHTS.items()},
 }
 LATE_SHARE = 0.15  # of the search time is kept for the late families, when any applies
 # The first trial of a base family may take up to this share of the search time left, if that is
@@ -2108,9 +2115,11 @@ class AutoML:
 
     def _late_families(self, prep: Prep, X, y, task: Task) -> list[str]:
         """The late families this data suits, whose models would not be too big, and whose view
-        is not too wide (see ``_without_wide_linear_view``)."""
+        is not too wide (see ``_without_wide_linear_view``). LinearOpen is for regression: past
+        the training range it follows a number, and a class's probability would go to 0 or 1."""
+        families = [n for n in self.late if task == "regression" or n != "LinearOpen"]
         if len(X) * prep.linear_width > LINEAR_MAX_CELLS:
-            left_out = [name for name in self.late if FAMILIES[name].applies(prep, X)]
+            left_out = [name for name in families if FAMILIES[name].applies(prep, X)]
             if left_out:
                 self._notice_wide_linear_view(left_out, prep, len(X))
             return []
@@ -2118,7 +2127,7 @@ class AutoML:
         outputs = 1 if outputs == 2 else outputs
         late = [
             name
-            for name in self.late
+            for name in families
             if FAMILIES[name].applies(prep, X)
             and FAMILIES[name].coef_bytes(prep, outputs) <= SIZE_CAP
         ]

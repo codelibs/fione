@@ -147,7 +147,11 @@ def test_it_comes_after_linear_boost_and_takes_little_of_the_time_of_the_others(
 
     order, weights = automl_module.LATE_ORDER, automl_module.LATE_WEIGHTS
     medians = automl_module.MEDIAN_ORDER
-    assert order.index("LinearSpline") == order.index("LinearBoost") + 1
+    assert (
+        order.index("LinearSpline")
+        == order.index("LinearOpen") + 1
+        == order.index("LinearBoost") + 2
+    )
     assert sum(weights.values()) == pytest.approx(1.0)
     assert weights["LinearSpline"] <= weights["LinearBoost"] / 16
     for late in (("LinearBoost",), ("LinearBoost", *medians)):

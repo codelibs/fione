@@ -164,3 +164,34 @@ def test_the_explain_job_caps_the_threads_of_its_trees():
     explain.cap_threads(SimpleNamespace(members=[SimpleNamespace(spec=spec, models=[model])]), 2)
     assert model.booster.get_params()["n_jobs"] == 2
     np.testing.assert_array_equal(spec.predict(model, view), before)
+
+
+def test_linear_open_keeps_the_line_of_a_number_with_outliers_and_applies_only_then():
+    rng = np.random.default_rng(0)
+    X = pd.DataFrame({"a": rng.normal(size=400), "b": rng.normal(size=400)})
+    plain = Prep().fit(X)
+    assert not FAMILIES["LinearOpen"].applies(plain, X)
+    X.loc[:2, "a"] = [80.0, -90.0, 100.0]
+    prep = Prep().fit(X)
+    assert FAMILIES["LinearOpen"].applies(prep, X)
+    assert prep.linear(X)["f0"].abs().max() == 5.0
+    opened = prep.linear_open(X)
+    assert opened["f0"].abs().max() > 5.0
+    assert list(opened.columns) == list(prep.linear(X).columns)
+
+    # a target that follows the number: the open view's model reaches the outlier, past the clip
+    y = X["a"].to_numpy() + rng.normal(scale=0.1, size=len(X))
+    spec = FAMILIES["LinearOpen"]("regression", 0, 1)
+    model = spec.fit_full(spec.defaults, opened, y, Deadline(60), 20)
+    assert spec.predict(model, prep.linear_open(X.iloc[[2]]))[0] == pytest.approx(100, abs=5)
+
+
+def test_linear_open_is_a_late_family_of_a_regression_only():
+    df = _data(kind="regression")
+    df.loc[:2, "a"] = [80.0, -90.0, 100.0]
+    X, y = df.drop(columns="y"), df["y"].to_numpy()
+    prep = Prep().fit(X)
+    runner = AutoML(TrainConfig(target="y"))
+    assert "LinearOpen" in runner._late_families(prep, X, y, "regression")
+    late = runner._late_families(prep, X, (y > 0).astype(int), "classification")
+    assert "LinearBoost" in late and "LinearOpen" not in late

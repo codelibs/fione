@@ -227,6 +227,9 @@ def test_a_text_model_is_refused_a_fold_its_probe_says_is_far_too_short(slow):
     assert not slow.begun
 
 
+BOOSTED = ("LinearBoost", "LinearOpen")  # trees on a linear model's margin: they have rounds
+
+
 def test_only_the_text_models_have_the_probe_slack():
     slack = {name: spec.probe_slack for name, spec in FAMILIES.items()}
     text = {name for name, spec in FAMILIES.items() if spec.view in ("text", "text_plain")}
@@ -242,7 +245,7 @@ def test_fit_full_trains_the_requested_rounds_on_all_rows(name):
     view = getattr(prep, spec.view)(X)
     model = spec.fit_full(spec.defaults, view, y, Deadline(30), rounds=7)
     one_step = {  # fitted in one go: no rounds
-        name: 1 for name in FAMILY_NAMES if "Linear" in name and name != "LinearBoost"
+        name: 1 for name in FAMILY_NAMES if "Linear" in name and name not in BOOSTED
     }
     full = Forest.n_trees if issubclass(FAMILIES[name], Forest) else 7
     assert spec.rounds(model) == one_step.get(name, full)
@@ -256,7 +259,7 @@ def test_fit_full_trains_the_requested_rounds_on_all_rows(name):
 # so it finishes.
 @pytest.mark.parametrize(
     "name",
-    [name for name in FAMILY_NAMES if "Linear" not in name or name == "LinearBoost"],
+    [name for name in FAMILY_NAMES if "Linear" not in name or name in BOOSTED],
 )
 def test_fit_full_raises_when_it_cannot_finish(name):
     X, y = _classification(50_000, 30)

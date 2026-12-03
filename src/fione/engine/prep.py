@@ -410,6 +410,7 @@ class Prep:
 
     groups: tuple = ()  # class-level defaults: models pickled before these existed still load
     _logged: tuple = ()
+    _clipped: tuple = ()  # linear view columns with a training value past the clip (old: none)
     _knots: dict = {}  # linear view column -> where the splines view bends it (old: none)
     prose: tuple = ()
     lists: tuple = ()  # columns of JSON lists of numbers (``number_list_shape``), never prose
@@ -683,6 +684,11 @@ class Prep:
             for position in filled.columns
             if position not in self._no_trend
         }
+        self._clipped = tuple(
+            p
+            for p, (mean, std) in self._scale.items()
+            if ((filled[p] - mean).abs() > LINEAR_CLIP * std).any()
+        )
         self._flags = [p for p in base.columns if base[p].isna().any() and p not in self._no_trend]
         self._knots = self._fit_knots(filled)
         self._levels = {}
@@ -964,6 +970,15 @@ class Prep:
         that had missing values (``f3_na``) and one-hot levels of the categoricals (``f3_0``).
         The digits after ``f`` name the feature (position in ``feature_names``) a column
         derives from. Unseen and rare levels are all zeros."""
+        return self._linear(df, LINEAR_CLIP)
+
+    def linear_open(self, df: pd.DataFrame) -> pd.DataFrame:
+        """The ``linear`` view with the numbers not clipped: a target that follows a number
+        (a price on an earlier price) keeps its line out to the outliers, which the clip would
+        flatten."""
+        return self._linear(df, None)
+
+    def _linear(self, df: pd.DataFrame, clip: float | None) -> pd.DataFrame:
         base = self._base(df)
         base = base.drop(columns=list(self._no_trend))
         names = []
@@ -987,7 +1002,7 @@ class Prep:
                 if position in self._logged:
                     filled = np.log1p(filled.clip(lower=0))
                 scaled = (filled - mean) / std
-                out[:, at[position]] = scaled.clip(-LINEAR_CLIP, LINEAR_CLIP)
+                out[:, at[position]] = scaled if clip is None else scaled.clip(-clip, clip)
             if position in self._flags:
                 out[:, at[f"{position}_na"]] = values.isna()
         return pd.DataFrame(out, index=df.index, columns=names, copy=False)

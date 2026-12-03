@@ -17,12 +17,13 @@ from fione.engine.features import TextShape
 from fione.engine.model import Member, TrainedModel, feature_importance
 from fione.engine.prep import Prep
 
-# The variants of TextLinear; LinearWide is tested in test_engine_levels, LinearBoost in
-# test_engine_boost, LinearSpline in test_engine_splines.
+# The variants of TextLinear; LinearWide is tested in test_engine_levels, LinearBoost and
+# LinearOpen in test_engine_boost, LinearSpline in test_engine_splines.
 TEXT_LATE = tuple(
     name
     for name in LATE_ORDER
-    if name not in ("LinearWide", "LinearBoost", "LinearSpline") and name not in MEDIAN_ORDER
+    if name not in ("LinearWide", "LinearBoost", "LinearOpen", "LinearSpline")
+    and name not in MEDIAN_ORDER
 )
 CLASSES = ["food", "law", "space"]
 
