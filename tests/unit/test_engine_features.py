@@ -587,6 +587,20 @@ def test_text_pairs_compare_running_texts_even_when_other_text_columns_rank_high
     assert labels.index("similarity of texts") < labels.index("text tokens of c0")
 
 
+def test_candidates_try_the_differences_between_dates_before_the_groups_of_each_text():
+    days = pd.date_range("2024-01-01", periods=300, freq="D")
+    X = pd.DataFrame(
+        {
+            "start": days,
+            "end": days + pd.to_timedelta(np.arange(300) % 30, unit="D"),
+            "ids": [" ".join(str(i * 7 + k) for k in range(9)) for i in range(300)],
+        }
+    )
+    labels = [g.label for g in features.candidates(Prep().fit(X), X, [])]
+    assert labels.index("differences between dates") < labels.index("text tokens of ids")
+    assert labels.index("text shape of ids") < labels.index("more parts of dates")
+
+
 def test_the_gate_adopts_text_pairs_that_explain_whether_two_texts_match(monkeypatch):
     rng = np.random.default_rng(0)
     words = [f"w{i}" for i in range(300)]

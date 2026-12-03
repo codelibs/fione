@@ -1608,6 +1608,10 @@ def candidates(
         pairs = None
     if embedding is not None and len(embedding_columns) > 1:
         found.append(EmbeddingPairs(list(embedding_columns), embedding))
+    # Before the texts' own groups, which take long on long texts: the time between two dates is
+    # quick to judge and often what the outcome follows.
+    if len(dates) > 1:
+        found.append(DateDifferences(dates[:MAX_PAIR_COLUMNS]))
     for column in by_rank(text)[:MAX_TEXT_COLUMNS]:
         found += [TextTokens(column), TextShape(column)]
     # Codes of one length that are nearly unique are frequency encoded and nothing else: their
@@ -1626,8 +1630,6 @@ def candidates(
         found.append(RowStatistics(prep.numeric_columns))
     if dates:
         found.append(DateParts(dates, prep.timed, prep.calendar))
-    if len(dates) > 1:
-        found.append(DateDifferences(dates[:MAX_PAIR_COLUMNS]))
     if small and numbers:
         found.append(GroupMeans(small[:3], numbers[:3]))
     if len(numbers) > 1:
