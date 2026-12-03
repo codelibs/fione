@@ -786,7 +786,9 @@ def rolling(df, params, ctx):
     rows next to the row, whatever their order. ``after`` and ``around`` read rows that come later,
     so they suit data whose later rows are known when a row is predicted, not a forecast.
     A row with no ``order`` or no ``by`` value gets empty values and is left out of the windows of
-    the others. A window at the edge of a group is shorter."""
+    the others. A window at the edge of a group is shorter. ``columns`` may name the ``order``
+    column itself when it holds numbers (one of dates is left out): with a window of 1 before,
+    its ``max`` is the order of the row before, such as the time of the previous event."""
     order = require_column(df, params["order"])
     by = pick_columns(df, params["by"]) if params["by"] else []
     if order in by:
@@ -795,9 +797,15 @@ def rolling(df, params, ctx):
         raise ModuleError("by and columns cannot name a column twice")
     if not params["columns"]:
         raise ModuleError("name the columns to summarize")
-    columns = [c for c in pick_columns(df, params["columns"]) if c != order and c not in by]
+    # an order column of numbers is summarized like any other; one of dates is left out
+    dated = not pd.api.types.is_numeric_dtype(df[order])
+    columns = [
+        c for c in pick_columns(df, params["columns"]) if c not in by and not (dated and c == order)
+    ]
     if not columns:
-        raise ModuleError("the columns to summarize cannot be only the order or the by columns")
+        raise ModuleError(
+            "the columns to summarize cannot be only the by columns or an order column of dates"
+        )
     for column in columns:
         if not pd.api.types.is_numeric_dtype(df[column]):
             raise ModuleError(f"column '{column}' is not numeric")
