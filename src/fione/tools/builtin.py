@@ -2488,6 +2488,7 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
     # The list is shared with the ids and constants; constants give way, as training leaves them
     # out itself, so that no column the test data lacks stays in.
     candidates = [n for n in lacking if n not in elsewhere and _is_plain(n)]
+    unusable = dict.fromkeys(candidates, "not in the test data")  # all, past the cap too
     _make_room(ignored, suggestions, left_out, constant_names, len(candidates))
     room = max(_MAX_IGNORED_LISTED - len(ignored), 0)
     left_out_here = candidates[:room]
@@ -2528,6 +2529,7 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
         if n not in elsewhere
     ]
     candidates = [n for n in empty if _is_plain(n)]
+    unusable |= dict.fromkeys(candidates, "empty in the test data")
     _make_room(ignored, suggestions, left_out, constant_names, len(candidates))
     room = max(_MAX_IGNORED_LISTED - len(ignored), 0)
     left_empty = candidates[:room]
@@ -3053,8 +3055,9 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
         # an id is only a guess from the values (whole numbers, each once), which naming it
         # overrules; every other reason to leave a column out means predictions could not use it
         why = [s for s in suggestions if s["column"] == clean_text(base) and s["code"] != "id"]
-        if why or base in left_out:
-            reason = why[0]["reason"] if why else "constant column"
+        reason = unusable.get(base) or (why[0]["reason"] if why else None)
+        if reason or base in left_out:
+            reason = reason or "constant column"
             raise ToolError(f"base_column cannot be used, as the column is left out: {reason}")
         ignored = [n for n in ignored if n != base]
         suggestions = [s for s in suggestions if s["column"] != clean_text(base)]

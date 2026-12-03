@@ -1469,6 +1469,15 @@ def test_propose_suggests_a_base_column_only_the_target_stays_near(env, factor, 
     assert "base_column_hint" not in named and "leak_correlated" not in named
 
 
+@pytest.mark.parametrize("test", ["lacking", "empty"])
+def test_propose_refuses_a_base_column_past_the_columns_it_lists(env, monkeypatch, test):
+    monkeypatch.setattr(builtin, "_MAX_IGNORED_LISTED", 0)
+    frame = _price_frame().drop(columns=["y"])
+    frame = frame.drop(columns=["last"]) if test == "lacking" else frame.assign(last=np.nan)
+    with pytest.raises(ToolError, match="not in the test" if test == "lacking" else "empty in"):
+        _propose_with_base(env, "last", frame)
+
+
 def _shifted(result):
     return next((w for w in result["warnings"] if w["code"] == "test_shift"), None)
 
