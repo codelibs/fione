@@ -457,6 +457,11 @@ def contributions(model: TrainedModel, df: pd.DataFrame) -> Contributions:
     values = phi @ attribution(model.prep).T  # features -> input columns (model.columns order)
     if model.task == "regression" and model.config.target_transform == "log1p":
         values, bias = _in_target_units(values, bias)
+    if model.config.base_column is not None:
+        # The added column counts as that column's: its mean is part of the bias.
+        mean = model.added.mean
+        values[:, 0, model.columns.index(model.config.base_column)] += model.base_values(df) - mean
+        bias = bias + mean
     return Contributions(
         list(model.columns),
         outputs,
@@ -576,6 +581,12 @@ def partial_dependence(
         grid, values = _grid(background[column], kind, grid_size, column in model.prep.dayfirst)
     if not grid:
         raise ValueError(f"the column {column!r} has no values in the background")
+    base = model.config.base_column
+    if base is not None and base != column:  # a row without the added number has no prediction
+        numbers = pd.to_numeric(background[base], errors="coerce")
+        background = background[np.isfinite(numbers.to_numpy("float64", na_value=np.nan))]
+        if not len(background):
+            raise ValueError(f"the background has no number in the column {base!r}")
     rows = np.random.default_rng(seed).permutation(len(background))[:max_rows]
     needed = set(model.columns)
     used = [c for c in background.columns if c in needed]

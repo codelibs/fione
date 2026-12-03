@@ -35,6 +35,9 @@ class DeadlineExceeded(Exception):
 _TASKS = ("auto", "classification", "regression")
 _DECISIONS = ("argmax", "balanced", "tuned", "cost")
 _TRANSFORMS = ("none", "log1p")
+# The metrics that adding the same number to a target and its prediction does not change, so that
+# the scores of the learned difference are the scores of the target (see ``base_column``).
+BASE_METRICS = ("rmse", "mae", "mse", "medae", "pinball")
 # The folds' random_state (numpy's RandomState through scikit-learn) takes 0..2**32 - 1.
 MAX_SEED = 2**32 - 1
 MAX_COST = 1e12  # the largest cost_miss or cost_false_alarm
@@ -122,6 +125,10 @@ class TrainConfig:
     cost_miss: float | None = None
     cost_false_alarm: float | None = None
     target_transform: Literal["none", "log1p"] = "none"
+    # A regression whose target stays near a numeric column (a price near the last price): the
+    # models learn the target minus this column, which every prediction adds back. The column
+    # stays a feature. Ranked by an error in the target's units. None: the target as it is.
+    base_column: str | None = None
     feature_engineering: bool = True
     stopping_rounds: int = 10
     stopping_metric: str = "auto"
@@ -325,6 +332,7 @@ class TrainConfig:
                 self.embedding_for(f"TextEmbedding{at + 2}").validate()
             except ConfigError as e:
                 raise ConfigError(f"embedding_extra[{at}]: {e}") from None
+        self._check_base()
         event = self.event_column
         if event is None:
             if "concordance" in (self.stopping_metric.lower(), self.sort_metric.lower()):
@@ -344,6 +352,28 @@ class TrainConfig:
             if getattr(self, name).lower() not in ("auto", "concordance"):
                 raise ConfigError(f"{name} must be auto or concordance with an event_column")
         return self
+
+    def _check_base(self) -> None:
+        base = self.base_column
+        if base is None:
+            return
+        if not isinstance(base, str) or not base:
+            raise ConfigError("base_column must name a column or be empty")
+        if base == self.target:
+            raise ConfigError("base_column cannot be the target")
+        if base in self.ignored_columns:
+            raise ConfigError("base_column cannot be in ignored_columns: predictions add it back")
+        if self.task == "classification":
+            raise ConfigError("base_column needs a regression, not a classification")
+        if self.target_transform != "none":
+            raise ConfigError("base_column cannot be used with a target_transform")
+        if self.event_column is not None:
+            raise ConfigError("base_column cannot be used with an event_column")
+        for name in ("stopping_metric", "sort_metric"):
+            if getattr(self, name).lower() not in ("auto", *BASE_METRICS):
+                raise ConfigError(
+                    f"{name} must be auto or one of {list(BASE_METRICS)} with a base_column"
+                )
 
     @classmethod
     def from_dict(cls, data: dict) -> "TrainConfig":

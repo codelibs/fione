@@ -1410,6 +1410,65 @@ def _propose_train_and_test(env, train, test):
             projects.delete_dataset(env.conn, env.storage, ds.id)
 
 
+def _price_frame(n=200):
+    rng = np.random.default_rng(0)
+    last = rng.lognormal(4.0, 1.5, n)  # skewed: without a base column, log1p would be set
+    z, step = rng.normal(size=n), rng.normal(size=n) ** 2
+    return pd.DataFrame({"last": last, "z": z, "y": last + step})
+
+
+def _propose_with_base(env, base, test=None):
+    made = [
+        ingest.ingest_batches(
+            env.storage, env.conn, env.project.id, "train", DatasetType.TRAIN, [_price_frame()]
+        )
+    ]
+    if test is not None:
+        made.append(
+            ingest.ingest_batches(
+                env.storage, env.conn, env.project.id, "test", DatasetType.TEST, [test]
+            )
+        )
+    try:
+        args = {"dataset_id": made[0].id, "target": "y", "base_column": base}
+        return call(env, "propose_training_config", args)
+    finally:
+        for ds in made:
+            projects.delete_dataset(env.conn, env.storage, ds.id)
+
+
+def test_propose_takes_a_base_column_that_is_named(env):
+    config = _propose_with_base(env, "last")["config"]
+    assert config["base_column"] == "last" and config["task"] == "regression"
+    assert config["sort_metric"] == "auto" and config["target_transform"] == "none"
+    assert "last" not in config["ignored_columns"]
+
+
+@pytest.mark.parametrize(
+    "base, test, says",
+    [
+        ("nothing", None, "not a column"),
+        ("y", None, "other than the target"),
+        ("last", _price_frame().drop(columns=["y", "last"]), "not in the test data"),
+        ("last", _price_frame().drop(columns=["y"]).assign(last=np.nan), "empty in the test"),
+    ],
+)
+def test_propose_refuses_a_base_column_it_cannot_add_back(env, base, test, says):
+    with pytest.raises(ToolError, match=says):
+        _propose_with_base(env, base, test)
+
+
+@pytest.mark.parametrize("factor, hinted", [(1.0, True), (10.0, False)])
+def test_propose_suggests_a_base_column_only_the_target_stays_near(env, factor, hinted):
+    frame = _price_frame()
+    frame["last"] *= factor  # moves with the target as closely, but on another scale
+    result = _propose_frame(env, frame, "y")
+    assert result["config"].get("base_column") is None
+    assert ("base_column_hint" in codes(result)) is hinted
+    named = codes(_propose_with_base(env, "last"))
+    assert "base_column_hint" not in named and "leak_correlated" not in named
+
+
 def _shifted(result):
     return next((w for w in result["warnings"] if w["code"] == "test_shift"), None)
 

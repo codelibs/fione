@@ -100,6 +100,7 @@ SINGLE_FIELDS = (
     "balance_classes",
     "decision",
     "target_transform",
+    "base_column",
     "cv_group_column",
     "feature_engineering",
     "stopping_rounds",
@@ -598,6 +599,7 @@ def _form_values(defaults: dict) -> dict:
     ):
         values[name] = str(defaults[name])
     values["cv_group_column"] = defaults["cv_group_column"] or ""
+    values["base_column"] = defaults["base_column"] or ""
     values["stopping_tolerance"] = f"{defaults['stopping_tolerance']:g}"
     for name in FLAGS:
         values[name] = defaults[name]
@@ -719,6 +721,10 @@ def _parse_train(form: FormData, names: list[str], inferred_task: str):
     if values["target_transform"] not in TRANSFORMS:
         errors["target_transform"] = "train.error.target_transform"
     config["target_transform"] = values["target_transform"]
+    base = values["base_column"]
+    if base and (base == target or base not in names or base not in inputs):
+        errors["base_column"] = "train.error.base_column"
+    config["base_column"] = base or None
     group = values["cv_group_column"]
     if group and (group == target or group not in names):
         errors["cv_group_column"] = "train.error.cv_group_column"

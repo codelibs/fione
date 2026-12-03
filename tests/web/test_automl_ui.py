@@ -454,6 +454,7 @@ def test_every_training_parameter_round_trips_into_the_job(world):
         "keep_cv_fold_assignment": True,
         "ignored_columns": ["sepal width (cm)", "petal length (cm)"],
         "cv_group_column": None,
+        "base_column": None,
         "cv_repeats": None,
         "quantile": None,  # not on the form
         "event_column": None,  # not on the form
@@ -531,6 +532,26 @@ def test_the_log_transform_is_queued_and_a_bad_one_is_refused(world):
         url, data=form_for(csrf, target_transform="sqrt"), follow_redirects=False
     )
     assert refused.status_code == 422
+
+
+def test_the_base_column_is_queued_and_one_not_learned_from_is_refused(world):
+    csrf = world.login("ed")
+    url = world.path("/projects/{p}/datasets/{train}/train")
+    form = {"task": "regression", "target": "sepal width (cm)", "inputs": ["petal width (cm)"]}
+    form |= {"stopping_metric": "auto", "sort_metric": "auto", "balance_classes": None}
+    form |= {"time_column": ""}
+    sent = world.client.post(
+        url, data=form_for(csrf, **form, base_column="petal width (cm)"), follow_redirects=False
+    )
+    job_id = int(location(sent).rsplit("/", 1)[1])
+    with closing(connect(world.client)) as conn:
+        assert store.get_job(conn, job_id).payload["config"]["base_column"] == "petal width (cm)"
+    for left_out in ("sepal length (cm)", "sepal width (cm)", "nothing"):
+        refused = world.client.post(
+            url, data=form_for(csrf, **form, base_column=left_out), follow_redirects=False
+        )
+        assert refused.status_code == 422
+    assert 'name="base_column"' in world.client.get(url).text
 
 
 def test_the_group_column_is_queued_and_a_bad_one_is_refused(world):

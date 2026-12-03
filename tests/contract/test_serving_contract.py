@@ -86,6 +86,16 @@ def reg_model():
 
 
 @pytest.fixture(scope="module")
+def base_model():
+    """A regression that learns its target as the difference from the column ``x``."""
+    frame = _japanese_frame().drop(columns=["判定"])
+    config = TrainConfig(
+        target="value", base_column="x", max_runtime_secs=10, max_models=2, nfolds=3
+    )
+    return AutoML(config, lambda event: None).fit(frame)
+
+
+@pytest.fixture(scope="module")
 def bin_model():
     """A yes/no model whose inputs are named ``bias`` and ``BiasTerm`` (and ``color``)."""
     frame = (
@@ -237,6 +247,16 @@ def test_japanese_names_and_labels_round_trip(jp):
     (row,) = strict(r.text)["predictions"]
     assert row["label"] in LABELS and row["index"] == sorted(LABELS).index(row["label"])
     assert row["label"] in r.text  # not \u-escaped
+
+
+def test_a_row_without_the_base_column_costs_only_itself(base_model, stored):
+    client = client_for(stored(base_model)[1])
+    rows = [JP_ROW, dict(JP_ROW, x=None), JP_ROW]
+    out = strict(invoke(client, rows, contributions=True).text)["predictions"]
+    assert "base_column 'x'" in out[1]["exception"]
+    for row in (out[0], out[2]):
+        parts = row["contributions"]
+        assert parts["bias"] + sum(parts["columns"].values()) == pytest.approx(row["value"])
 
 
 def invoke_text(client, instances):

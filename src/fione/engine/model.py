@@ -27,6 +27,14 @@ class Member:
 
 
 @dataclass
+class AddedColumn:
+    """What a model with a base_column keeps of it. A class of its own, so that code that cannot
+    add the column back cannot load such a model instead of predicting the difference."""
+
+    mean: float  # over the training rows: what the bias of the contributions holds
+
+
+@dataclass
 class TrainedModel:
     task: Task
     target: str
@@ -52,6 +60,8 @@ class TrainedModel:
     # The classes' shares of the training data when the probabilities are delivered shifted to
     # equal class priors (sort_metric="balanced_logloss"); older models have none.
     proba_shift: np.ndarray | None = None
+    # With a base_column: what predictions need besides its name. None: no base_column.
+    added: "AddedColumn | None" = None
     # 0.0 when no training target is below 0: a regression prediction is not delivered below it.
     target_floor: float | None = None
 
@@ -82,12 +92,18 @@ class TrainedModel:
             proba = shift_to_equal_priors(proba, self.proba_shift)
         return pd.DataFrame(proba, index=df.index, columns=self.classes_)
 
+    def base_values(self, df: pd.DataFrame) -> np.ndarray:
+        """The numbers of the base_column that the predictions of ``df``'s rows add back."""
+        return base_values(df, self.config.base_column)
+
     def predict(self, df: pd.DataFrame) -> pd.Series:
         """Predicted labels (the target's values and dtype) or floats, on ``df``'s index."""
         raw = self._predict(df)
         if self.task == "regression":
             if self.config.target_transform == "log1p":
                 raw = np.expm1(raw)
+            if self.config.base_column is not None:
+                raw = raw + self.base_values(df)
             if self.target_floor is not None:
                 raw = np.maximum(raw, self.target_floor)
             if isinstance(self.class_prior, Cuts):  # rounded_qwk: the rating its cut points give
@@ -97,6 +113,20 @@ class TrainedModel:
             raw = shift_to_equal_priors(raw, self.proba_shift)
         labels = np.asarray(self.classes_, dtype=object)[self.choose(raw)]
         return pd.Series(labels, index=df.index, name=self.target).astype(self.label_dtype)
+
+
+def base_values(df: pd.DataFrame, column: str) -> np.ndarray:
+    """``column`` of ``df`` as numbers; ``ConfigError`` when a row holds none."""
+    if column not in df.columns:
+        raise ConfigError(f"base_column '{column}' is not in the data")
+    values = pd.to_numeric(df[column], errors="coerce").to_numpy("float64", na_value=np.nan)
+    bad = int((~np.isfinite(values)).sum())
+    if bad:
+        raise ConfigError(
+            f"base_column '{column}' is added back to every prediction and must hold a number "
+            f"on every row (rows without one: {bad:,})"
+        )
+    return values
 
 
 def _normalised(values: np.ndarray) -> np.ndarray:
