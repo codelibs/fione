@@ -3076,6 +3076,52 @@ def _propose_with_datasets(env, train, tests, target="label", **args):
             projects.delete_dataset(env.conn, env.storage, ds.id)
 
 
+@pytest.mark.parametrize(
+    ("steps", "first", "said"),
+    [
+        (50, 50, True),  # every step of the test data is after the training ones
+        (50, 40, False),  # the test steps are the last ten of the training ones
+        (10, 10, False),  # too few different values to order the rows
+        (600, 600, False),  # a different value on every training row: nothing repeats
+    ],
+)
+def test_propose_says_when_a_number_of_the_test_data_is_above_the_training_ones(
+    env, steps, first, said
+):
+    rng = np.random.default_rng(0)
+    train = pd.DataFrame(
+        {"step": np.repeat(np.arange(steps) + 0.5, 600 // steps), "x": rng.normal(size=600)}
+    )
+    train["label"] = train.x + rng.normal(size=600)
+    test = pd.DataFrame(
+        {"step": np.repeat(np.arange(first, first + 10) + 0.5, 20), "x": rng.normal(size=200)}
+    )
+    result = _propose_with_datasets(env, train, [test])
+    assert "test_shift" in codes(result)  # translated in both languages
+    assert ("time_test_larger" in codes(result)) is said
+    assert result["config"]["time_column"] is None
+    if said:
+        warning = next(w for w in result["warnings"] if w["code"] == "time_test_larger")
+        assert warning["params"] == {"column": "step"} and "turns the search" in warning["message"]
+        given = _propose_with_datasets(env, train, [test], time_column="step")
+        assert "time_test_larger" not in codes(given)
+
+
+def test_a_larger_test_number_is_not_offered_when_the_groups_all_end_at_the_same_one(env):
+    # every group holds every step: ordered by their last rows the groups cannot be told apart,
+    # and training with both columns would not start
+    rng = np.random.default_rng(0)
+    steps = np.repeat(np.arange(50) + 0.5, 12)
+    train = pd.DataFrame({"step": steps, "x": rng.normal(size=600)})
+    train["label"] = train.x + rng.normal(size=600)
+    test = pd.DataFrame({"step": np.repeat(np.arange(50, 60) + 0.5, 20), "x": rng.normal(size=200)})
+    for group, said in ((np.tile(np.arange(12), 50), False), (steps // 5, True)):
+        result = _propose_with_datasets(
+            env, train.assign(g=group), [test.assign(g=100.0)], group_column="g"
+        )
+        assert ("time_test_larger" in codes(result)) is said
+
+
 def _train_strings(fmt="%Y-%m-%d", n=600, **extra):
     rng = np.random.default_rng(0)
     dates = pd.Timestamp("2021-01-01") + pd.to_timedelta(np.arange(n) % 60, unit="D")
