@@ -21,6 +21,7 @@ from fione.engine.features import (
     NotationShares,
     NumberPairs,
     RowCounts,
+    RowMean,
     RowStatistics,
     SetStatistics,
     TextPairs,
@@ -443,10 +444,24 @@ def test_candidates_offer_row_statistics_only_for_many_numbers():
     rng = np.random.default_rng(0)
     wide = pd.DataFrame(rng.normal(size=(50, 12)), columns=[f"n{i}" for i in range(12)])
     labels = [g.label for g in features.candidates(Prep().fit(wide), wide, [])]
-    assert "statistics of numbers per row" in labels
+    assert "statistics of numbers per row" in labels and "mean of numbers per row" in labels
     narrow = wide.iloc[:, :4]
     labels = [g.label for g in features.candidates(Prep().fit(narrow), narrow, [])]
-    assert "statistics of numbers per row" not in labels
+    assert "statistics of numbers per row" not in labels and "mean of numbers per row" not in labels
+
+
+def test_the_row_mean_keeps_zeros_and_leaves_missing_numbers_out():
+    X = pd.DataFrame({"a": [0.0, 3.0, np.nan], "b": [4.0, np.nan, np.nan]})
+    out = RowMean(["a", "b"]).fit(X).transform(X)
+    assert out["mean"].iloc[:2].tolist() == [2.0, 3.0] and np.isnan(out["mean"].iloc[2])
+
+
+def test_the_gate_adopts_the_row_mean_for_a_target_that_totals_columns_of_one_scale():
+    rng = np.random.default_rng(0)
+    X = pd.DataFrame(rng.integers(0, 15, (1500, 20)), columns=[f"n{i}" for i in range(20)])
+    y = X.sum(axis=1).to_numpy() + rng.normal(size=len(X))
+    kept, _ = select_groups(X, y, "regression", 5, 0, Deadline(120))
+    assert "mean of numbers per row" in {g.label for g in kept}
 
 
 def test_row_statistics_do_not_depend_on_how_many_rows_are_computed_at_once(monkeypatch):
