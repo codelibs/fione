@@ -1430,6 +1430,20 @@ def test_propose_first_join_reads_the_joined_dataset_past_the_datasets_it_reads(
     assert found["config"]["other_dataset_id"] == by_name["customers"]
 
 
+def test_propose_first_join_reads_the_training_data_before_newer_predictions(env):
+    train, new, by_name = _scored(env)
+    # with the test data and the training data, more hold the column than the search leaves room
+    # for beside the two tables: batch predictions of the test data keep its column to predict
+    for i in range(5):
+        scored = new.assign(predict=1500.0 + i)
+        ingest.ingest_batches(
+            env.storage, env.conn, env.b.id, f"scored{i}", DatasetType.PREDICT, [scored]
+        )
+    found = call(env, "propose_first_join", {"project_id": env.b.id, "target": "score"})
+    assert found["dataset_id"] == by_name["train"]
+    assert found["config"]["other_dataset_id"] in (by_name["customers"], by_name["visits"])
+
+
 def test_propose_first_join_joins_every_table_of_a_project_past_the_datasets_it_reads(
     env, monkeypatch
 ):
