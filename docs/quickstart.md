@@ -319,7 +319,9 @@ When a project holds two or more training datasets (upload another table as trai
 project's dashboard and its **Datasets** page show **Join datasets**. Choose the column to predict and press
 **Propose a join**: Fione looks for the columns that link the datasets, by their names and
 values, and proposes the first join. No language model is used. The base is the dataset that
-has the column to predict, and the dataset to add is the one its best link joins to; when the
+has the column to predict (a training dataset before a test dataset that has it too, empty on the
+rows to predict, say, or a dataset made from that test data while its upload is still in the
+project), and the dataset to add is the one its best link joins to; when the
 dataset to add has several rows per key, they are summarized to one row per key (the number of
 rows, and the mean, minimum, maximum and sum of each number, named like `Sales_sum`; such a
 whole number stays a number even when it differs on every row; and of a text column, the number
@@ -335,17 +337,18 @@ can edit the project presses **Create the joined dataset**, which starts a Join 
 it. Fione checks the proposal again before the job starts. The result is a new dataset, and the
 base dataset stays as it is. Press **Propose a join** again to join the next table: the proposal
 starts from the joined dataset and does not add a dataset joined into it again, and says when
-every link is joined. A dataset made from another by a module with the same rows and all of its
+every link is joined. A table joined only into the test data is still offered for the training
+data. A dataset made from another by a module with the same rows and all of its
 columns (a column added with **Calc**, say) is joined in place of it, so what you added comes
 along, and the one it replaces does not count among the datasets the search reads; when the fuller
 dataset links to nothing a join can follow, the one it was made from is joined. Join only what is
 known when the model predicts.
 
 The search reads the 8 oldest datasets of the project, whose columns the list offers (for the
-proposal, those with the column to predict first, the newest first, and none already joined, so
-the last joined dataset and the tables left to join are read however many the project holds), and
-stops
-after 30 seconds; two searches run at once on the server, and another is asked to wait;
+proposal, those with the column to predict first, the newest first, and none already joined into
+the training data, so the last joined dataset and the tables left to join are read however many
+the project holds), and stops after 30 seconds; two searches run at once on the server, and
+another is asked to wait;
 [Several tables](assistant.md#several-tables) says how the links are found. To join two
 datasets of your choice, or to set the summary's statistics, run the **Join datasets by key
 columns** module. A join job tells how many rows found no row with their key in the other dataset

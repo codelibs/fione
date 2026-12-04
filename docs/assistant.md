@@ -264,15 +264,17 @@ dataset (a notice), and asks to check how the keys are written when none did.
 
 When a person asks how to combine the datasets and says which column to predict, the assistant
 calls `propose_first_join` with it (when they have not said, it asks first), and Fione chooses the
-first join: the base is the dataset that has that column, and the other dataset is the one its
-best link joins to, among the links that have one row per key on a side. The other dataset is
+first join: the base is the dataset that has that column (a training dataset before a test dataset
+that has it too, or a dataset made from that test data while its upload is still in the project),
+and the other dataset is the one its best link joins to, among the links that have one row per key on a side. The other dataset is
 summarized when it has several rows per key, and looked up as it is when it has one (a table of
 sales gets its stores' columns). A link on the column to predict itself is left out: a table that
 holds a row for each class would hand the answer to the join. A dataset that a Join job made takes the
 place of the datasets it was made from: the next proposal starts from it and leaves out the
 datasets already joined into it, so tables are joined one after another; when every link a join
 can follow is joined, it says so. Of the 8 datasets the search reads, those with the column to
-predict come first, the newest first, and those already joined into one take no place, so the last
+predict come first, the newest first, and those already joined into training data with that column
+take no place (a table joined only into the test data is still offered), so the last
 joined dataset and the tables left to join are read however many datasets the project holds. A dataset that a module made
 from another with the same rows and all of its columns (a column added with Calc, say) takes that
 dataset's place too (and takes no place among the 8 the search reads), so the join brings what
