@@ -937,8 +937,10 @@ cross-validation predictions cover the other parts; a row of the first part has 
 from all the rows. The column can be left out of the inputs and still order the rows.
 Derived features are not tried in this mode, since their check uses shuffled folds. A
 classification needs every class in the earlier parts of each fold, and more than one class in
-the parts that are predicted. A family that has no final refit (DeepLearning) keeps only the model
-of the last fold, which learned from the most rows.
+the parts that are predicted. No fold model has read the latest rows, so every family is refit on
+all of them, DeepLearning too (without a time column it keeps the average of its fold models);
+where that refit does not fit in the time left, the model of the last fold, which learned from the
+most rows, stands in alone.
 
 ## Repeating the cross-validation
 

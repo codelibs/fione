@@ -125,7 +125,8 @@ class FamilySpec:
     # Trials that follow the defaults before the sampler chooses: points of ``space`` it would
     # reach late or never, such as trees far smaller than the defaults.
     starts: ClassVar[tuple[dict, ...]] = ()
-    refit: ClassVar[bool] = True  # False: the final model is the average of the fold models
+    # False: the final model is the average of the fold models (with a time column it is refit)
+    refit: ClassVar[bool] = True
     quantile_objective: ClassVar[bool] = False  # True: can learn a quantile of the target
     seeded: ClassVar[bool] = True  # False: the same fit gives the same model, whatever the seed
     median: ClassVar[bool] = False  # True: learns the median (level 0.5) unless a level is given
@@ -922,7 +923,8 @@ class DeepLearning(FamilySpec):
     aside inside the fit, never on the validation rows: a network's loss is noisy from epoch
     to epoch, so picking the best epoch on the rows that also score the trial would flatter
     it, and the ensemble would over-trust it. Its final model is the average of the fold
-    models (``refit = False``), as one network refit on all rows is as noisy as any other.
+    models (``refit = False``), as one network refit on all rows is as noisy as any other; with a
+    time column it is refit like the rest, since no fold model has read the latest rows.
 
     Both linear-view families keep the training mean of each column as ``baseline_``, the
     reference point of their contributions (see ``fione.engine.explain``).

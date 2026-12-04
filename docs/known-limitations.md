@@ -153,8 +153,8 @@ What this release does not do, or does with a catch. Japanese summary at the end
   not seen in training gets the share of the rarest value in training, so new rows stay inside
   the range the models were fitted on.
 - **Extra seeds make a model bigger and slower to predict.** Time left after the final refits
-  buys up to four more refits of each boosting or forest member; their predictions, importances
-  and contributions are averaged, so each costs that many times more (the size limits still
+  buys up to four more refits of each boosting or forest member (with a time column of a
+  DeepLearning one too); their predictions, importances and contributions are averaged, so each costs that many times more (the size limits still
   hold). Linear and TextLinear are deterministic and are not repeated.
 - **One output is explained per row**: with two classes the second one (the last `p_` column),
   with more the predicted class (the API takes a `class_index` for another), for regression

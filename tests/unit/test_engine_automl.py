@@ -15,7 +15,14 @@ from fione.engine import automl as automl_module
 from fione.engine import metrics, search
 from fione.engine.automl import FAMILY_ORDER, LATE_ORDER, AutoML
 from fione.engine.config import ConfigError, Deadline, DeadlineExceeded, NoModelError, TrainConfig
-from fione.engine.families import FAMILIES, ExtraTrees, FamilySpec, LightGBM, XGBoost
+from fione.engine.families import (
+    FAMILIES,
+    DeepLearning,
+    ExtraTrees,
+    FamilySpec,
+    LightGBM,
+    XGBoost,
+)
 from fione.engine.metrics import HIGHER_IS_BETTER, Cuts
 from fione.engine.prep import Prep
 from fione.engine.search import STARTUP_TRIALS
@@ -2492,11 +2499,37 @@ def test_fold_std_leaves_out_a_fold_where_the_metric_is_undefined():
     assert np.isnan(metrics.fold_std("auc", y, p, folds[2:]))
 
 
-def test_the_members_without_a_refit_keep_only_the_last_time_ordered_fold_model():
-    df = _trend(600)
+def test_the_network_is_refit_on_every_row_with_a_time_column(monkeypatch):
+    sizes = []
+    fit_full = DeepLearning.fit_full
+
+    def spy(self, params, X, *args, **kwargs):
+        model = fit_full(self, params, X, *args, **kwargs)
+        sizes.append(len(X))
+        return model
+
+    monkeypatch.setattr(DeepLearning, "fit_full", spy)
+    model = _fit(
+        _trend(600),
+        target="y",
+        task="regression",
+        families=["DeepLearning"],
+        max_models=1,
+        time_column="day",
+    )
+    member = next(m for m in model.members if m.spec.name == "DeepLearning")
+    assert sizes and set(sizes) == {600}  # no fold model has read the latest rows
+    assert len(member.models) == len(sizes)  # the refits, with other seeds, and no fold model
+
+
+def test_the_last_time_ordered_network_stands_in_alone_without_its_refit(monkeypatch):
+    def out_of_time(self, *args, **kwargs):
+        raise DeadlineExceeded
+
+    monkeypatch.setattr(DeepLearning, "fit_full", out_of_time)
     events = []
     model = _fit(
-        df,
+        _trend(600),
         events,
         target="y",
         task="regression",
@@ -2506,6 +2539,7 @@ def test_the_members_without_a_refit_keep_only_the_last_time_ordered_fold_model(
     )
     member = next(m for m in model.members if m.spec.name == "DeepLearning")
     assert len(member.models) == 1  # not five models, four of them learned from older rows only
+    assert any("the final refit did not fit" in e.data.get("message", "") for e in events)
 
 
 def test_a_group_column_and_a_time_column_validate_forward_without_splitting_a_group():
