@@ -38,7 +38,9 @@ Groups, not single features, are judged, which limits the number of comparisons.
 from the search's, but the rows are the same, so the cross-validation scores of the search stay
 slightly optimistic; the report on the model lists every group's gain. A group that reads the
 target needs more rows than the gate samples to show its worth, so it is judged last, on
-``ENCODING_ROWS`` rows or as many more (up to ``ENCODING_ROWS_MAX``) as the time covers.
+``ENCODING_ROWS`` rows or as many more (up to ``ENCODING_ROWS_MAX``) as the time covers. With
+extra rows, which the models learn from too, the rates of values are read from them as well;
+the rows judged are the data's own.
 
 Derived features count for their source columns in importances and contributions: a feature
 with several sources splits its share equally among them.
@@ -104,6 +106,7 @@ ENCODING_FOLDS = (
 )
 ENCODING_MIN_LEVELS = 20  # a number needs this many distinct keys ...
 ENCODING_ROWS_PER_KEY = 5  # ... and at least this many rows per key on average to be encoded
+ENCODING_SHARED = 0.5  # with extra rows, or this share of the rows on values that so many have
 MAX_ENCODED_COLUMNS = 12  # numbers (the most useful by rank) whose values are encoded
 # The values of a text or category column (a group, a store, a code) are encoded by the target rate
 # the same way, when the rates of its values differ beyond noise (``_order_share``'s z, over all
@@ -980,14 +983,22 @@ def _cents(x: pd.Series) -> pd.Series:
     return (np.round((x - np.floor(x)) * 100) % 100).astype(float)
 
 
-def encoding_keys(columns: list[str], rows: pd.DataFrame) -> list[tuple[str, str]]:
+def encoding_keys(
+    columns: list[str], rows: pd.DataFrame, more: pd.DataFrame | None = None
+) -> list[tuple[str, str]]:
     """The (column, kind) pairs of numbers worth encoding by value, read from ``rows``: the whole
     part of a number with fractions, its fraction in hundredths (the cents of an amount, for a
     number whose values repeat), and its value (to six decimals), each when it has at least
-    ``ENCODING_MIN_LEVELS`` distinct keys and ``ENCODING_ROWS_PER_KEY`` rows per key on average."""
+    ``ENCODING_MIN_LEVELS`` distinct keys and ``ENCODING_ROWS_PER_KEY`` rows per key on average.
+    With ``more`` (extra rows the models learn from too) they are counted together with ``rows``,
+    and a value is also taken when ``ENCODING_SHARED`` of the rows are on values that
+    ``ENCODING_ROWS_PER_KEY`` rows or more share, however many other values occur once."""
     keys = []
     for column in columns:
-        x = _number(rows[column]).dropna()
+        values = rows[column]
+        if more is not None:
+            values = pd.concat([values, more[column]], ignore_index=True)
+        x = _number(values).dropna()
         value = x.round(6)
         whole = np.floor(x)
         repeats = len(x) >= ENCODING_ROWS_PER_KEY * value.nunique()
@@ -997,9 +1008,19 @@ def encoding_keys(columns: list[str], rows: pd.DataFrame) -> list[tuple[str, str
             if kind == "cents" and not repeats:
                 continue  # the values do not repeat: their fractions are noise
             levels = key.nunique()
-            if levels >= ENCODING_MIN_LEVELS and len(x) >= ENCODING_ROWS_PER_KEY * levels:
+            if levels < ENCODING_MIN_LEVELS:
+                continue
+            if len(x) >= ENCODING_ROWS_PER_KEY * levels or (
+                kind == "value" and more is not None and _shared(key) >= ENCODING_SHARED
+            ):
                 keys.append((column, kind))
     return keys
+
+
+def _shared(key: pd.Series) -> float:
+    """The share of the rows whose key ``ENCODING_ROWS_PER_KEY`` rows or more have."""
+    counts = key.value_counts()
+    return float(counts[counts >= ENCODING_ROWS_PER_KEY].sum() / len(key))
 
 
 class ValueEncoding(Group):
@@ -1023,6 +1044,15 @@ class ValueEncoding(Group):
 
     def __getstate__(self):
         return {k: v for k, v in self.__dict__.items() if k not in ("_oof", "_seen")}
+
+    def fit_among(self, X, y, more, more_y) -> "ValueEncoding":
+        """Fit on ``X`` followed by the rows ``more``, whose values and targets join the rates as
+        they do when the models are fitted; ``X`` stays the frame given its ordered values."""
+        columns = list(self.columns)
+        both = pd.concat([X[columns], more[columns]], ignore_index=True)
+        self.fit(both, np.concatenate([y, more_y]))
+        self._oof, self._seen = self._oof[: len(X)].copy(), self._fingerprint(X)
+        return self
 
     @staticmethod
     def _key(values: pd.Series, kind: str) -> np.ndarray:
@@ -1584,6 +1614,7 @@ def candidates(
     all_rows: pd.DataFrame | None = None,
     embedding=None,
     embedding_columns: tuple[str, ...] = (),
+    more: pd.DataFrame | None = None,
 ) -> list[Group]:
     """The groups worth judging for these columns, in the order the gate tries them.
     ``ranked`` lists the input columns, the most useful first, to pick the few that pairwise
@@ -1685,7 +1716,7 @@ def candidates(
     repeated = [] if grouped else [c for c in by_rank(prep.numeric_columns) if _repeats(X[c])]
     if repeated:
         found.append(ValueFrequency(repeated[:MAX_PAIR_COLUMNS]))
-    encoded = encoding_keys(by_rank(prep.numeric_columns)[:MAX_ENCODED_COLUMNS], seen)
+    encoded = encoding_keys(by_rank(prep.numeric_columns)[:MAX_ENCODED_COLUMNS], seen, more)
     if encoded:  # judged apart from the others, on more rows (see ``select_groups``)
         found.append(ValueEncoding(encoded))
     cluster_columns = by_rank(prep.numeric_columns)[:MAX_CLUSTER_COLUMNS]
@@ -1739,7 +1770,9 @@ class _Gate:
         groups=None,
         all_rows=None,
         all_groups=None,
+        extra=None,
     ):
+        self.extra = extra  # (rows, targets) the models learn from too, which the rates read
         self.X, self.y, self.task, self.seed, self.groups = X, y, task, seed, groups
         self.all_rows = X if all_rows is None else all_rows  # what groups that count rows read
         self.all_groups = all_groups  # the group of each of ``all_rows`` (with ``groups``)
@@ -1845,9 +1878,13 @@ class _Gate:
     def fitted(self, group: Group) -> Group:
         """``group`` fitted on the gate's rows, once however many views read it."""
         if group.label not in self._fitted:
-            self._fitted[group.label] = copy.copy(group).fit(
-                self.all_rows if group.density else self.X, self.y
-            )
+            fresh = copy.copy(group)
+            if self.extra is not None and isinstance(group, ValueEncoding):
+                self._fitted[group.label] = fresh.fit_among(self.X, self.y, *self.extra)
+            else:
+                self._fitted[group.label] = fresh.fit(
+                    self.all_rows if group.density else self.X, self.y
+                )
         return self._fitted[group.label]
 
     def losses(self, groups: list[Group], repeats: range) -> np.ndarray:
@@ -1960,11 +1997,14 @@ def select_groups(
     row_groups: np.ndarray | None = None,
     embedding=None,
     embedding_columns: tuple[str, ...] = (),
+    extra: tuple[pd.DataFrame, np.ndarray] | None = None,
 ) -> tuple[list[Group], list[Verdict]]:
     """The candidate groups worth keeping, and a verdict for every candidate tried. With
     ``row_groups`` (a group label per row) the gate's folds keep the rows of a group together,
     as the search's do; with ``embedding`` (an ``EmbeddingSpec``) the texts of
-    ``embedding_columns`` are compared by a language model too (``EmbeddingPairs``)."""
+    ``embedding_columns`` are compared by a language model too (``EmbeddingPairs``). ``extra``:
+    rows and targets the models learn from besides ``X``, never validated: the rates of values,
+    of numbers (``ValueEncoding``) and of texts (``TextValueEncoding``), are read from them too."""
 
     def sampled(X, y, row_groups, size):
         rows = _sample(y, task, seed, size)
@@ -1992,6 +2032,7 @@ def select_groups(
             row_groups,
             all_rows,
             all_groups,
+            extra,
         )
         gate.top = narrow[0]
         return gate
@@ -2008,7 +2049,15 @@ def select_groups(
         narrow[0] = gate.top = gate.narrowed(ranked)
         pool = [
             g
-            for g in candidates(prep, X, ranked, all_rows, embedding, embedding_columns)
+            for g in candidates(
+                prep,
+                X,
+                ranked,
+                all_rows,
+                embedding,
+                embedding_columns,
+                None if extra is None else extra[0],
+            )
             if encodes or not g.uses_target
         ]
         if encodes and task == "classification":  # models per value of a column (binary only)
