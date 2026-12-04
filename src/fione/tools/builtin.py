@@ -3955,27 +3955,41 @@ def _enriched(ctx: ToolContext, every: list[Dataset]) -> set[int]:
     return {source.id for d in every if (source := _source(ctx, d, by_id)) is not None}
 
 
+def _of_training_data(ctx: ToolContext, dataset: Dataset, by_id: dict[int, Dataset]) -> bool:
+    """Whether the dataset is training data and so is what module jobs made it from, as far back
+    as the datasets of ``by_id`` go: a Join of the test data is stored as training data too."""
+    found, seen, source = dataset.id, set(), dataset
+    while found is not None and found not in seen:
+        seen.add(found)
+        source = by_id.get(found, source)
+        found = store.made_from(ctx.conn, found)
+    return dataset.type == source.type == DatasetType.TRAIN
+
+
 def _first_join(
     links: list[dict],
     holders: set[int],
     target: str,
     joined: dict[int, set[int]],
+    training: set[int],
 ) -> tuple[dict, int] | None:
     """The best link of a dataset in ``holders`` (those with the column to predict) that a join
-    can follow, and the base: the dataset of ``holders`` it links. A link where both sides
-    repeat is left out, since one side would have to be summarized first, and so is a link on
-    the column to predict itself, since the rows of the other dataset would follow from the
-    answer (a table that describes each class), and a link to a dataset already joined into
-    the base (``joined``)."""
-    for link in links:
-        base = next((d for d in link["datasets"] if d in holders), None)
-        if (
-            base is not None
-            and link["relation"] != "many_to_many"
-            and _base_columns(link, base)[0].lower() != target
-            and not set(link["datasets"]) & joined[base]
-        ):
-            return link, base
+    can follow, and the base: the dataset of ``holders`` it links. The datasets in ``training``
+    come first: a test file that has the column too (empty on the rows to predict, say) is not
+    what the model learns from. A link where both sides repeat is left out, since one side would
+    have to be summarized first, and so is a link on the column to predict itself, since the rows
+    of the other dataset would follow from the answer (a table that describes each class), and a
+    link to a dataset already joined into the base (``joined``)."""
+    for group in (holders & training, holders - training):
+        for link in links:
+            base = next((d for d in link["datasets"] if d in group), None)
+            if (
+                base is not None
+                and link["relation"] != "many_to_many"
+                and _base_columns(link, base)[0].lower() != target
+                and not set(link["datasets"]) & joined[base]
+            ):
+                return link, base
     return None
 
 
@@ -3994,13 +4008,20 @@ def _propose_first_join(ctx: ToolContext, args: dict) -> dict:
     # on the datasets as they are.
     listed = projects.list_datasets(ctx.conn, project_id)
     replaced = _enriched(ctx, listed)
-    # The datasets joined into one with the column to predict take no place among those read
-    # (they are not joined again), and the ones with that column are read first, the newest
-    # (the last join) first: a project of many datasets still reads the dataset to go on from
-    # and the tables left to join.
+    # The datasets joined into training data with the column to predict take no place among
+    # those read (they are not joined again), and the ones with that column are read first, the
+    # newest (the last join) first: a project of many datasets still reads the dataset to go on
+    # from and the tables left to join. A table joined only into the test data is still read, as
+    # the training data has yet to get it; the test data itself is not once it is joined.
     holding = {d.id for d in listed if any(n.lower() == wanted for n, _ in d.schema)}
     listed_by_id = {d.id: d for d in listed}
-    done = {d for each in holding for d in _joined_into(ctx, each, listed_by_id)}
+    training = {d.id for d in listed if d.id in holding and _of_training_data(ctx, d, listed_by_id)}
+    done = {
+        d
+        for each in holding
+        for d in _joined_into(ctx, each, listed_by_id)
+        if each in training or d in holding
+    }
     for skip in (replaced | done, done) if replaced else (done,):
         links, datasets, every, *_ = _project_links(ctx, project_id, skip, holding - done)
         holders = {d.id for d in datasets if any(n.lower() == wanted for n, _ in d.schema)}
@@ -4012,7 +4033,7 @@ def _propose_first_join(ctx: ToolContext, args: dict) -> dict:
         by_id = {d.id: d for d in every}
         joined = {d: _joined_into(ctx, d, by_id) for d in made}
         holders -= {d for each in made for d in joined[each]}
-        chosen = _first_join(links, holders, wanted, joined) if holders else None
+        chosen = _first_join(links, holders, wanted, joined, training) if holders else None
         if chosen is not None:
             break
     if not made:

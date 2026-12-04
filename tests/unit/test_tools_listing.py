@@ -946,6 +946,57 @@ def test_propose_first_join_starts_from_the_dataset_with_the_column_to_predict(e
         )
 
 
+def _scored(env):
+    """customers, visits, train and then test: both of the last hold the column to predict, empty
+    in the test data."""
+    customers = pd.DataFrame({"customer_id": range(1, 91), "age": [i % 7 for i in range(90)]})
+    visits = pd.DataFrame({"customer_id": [i % 90 + 1 for i in range(360)], "spend": range(360)})
+    train = pd.DataFrame({"customer_id": range(1, 61), "score": [1500 + i for i in range(60)]})
+    new = pd.DataFrame({"customer_id": range(61, 91), "score": [float("nan")] * 30})
+    _ingest(env, env.b, customers=customers, visits=visits, train=train)
+    ingest.ingest_batches(env.storage, env.conn, env.b.id, "test", DatasetType.TEST, [new])
+    return train, new, {d.name: d.id for d in projects.list_datasets(env.conn, env.b.id)}
+
+
+def test_propose_first_join_starts_from_the_training_data_when_the_test_data_has_the_column_too(
+    env,
+):
+    train, new, by_name = _scored(env)
+    found = call(env, "propose_first_join", {"project_id": env.b.id, "target": "score"})
+    assert found["dataset_id"] == by_name["train"]
+    first = found["config"]["other_dataset_id"]
+    assert first in (by_name["customers"], by_name["visits"])
+    second = by_name["customers"] + by_name["visits"] - first
+    # the join is repeated on the test data; a Join job stores that as training data too
+    joined = _joined(env, by_name["train"], first, train.assign(extra=1), "train_joined")
+    repeated = _joined(env, by_name["test"], first, new.assign(extra=1), "test_joined")
+    # the next table is joined into the joined training data first
+    found = call(env, "propose_first_join", {"project_id": env.b.id, "target": "score"})
+    assert found["dataset_id"] == joined
+    assert found["config"]["other_dataset_id"] == second
+    # a column added to the joined test data does not make it training data either
+    _made(env, "calc", repeated, new.assign(extra=1, double=2), "test_added")
+    found = call(env, "propose_first_join", {"project_id": env.b.id, "target": "score"})
+    assert found["dataset_id"] == joined
+    assert found["config"]["other_dataset_id"] == second
+
+
+@pytest.mark.parametrize("table", ["customers", "visits"])
+def test_propose_first_join_offers_the_training_data_a_table_joined_into_the_test_data(env, table):
+    train, new, by_name = _scored(env)
+    other = by_name["customers"] + by_name["visits"] - by_name[table]
+    _joined(env, by_name["test"], by_name[table], new.assign(extra=1), "test_joined")
+    offered = set()
+    base, made = by_name["train"], train
+    for step in range(2):
+        found = call(env, "propose_first_join", {"project_id": env.b.id, "target": "score"})
+        assert found["dataset_id"] == base
+        offered.add(found["config"]["other_dataset_id"])
+        made = made.assign(**{f"extra{step}": 1})
+        base = _joined(env, base, found["config"]["other_dataset_id"], made, f"train_{step}")
+    assert offered == {by_name[table], other}
+
+
 def test_propose_first_join_looks_up_the_one_row_per_key_side_of_a_fact_table(env):
     by_name = _shop(env)
     found = call(env, "propose_first_join", {"project_id": env.b.id, "target": "qty"})
