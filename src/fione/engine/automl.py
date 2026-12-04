@@ -15,7 +15,9 @@ spec 5.1/5.7) and spends it in phases:
    after them L.
 2. Search: 0.65 L. Families run one after another in ``FAMILY_ORDER``; each gets the search
    time still left times its ``FAMILY_WEIGHTS`` share among the families not yet run, so time a
-   family leaves unused flows to the next ones. The search scores trials with log loss / RMSE.
+   family leaves unused flows to the next ones. LightGBM_Levels (LightGBM that reads each column
+   of a few whole numbers as a category too) runs only where the data has such a column, and
+   takes half of LightGBM's share. The search scores trials with log loss / RMSE.
    Each family hands on its ``TOP_TRIALS`` best trials, as candidates ``Family``,
    ``Family#2`` and ``Family#3``.
    After them come the *late* families (``LATE_ORDER``: LinearWide, for data with categorical
@@ -150,6 +152,7 @@ from fione.engine.survival import km_target
 FAMILY_ORDER = (
     "Linear",
     "LightGBM",
+    "LightGBM_Levels",
     "TextLinear",
     "CatBoost",
     "XGBoost",
@@ -158,7 +161,8 @@ FAMILY_ORDER = (
     "DeepLearning",
 )
 FAMILY_WEIGHTS = {
-    "LightGBM": 0.176,
+    "LightGBM": 0.088,
+    "LightGBM_Levels": 0.088,  # LightGBM's too where the data has no number to copy
     "TextLinear": 0.2,  # only searched for data with prose, where it matters most
     "CatBoost": 0.176,
     "XGBoost": 0.144,
@@ -1678,6 +1682,10 @@ class AutoML:
         reading = [f for f in families if f in OPT_IN_ORDER]
         if reading and not prep.prose:
             raise ConfigError(f"{reading[0]} needs a column of text, and the data has none")
+        # LightGBM_Levels only where it reads something LightGBM does not.
+        families = [
+            f for f in families if f != "LightGBM_Levels" or FAMILIES[f].applies(prep, X)
+        ] or (families)
         # An explicit list of late families only is run as it is, like TextLinear above.
         late = self._late_families(prep, X, y, task) if families else self.late
         # The L1 variants run when asked for, or for a regression ranked by an absolute error.
@@ -2216,6 +2224,8 @@ class AutoML:
                 # Leave one trial for each family after this one.
                 max_trials = max(1, c.max_models - finished - (len(rest) - 1))
             weights = LATE_WEIGHTS if late else {**FAMILY_WEIGHTS, **OPT_IN_WEIGHTS}
+            if not late and "LightGBM_Levels" not in families:
+                weights["LightGBM"] += weights["LightGBM_Levels"]
             own = search if late or name in references else base
             left = own.remaining()
             share = left * weights[name] / sum(weights[f] for f in rest)

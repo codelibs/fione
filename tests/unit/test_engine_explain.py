@@ -59,6 +59,7 @@ def _frame(n: int = 300, seed: int = 0) -> pd.DataFrame:
     words = np.array("red green blue fast slow bright dark cold warm quiet loud old new".split())
     frame["note"] = [" ".join(rng.choice(words, 6)) for _ in range(n)]  # prose: TextLinear reads it
     frame["good"] = frame["判定"] == "良"
+    frame["count"] = rng.integers(0, 7, size=n)  # whole numbers: LightGBM_Levels copies it
     frame["constant"] = 1  # dropped by the models' prep
     return frame
 

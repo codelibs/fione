@@ -171,6 +171,12 @@ that error (weight 1 / |y| or 1 / y², capped at the 99th percentile; with `targ
 `log1p`, the weight allows for the log), in the training and in the blend, so the models fit the
 small targets as closely as the large ones.
 
+For a table with columns of 3 to 100 different whole numbers (a code, a month, a count), the
+search also tries LightGBM_Levels: LightGBM that reads each of those columns as a category too,
+beside its number, so that its trees can single out values in any order. It takes half of
+LightGBM's share of the search time, and the blend gives it weight only where it helps. A table
+with more than 100 such columns does not get it, nor does a quantile model.
+
 With a regression ranking metric of `mae`, `medae` or `smape` (and no quantile), the search also tries
 LightGBM_L1, XGBoost_L1 and CatBoost_L1, the boosting models trained to predict the median
 instead of the mean, which suits a target with large outliers. They run after the other

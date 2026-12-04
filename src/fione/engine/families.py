@@ -1200,6 +1200,33 @@ class TextLinear(FamilySpec):
         return by_feature(weight, names)
 
 
+def per_feature(values: np.ndarray, columns) -> np.ndarray:
+    """``values``, whose last axis runs over the view ``columns``, summed onto the features: the
+    column ``f3_w`` belongs to feature 3, as ``f3`` does."""
+    at = owners(columns)
+    out = np.zeros((*values.shape[:-1], at.max() + 1))
+    for feature in range(out.shape[-1]):
+        out[..., feature] = values[..., at == feature].sum(-1)
+    return out
+
+
+class LightGBMLevels(LightGBM):
+    """LightGBM that also reads each column of a few whole numbers as a category, beside its
+    number: trees then single out values in any order, which many splits on the number would
+    take. It shares LightGBM's part of the search time."""
+
+    name = "LightGBM_Levels"
+    view = "tree_levels"
+    quantile_objective = False
+
+    @classmethod
+    def applies(cls, prep, X: pd.DataFrame) -> bool:
+        return prep.copies_numbers
+
+    def importance(self, model) -> np.ndarray:
+        return per_feature(super().importance(model), model.booster_.feature_name())
+
+
 class LinearWide(TextLinear):
     """Logistic (classification) or ridge (regression) regression on the standardised numbers and
     on a 0/1 column for every value of the categorical columns: the linear view keeps only
@@ -1432,6 +1459,7 @@ FAMILIES: dict[str, type[FamilySpec]] = {
     spec.name: spec
     for spec in (
         LightGBM,
+        LightGBMLevels,
         LinearBoost,
         LinearOpen,
         XGBoost,

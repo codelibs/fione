@@ -25,6 +25,8 @@ TEXT_LATE = tuple(
     if name not in ("LinearWide", "LinearBoost", "LinearOpen", "LinearSpline")
     and name not in MEDIAN_ORDER
 )
+# The base families of data with no column of whole numbers.
+NO_COPIES = tuple(name for name in FAMILY_ORDER if name != "LightGBM_Levels")
 CLASSES = ["food", "law", "space"]
 
 
@@ -57,9 +59,15 @@ def _fit(df, families=None, **config):
 
 
 def _schedule(
-    monkeypatch, reference_secs, max_models=None, late=TEXT_LATE, exhaust=False, spend=None
+    monkeypatch,
+    reference_secs,
+    max_models=None,
+    late=TEXT_LATE,
+    exhaust=False,
+    spend=None,
+    base=FAMILY_ORDER,
 ):
-    """Run ``AutoML._search`` over the base families and ``late`` with a ``run_family`` that
+    """Run ``AutoML._search`` over the ``base`` families and ``late`` with a ``run_family`` that
     takes no time (with ``exhaust``, the last base family takes the whole search time, 0.3 s).
     TextLinear's first trial took ``reference_secs``. With ``spend`` (the search time, in
     seconds), every base family uses up its whole share. Returns ``(name, time share, max trials)``
@@ -95,7 +103,7 @@ def _schedule(
 
     monkeypatch.setattr(automl_module, "run_family", fake)
     runner = AutoML(TrainConfig(target="y", max_models=max_models))
-    families = [*FAMILY_ORDER, *late]
+    families = [*base, *late]
     runner._search(families, None, None, None, "classification", None, total, None, None)
     return calls
 
@@ -215,11 +223,20 @@ def test_linear_boost_runs_after_the_text_variants_and_leaves_their_shares_nearl
     assert shares["LinearBoost"] == pytest.approx(100, rel=0.01)
 
 
+def test_lightgbm_keeps_the_whole_share_where_there_is_no_number_to_copy(monkeypatch):
+    calls = _schedule(monkeypatch, reference_secs=0.1, late=(), base=NO_COPIES)
+    weights = automl_module.FAMILY_WEIGHTS
+    share = next(share for name, share, _ in calls if name == "LightGBM")
+    both = weights["LightGBM"] + weights["LightGBM_Levels"]
+    assert share == pytest.approx(100 * both / (1 - weights["Linear"]), rel=0.01)
+
+
 def test_late_families_take_no_trials_from_the_others_and_stop_at_max_models(monkeypatch):
-    base = [(n, trials) for n, _, trials in _schedule(monkeypatch, 0.1, 10, late=())]
-    calls = _schedule(monkeypatch, reference_secs=0.1, max_models=10)
+    most = len(FAMILY_ORDER) + 2
+    base = [(n, trials) for n, _, trials in _schedule(monkeypatch, 0.1, most, late=())]
+    calls = _schedule(monkeypatch, reference_secs=0.1, max_models=most)
     assert [(n, trials) for n, _, trials in calls if n in FAMILY_ORDER] == base
-    # The base families finished 8 trials of the 10: two late families ran, one trial each.
+    # The base families finished one trial each, two short of the most: two late families ran.
     assert [n for n, _, _ in calls[len(FAMILY_ORDER) :]] == ["TextLinearChar", "TextLinearPlain"]
 
 
@@ -255,7 +272,7 @@ def test_without_prose_the_search_gets_exactly_the_base_families(monkeypatch):
     _fit(df, target="y", max_models=len(FAMILY_ORDER), max_runtime_secs=30)
     # LinearBoost and LinearSpline are the late families without prose; no TextLinear
     late = ["LinearBoost", "LinearSpline"]
-    assert seen == [[*(f for f in FAMILY_ORDER if f != "TextLinear"), *late]]
+    assert seen == [[*(f for f in NO_COPIES if f != "TextLinear"), *late]]
 
 
 def test_without_prose_a_fit_has_the_base_families_and_no_late_one():
@@ -263,7 +280,7 @@ def test_without_prose_a_fit_has_the_base_families_and_no_late_one():
     df = pd.DataFrame(rng.normal(size=(300, 4)), columns=list("abcd"))
     df["y"] = (df["a"] + df["b"] > 0).astype(int)
     model = _fit(df, None, target="y", max_models=len(FAMILY_ORDER), seed=3)
-    base = set(FAMILY_ORDER) - {"TextLinear"}  # TextLinear needs prose too
+    base = set(NO_COPIES) - {"TextLinear"}  # TextLinear needs prose too
     assert set(model.trials["family"]) == base
     assert set(model.leaderboard["family"]) == base | {"Ensemble"}
 
@@ -635,9 +652,9 @@ def test_a_first_trial_may_take_half_of_the_time_left_but_a_late_family_gets_its
         search.Deadline(100), None, None,
     )  # fmt: skip
     # No time passes, so the base families have 85 s each time: half of it, 42.5 s, is more than
-    # any share (LightGBM's is 0.176 of what is left for the families after Linear).
+    # any share (LightGBM's is 0.088 of what is left for the families after Linear).
     share, first = firsts["LightGBM"]
-    assert share == pytest.approx(0.176 / (1 - 0.048) * 85, rel=0.02)
+    assert share == pytest.approx(0.088 / (1 - 0.048) * 85, rel=0.02)
     assert first == pytest.approx(42.5, rel=0.02)
     # Linear is first: its share is 0.048 of the 85 s, and its first trial may have half of them.
     assert firsts["Linear"][0] == pytest.approx(0.048 * 85, rel=0.02)
@@ -687,7 +704,7 @@ def test_the_l1_variants_are_late_candidates_of_a_regression_ranked_by_an_absolu
     monkeypatch, metric
 ):
     names = _searched(monkeypatch, _heavy_tailed(), sort_metric=metric)
-    base = [name for name in FAMILY_ORDER if name != "TextLinear"]  # no prose here
+    base = [name for name in NO_COPIES if name != "TextLinear"]  # no prose here
     assert names == [*base, "LinearBoost", "LinearSpline", *MEDIAN_ORDER]
 
 
