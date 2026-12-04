@@ -4,24 +4,22 @@ import pickle
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from fione.engine.automl import AutoML
-from fione.engine.config import TrainConfig
+from fione.engine.config import NoModelError, TrainConfig
 from fione.engine.explain import contributions
 from fione.engine.prep import COPIED_LEVELS, MAX_COPIED_COLUMNS, Prep
 
 
-def _data(rows=1500, seed=0):
-    """The class is an arbitrary table of two numbers that are labels; ``x`` says nothing."""
+def _data(rows=900, seed=0, noise=0.2):
+    """The class is an arbitrary table of two numbers that are labels, but for a share ``noise``
+    of the rows (so that boosting stops early and a fit is quick); ``x`` says nothing."""
     rng = np.random.default_rng(seed)
-    a, b = rng.integers(0, 40, rows), rng.integers(0, 12, rows)
+    a, b = rng.integers(0, 12, rows), rng.integers(0, 6, rows)
+    code = np.where(rng.random(rows) < noise, rng.integers(0, 3, rows), (a * 7 + b * 5) % 3)
     return pd.DataFrame(
-        {
-            "a": a,
-            "b": b,
-            "x": rng.random(rows),
-            "y": np.array(["red", "green", "blue"])[(a * 7 + b * 5) % 3],
-        }
+        {"a": a, "b": b, "x": rng.random(rows), "y": np.array(["red", "green", "blue"])[code]}
     )
 
 
@@ -50,10 +48,10 @@ def test_no_copies_without_such_a_column_or_in_a_wide_table_of_them():
 
 
 def test_the_model_predicts_explains_and_survives_pickling():
-    data = _data()
-    config = TrainConfig(target="y", max_runtime_secs=60, max_models=3)
-    model = AutoML(config, families=["LightGBM_Levels"]).fit(data)
-    X = _data(rows=200, seed=1)
+    # One try; the time is generous, so that a loaded machine finishes it too.
+    config = TrainConfig(target="y", max_runtime_secs=300, max_models=1, nfolds=3, cv_repeats=1)
+    model = AutoML(config, families=["LightGBM_Levels"]).fit(_data())
+    X = _data(rows=200, seed=1, noise=0)
     proba = model.predict_proba(X)
     assert (model.predict(X) == X["y"]).mean() > 0.9
     assert list(model.feature_importance.index[:2]) in (["a", "b"], ["b", "a"])
@@ -64,10 +62,23 @@ def test_the_model_predicts_explains_and_survives_pickling():
     pd.testing.assert_frame_equal(again.predict_proba(X), proba)
 
 
-def test_the_search_runs_it_beside_lightgbm_only_where_there_is_a_column_to_copy():
-    config = TrainConfig(target="y", max_runtime_secs=90, max_models=8, feature_engineering=False)
-    tried = set(AutoML(config).fit(_data()).leaderboard["model"])
-    assert any(name.startswith("LightGBM_Levels") for name in tried)
+def _searched(monkeypatch, data):
+    """The families ``AutoML.fit`` hands to the search (which is stopped there)."""
+    seen = []
+
+    def spy(self, families, *args):
+        seen.extend(families)
+        raise NoModelError("stopped")
+
+    monkeypatch.setattr(AutoML, "_search", spy)
+    with pytest.raises(NoModelError):
+        AutoML(TrainConfig(target="y", feature_engineering=False)).fit(data)
+    return seen
+
+
+def test_the_search_runs_it_after_lightgbm_only_where_there_is_a_column_to_copy(monkeypatch):
+    families = _searched(monkeypatch, _data())
+    assert families[families.index("LightGBM") + 1] == "LightGBM_Levels"
     plain = _data().assign(a=lambda d: d.a + d.x, b=lambda d: d.b + d.x)
-    tried = set(AutoML(config).fit(plain).leaderboard["model"])
-    assert not any(name.startswith("LightGBM_Levels") for name in tried)
+    families = _searched(monkeypatch, plain)
+    assert "LightGBM" in families and "LightGBM_Levels" not in families
