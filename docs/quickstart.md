@@ -1042,6 +1042,10 @@ out-of-fold predictions and the leaderboard count the rows of the main dataset a
   notice says so.
 - The class shares that `decision` `balanced` corrects for are those of all the rows learned
   from, extra rows included. Not with `time_column` or `event_column`.
+- The derived features are judged on the main rows, but the target rates of values (the smoothed
+  rate, or mean, of the target among the rows that share a value) are read from the extra rows
+  too, as in the models. The exact value of a number is then also tried when at least half of
+  all the rows are on values that 5 or more of them share, however many other values occur once.
 - The search time is shared, and every fold fits the extra rows too: a large extra data set means
   fewer trials, the proposal's run time does not count it, and the folds are repeated by the number
   of all rows (see "Repeating the cross-validation"), so a large one is validated on one split.

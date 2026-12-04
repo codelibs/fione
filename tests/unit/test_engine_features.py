@@ -2166,6 +2166,51 @@ def test_select_groups_does_not_keep_value_encoding_on_targets_with_no_signal():
     assert all(not v.adopted for v in verdicts if v.group == "target rates of number values")
 
 
+def _thin_values(n, seed):
+    """A number whose value sets the target and is seen on about 1.3 of 4,000 rows, but on many
+    of the rows of a table ten times as long."""
+    rng = np.random.default_rng(seed)
+    effect = np.random.default_rng(100).normal(size=3000)
+    key = rng.integers(0, 3000, n)
+    X = pd.DataFrame({"key": (key * 7919 % 3000).astype(float), "noise": rng.normal(size=n)})
+    return X, effect[key] + 0.5 * rng.normal(size=n)
+
+
+def test_encoding_keys_count_the_extra_rows_and_take_a_value_most_rows_share():
+    X = pd.DataFrame({"v": np.arange(4000) + 0.25})  # no value repeats
+    assert ("v", "value") not in encoding_keys(["v"], X)
+    shared = pd.DataFrame({"v": np.repeat(np.arange(400) + 0.25, 10)})  # 400 values of 11 rows
+    # 4,400 of 8,000 rows are on values of 5 rows or more, though a value has 2 on average
+    assert ("v", "value") in encoding_keys(["v"], X, shared)
+    assert ("v", "value") not in encoding_keys(["v"], X, shared.iloc[:3000])
+
+
+def test_value_encoding_among_extra_rows_reads_their_targets_and_orders_the_datas_own():
+    X = pd.DataFrame({"key": np.arange(40) % 20 + 0.5})
+    y = np.zeros(40)
+    more = pd.concat([X] * 50, ignore_index=True)
+    more_y = (more["key"].to_numpy() > 10).astype(float)
+    group = ValueEncoding([("key", "value")]).fit_among(X, y, more, more_y)
+    own = group.transform(X)["key__value_target"].to_numpy()
+    assert len(own) == len(X)
+    assert (own[X["key"] > 10] > own[X["key"] < 10].max()).all()  # from the extra rows
+    # another frame gets the rate of all the rows of a value: 100 of 102 targets one, smoothed
+    other = group.transform(pd.DataFrame({"key": [19.5]}))["key__value_target"].iloc[0]
+    prior = more_y.sum() / (len(more) + len(X))
+    rate = (100 + features.ENCODING_SMOOTHING * prior) / (102 + features.ENCODING_SMOOTHING)
+    assert other == pytest.approx(np.log(rate / (1 - rate)) if group._logit else rate)
+
+
+def test_select_groups_judges_value_encoding_with_the_extra_rows():
+    X, y = _thin_values(4000, 1)
+    more = _thin_values(40000, 2)
+    kept, _ = select_groups(X, y, "regression", 5, 0, Deadline(3600))
+    assert not any(isinstance(g, ValueEncoding) for g in kept)
+    kept, verdicts = select_groups(X, y, "regression", 5, 0, Deadline(3600), extra=more)
+    verdict = next(v for v in verdicts if v.group == "target rates of number values")
+    assert verdict.adopted and any(isinstance(g, ValueEncoding) for g in kept)
+
+
 def test_select_groups_does_not_encode_values_for_many_classes_or_grouped_folds():
     X, y = _prices(3000)
     y3 = y + (np.arange(len(y)) % 3 == 0)

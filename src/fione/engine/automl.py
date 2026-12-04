@@ -1584,7 +1584,10 @@ class AutoML:
             (ratings == np.round(ratings)).all()
         )
         if c.time_column is None and c.quantile is None:
-            groups, tried = self._engineer(X_own, y[:own], task, nfolds, deadline, row_groups, X)
+            more = None if extra is None else (X.iloc[own:].reset_index(drop=True), y[own:])
+            groups, tried = self._engineer(
+                X_own, y[:own], task, nfolds, deadline, row_groups, X, more
+            )
         else:  # the gate judges a feature on shuffled folds (the future) and on squared error
             groups, tried = [], None
             if c.feature_engineering:
@@ -1895,7 +1898,7 @@ class AutoML:
         return max(FEATURE_SHARE * left, min(FEATURE_MIN_SECS, FEATURE_MAX_SHARE * left))
 
     def _engineer(
-        self, X, y, task, nfolds, deadline, row_groups=None, rows=None
+        self, X, y, task, nfolds, deadline, row_groups=None, rows=None, extra=None
     ) -> tuple[list, list[dict] | None]:
         """The derived-feature groups to add and the verdict on every candidate (None when
         switched off). The choice gets at most ``FEATURE_SHARE`` of the time, or of a short run
@@ -1933,6 +1936,7 @@ class AutoML:
                 row_groups,
                 embedding=self.config.embedding,
                 embedding_columns=compared,
+                extra=extra,
             )
         except Exception as e:  # the base features still train
             self.emit(error_notice("features_error", "features", e))
