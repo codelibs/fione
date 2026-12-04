@@ -726,6 +726,25 @@ class RowStatistics(Group):
         return pd.DataFrame(out, index=df.index)
 
 
+class RowMean(RowStatistics):
+    """The mean of a row's numbers as they are, zeros too, over those that are not missing: for
+    columns of one scale (ratings, amounts of one currency) it is their total divided by how
+    many there are, which ``RowStatistics``, on a log scale and without the zeros, does not
+    give."""
+
+    def __init__(self, numbers: list[str]):
+        self.label, self.columns = "mean of numbers per row", tuple(numbers)
+
+    def _fit(self, X):
+        self._sources = {"mean": self.columns}
+
+    def _chunk(self, df):
+        values = np.column_stack([_number(df[c]).to_numpy() for c in self.columns])
+        with warnings.catch_warnings():  # a row of nothing but gaps
+            warnings.simplefilter("ignore", RuntimeWarning)
+            return pd.DataFrame({"mean": np.nanmean(values, axis=1)}, index=df.index)
+
+
 class SetStatistics(Group):
     """How alike the values of a set of columns that hold the same kind of value are, row by
     row (the cards of a hand, dice, lottery numbers, ratings on one scale): how many distinct values
@@ -1628,6 +1647,7 @@ def candidates(
     found.append(RowCounts(columns, prep.numeric_columns))
     if len(prep.numeric_columns) >= MIN_STATISTIC_COLUMNS:  # early: the gate may run out of time
         found.append(RowStatistics(prep.numeric_columns))
+        found.append(RowMean(prep.numeric_columns))
     if dates:
         found.append(DateParts(dates, prep.timed, prep.calendar))
     if small and numbers:

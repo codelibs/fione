@@ -1116,7 +1116,10 @@ validation (the "Add derived features" option, `feature_engineering` in the API,
   missing features. This group is tried right after the words and shapes of text columns;
 - rows: the number of missing values and of zeros; with 10 number columns or more also the
   mean, median, maximum and standard deviation of the row's numbers that are neither zero nor
-  missing, after a signed log so that columns of different scales weigh alike;
+  missing, after a signed log so that columns of different scales weigh alike; and, as a group of
+  its own, the mean of the row's numbers as they are (zeros too, missing ones left out), which for
+  columns of one scale (ratings, amounts of one currency) is their total divided by how
+  many there are;
 - sets of alike columns (cards, dice, lottery numbers, ratings on one scale): three to twelve number
   columns of whole numbers with the same lowest and highest value, less than 40 apart (at most
   three such sets, the ones with the most useful column first), give for each row how many
