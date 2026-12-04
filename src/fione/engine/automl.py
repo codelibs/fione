@@ -49,12 +49,13 @@ spec 5.1/5.7) and spends it in phases:
    it ended early). Each member with weight > 0 is refit once on all rows with its best
    parameters: boosting for 1.1 x the mean best iteration of its fold models, without early
    stopping; the forests as one full forest; Linear as one fit. DeepLearning is not refit: its
-   fold models, averaged, are its final model (``FamilySpec.refit``). The fold models are also
-   the fallback, averaged, with a ``notice``, for a refit that is not expected to fit in the
-   time left (from its best trial's time) or that the deadline cuts short. Time left after
-   that buys extra refits with other seeds (up to ``BAG_EXTRA`` per member, each when the time
-   left is ``BAG_TIME_FACTOR`` times the member's first refit and the size limits allow),
-   averaged with it.
+   fold models, averaged, are its final model (``FamilySpec.refit``), except with a time column,
+   whose fold models have not read the latest rows. The fold models (with a time column the last
+   one alone) are also the fallback, averaged, with a ``notice``, for a refit that is not expected
+   to fit in the time left (from its best trial's time) or that the deadline cuts short. Time
+   left after that buys extra refits with other seeds (up to ``BAG_EXTRA`` per member, each when
+   the time left is ``BAG_TIME_FACTOR`` times the member's first refit and the size limits
+   allow), averaged with it.
 5. Reserve: max(0.5 s, 0.15 L), for packaging and for what deadlines cannot interrupt (the
    families' probes, first fits on small data, an iteration slower than measured). Packaging
    includes ``fione.engine.diagnostics`` on the blended OOF predictions (at most 200,000 rows).
@@ -2435,10 +2436,12 @@ class AutoML:
         refitted: set[str] = set()
         for name in chosen:
             result = results[name]
-            # time-ordered fold models learned from fewer rows than all: only the last, with the
-            # most, stands in when there is no refit
+            # time-ordered fold models learned from fewer rows than all and none from the latest
+            # ones: every family is refit then, and only the last fold model, with the most rows,
+            # stands in when there is no refit
             models = result.models[-1:] if ahead else result.models
-            if stop_reason != "cancelled" and not self.should_stop() and result.spec.refit:
+            wanted = result.spec.refit or ahead
+            if stop_reason != "cancelled" and not self.should_stop() and wanted:
                 start = time.monotonic()
                 model, problem = _refit(
                     result, X, y, prep, views, clock, weight, ahead=ahead, share=self._learned_share
