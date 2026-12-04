@@ -33,6 +33,7 @@ from fione.engine.families import (
     FamilySpec,
     Forest,
     LightGBM,
+    LightGBMLevels,
     Linear,
     LinearBoost,
     OffsetBoost,
@@ -43,6 +44,7 @@ from fione.engine.families import (
     n_threads,
     owners,
     pad_features,
+    per_feature,
 )
 from fione.engine.metrics import choose
 from fione.engine.model import TrainedModel, attribution
@@ -397,7 +399,10 @@ def native_contributions(
     # class for LightGBM. The bias is the last entry.
     n_features = view.shape[1]
     raw = np.asarray(raw, dtype=float).reshape(len(view), -1, n_features + 1)
-    return raw[:, :, :n_features], raw[:, :, n_features]
+    values, bias = raw[:, :, :n_features], raw[:, :, n_features]
+    if isinstance(spec, LightGBMLevels):
+        values = per_feature(values, view.columns)
+    return values, bias
 
 
 def _probability(spec: FamilySpec, model, view: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:

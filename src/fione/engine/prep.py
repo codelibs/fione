@@ -57,6 +57,8 @@ FEW_LEVELS = (
     30  # a whole-number column with at most this many different values is also read as levels
 )
 MIN_FEW_LEVELS = 3  # ... and with at least this many (two values are a flag already)
+COPIED_LEVELS = 100  # a whole-number column of up to this many values is copied as a category ...
+MAX_COPIED_COLUMNS = 100  # ... in a table of at most this many of them (a wide table of counts not)
 MAX_LEVELS = 20_000  # values with a column of their own in the levels view, per input column
 MAX_NATIVE_LEVELS = 1_000_000  # a frequency column with more values is no categorical to CatBoost
 NATIVE_REPEAT = 0.9  # ... nor one with more values than this share of its rows (an id)
@@ -423,6 +425,8 @@ class Prep:
     _no_trend: tuple = ()  # view columns the linear view leaves out (see ``_fit_no_trend``)
     _level_at: dict = {}  # levels view column (``f3_l``) -> the input column it reads
     _native_at: dict = {}  # catboost view column (``f3``) -> frequency column it reads as text
+    # tree_levels view column (``f3_w``) -> (the number it copies as a category, its values as text)
+    _copies: dict = {}
     # Rates of the target (``ValueEncoding``) of a column that a view reads as the value itself:
     # the view holds a constant in their place (old: none), since a model that tells the value
     # apart reads the targets of the rows it is validated on out of the rates. The columns stay
@@ -579,6 +583,7 @@ class Prep:
             self._native_at[f"f{len(self.feature_names)}"] = column
             self.feature_names.append(f"{column}__code")
             self.sources.append((column,))
+        self._copies = self._fit_copies(X, timed)
         used = set(self.columns)
         self.groups = tuple(
             fitted
@@ -833,6 +838,42 @@ class Prep:
         for position, values in self._categorical(base).items():
             base[position] = values
         return base
+
+    def _fit_copies(self, X: pd.DataFrame, timed: set) -> dict:
+        """The input columns of ``MIN_FEW_LEVELS`` to ``COPIED_LEVELS`` different whole numbers,
+        none of them a time's; none when more than ``MAX_COPIED_COLUMNS`` are."""
+        kinds = dict(self._plan)
+        found = {}
+        for position, column in enumerate(self.feature_names):
+            if kinds.get(column) != "numeric" or column in timed:
+                continue
+            values = X[column]
+            if (
+                pd.api.types.is_numeric_dtype(values)
+                and not pd.api.types.is_bool_dtype(values)
+                and MIN_FEW_LEVELS <= values.nunique() <= COPIED_LEVELS
+                and _whole(values)
+            ):
+                levels = sorted(_whole_text(values).dropna().unique())
+                found[f"f{position}_w"] = (column, levels)
+                if len(found) > MAX_COPIED_COLUMNS:
+                    return {}
+        return found
+
+    @property
+    def copies_numbers(self) -> bool:
+        """Whether the ``tree_levels`` view holds a column the ``tree`` view lacks."""
+        return bool(self._copies)
+
+    def tree_levels(self, df: pd.DataFrame) -> pd.DataFrame:
+        """The tree view, and the columns of a few whole numbers also as categories (``f3_w``, of
+        feature ``f3``; a value not seen in training is missing)."""
+        out = self.tree(df)
+        copies = {
+            name: pd.Categorical(_whole_text(df[column]), categories=levels)
+            for name, (column, levels) in self._copies.items()
+        }
+        return pd.concat([out, pd.DataFrame(copies, index=out.index)], axis=1)
 
     def catboost(self, df: pd.DataFrame) -> pd.DataFrame:
         """Categoricals as object strings with ``"__na__"`` for missing values, for CatBoost. A

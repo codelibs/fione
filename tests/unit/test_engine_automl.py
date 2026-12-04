@@ -133,7 +133,8 @@ def test_leaderboard_has_a_row_per_candidate_plus_the_ensemble(iris):
     model, _, _, _ = iris
     board = model.leaderboard
     assert list(board.columns) == LEADERBOARD_COLUMNS
-    assert set(board["family"]) == {*FAMILY_ORDER, "Ensemble"} - {"TextLinear"}  # no prose
+    left_out = {"TextLinear", "LightGBM_Levels"}  # no prose, no whole numbers
+    assert set(board["family"]) == {*FAMILY_ORDER, "Ensemble"} - left_out
     assert board["family"].eq("Ensemble").sum() == 1 and board["model"].is_unique
     members = board[board["family"] != "Ensemble"]
     assert members["weight"].sum() == pytest.approx(1.0)
