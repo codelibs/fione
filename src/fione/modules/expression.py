@@ -69,6 +69,7 @@ FUNCTIONS = (
     "clip",
     "days",
     "number",
+    "rownumber",
     *_LIST_FUNCTIONS,
 )
 # The first number in a text: an optional sign, digits and an optional decimal part (or a decimal
@@ -294,6 +295,10 @@ class _Evaluator:
         args = node.args
         if name == "col":
             return self.column(self.text(name, args))
+        if name == "rownumber":  # the position of the row, the first one 1
+            if node.args:
+                raise ModuleError("rownumber() takes no argument")
+            return np.arange(1.0, self.rows + 1)
         if name == "days":
             return self.days(args)
         if name == "number":
@@ -522,8 +527,9 @@ def _describe(node) -> str:
 
 
 def evaluate(text: str, df: pd.DataFrame) -> tuple[np.ndarray, int]:
-    """The expression ``text`` over the columns of ``df``: one float64 value per row, and the
-    number of rows made empty by an infinite result (a division by zero, an overflow)."""
+    """The expression ``text`` over the columns of ``df``: one float64 value per row (int64 when
+    it is ``rownumber()`` alone), and the number of rows made empty by an infinite result (a
+    division by zero, an overflow)."""
     if len(text) > MAX_LENGTH:
         raise ModuleError(f"the expression is longer than {MAX_LENGTH} characters")
     try:
@@ -556,4 +562,6 @@ def evaluate(text: str, df: pd.DataFrame) -> tuple[np.ndarray, int]:
     except RecursionError:
         raise ModuleError("the expression is nested too deeply") from None
     values = np.array(np.broadcast_to(np.asarray(result, dtype="float64"), (len(df),)))
+    if isinstance(tree.body, ast.Call) and tree.body.func.id == "rownumber":
+        values = values.astype("int64")  # a whole number, as a row id in a file is
     return values, int((evaluator.infinite & np.isnan(values)).sum())

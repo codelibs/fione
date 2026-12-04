@@ -1886,6 +1886,15 @@ def test_calc_comparisons_and_booleans_give_zero_or_one():
         calc("(a > 0) and (b > 0)")
 
 
+def test_calc_rownumber_is_the_position_of_the_row_as_a_whole_number():
+    df = calc_frame().iloc[::-1]  # the position, whatever the index
+    positions = calc("rownumber()", df)
+    assert positions.tolist() == list(range(1, len(df) + 1)) and positions.dtype == "int64"
+    assert calc("rownumber() / 2", df).tolist()[:3] == [0.5, 1.0, 1.5]
+    with pytest.raises(ModuleError, match="takes no argument"):
+        calc("rownumber(a)", df)
+
+
 def test_calc_row_functions_over_columns_and_patterns_skip_empty_values():
     df = calc_frame()
     flags = df[["flag_x_1", "flag_y_2"]]

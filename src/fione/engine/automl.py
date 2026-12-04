@@ -976,8 +976,9 @@ class AutoML:
             "be sorted by the target. "
             "The validation shuffles the rows: if the model will predict rows from other times or "
             "other groups, the score is probably much better than it will be; name the column "
-            "that gives the order (add a row number if none does) as time_column, or the column "
-            "that ties related rows together as cv_group_column",
+            "that gives the order (if none does, the calculated column rownumber(), left out of "
+            "the inputs) as time_column, or the column that ties related rows together as "
+            "cv_group_column",
             kind="ordered_target",
             correlation=round(float(alike), 2),
         )
