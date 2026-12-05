@@ -43,10 +43,13 @@ PREFIX = "models/7/"
 LABELS = ["良", "悪", "普通"]
 COLORS = ["red", "green", "blue"]
 SRC = Path(__file__).resolve().parents[2] / "src"
+# Only a limit: ``max_models`` ends these fits. On a busy machine the derived features and the
+# first fits can take more than ten seconds, and then no model is trained.
+FIT_SECS = 120
 
 
 def _fit(frame: pd.DataFrame, target: str):
-    config = TrainConfig(target=target, max_runtime_secs=10, max_models=2, nfolds=3)
+    config = TrainConfig(target=target, max_runtime_secs=FIT_SECS, max_models=2, nfolds=3)
     return AutoML(config, lambda event: None).fit(frame)
 
 
@@ -90,7 +93,7 @@ def base_model():
     """A regression that learns its target as the difference from the column ``x``."""
     frame = _japanese_frame().drop(columns=["判定"])
     config = TrainConfig(
-        target="value", base_column="x", max_runtime_secs=10, max_models=2, nfolds=3
+        target="value", base_column="x", max_runtime_secs=FIT_SECS, max_models=2, nfolds=3
     )
     return AutoML(config, lambda event: None).fit(frame)
 
