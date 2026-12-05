@@ -744,7 +744,8 @@ TARGET_SKEW = metrics.TARGET_SKEW
 # Skew above which the proposal itself sets target_transform="log1p" (a target of 0 or more that
 # the logarithm evens out). On the regression targets measured, every one skewed above 10 lost
 # 9% to 70% of its RMSLE and 13% to 35% of its MAE with the logarithm, its RMSE from 7% less to
-# 2% more; below 10 the RMSE could grow by 16%, so there it stays a hint.
+# 2% more; below 10 the RMSE could grow by 16%, so there it stays a hint unless the call ranks
+# the models by smape or rmsle.
 LOG1P_SKEW = 10.0
 RARE_CLASS_SHARE = 0.10  # below this share of the rows, suggest decision="balanced"
 # ... and only when the class is also under this fraction of an even share (1 / classes): with
@@ -2679,14 +2680,31 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
             )
             ignored.append(suspect.column)
     skewness = target_skewness(found.y, task) if event is None and base is None else None
-    # a target_transform or a sort_metric named in the call (how the user is scored) is theirs
-    log1p = (
+    # a target_transform named in the call is theirs; a sort_metric says how the user is scored,
+    # and of those, smape and rmsle measure the error relative to the value, as the logarithm does
+    named = str(args.get("sort_metric", "")).lower()
+    relative = (
+        skewness is not None and named in ("smape", "rmsle") and "target_transform" not in args
+    )
+    log1p = relative or (
         skewness is not None
         and skewness > LOG1P_SKEW
         and "target_transform" not in args
         and "sort_metric" not in args
     )
-    if log1p:
+    if relative:
+        warnings.append(
+            _warning(
+                "log1p_metric",
+                f"the target is 0 or more and skewed, and {named.upper()} measures the error "
+                "relative to "
+                "the value, so target_transform is 'log1p': the models learn log(1 + value) and "
+                "predict in the target's own units. To learn the values as they are, set "
+                "target_transform to 'none'",
+                metric=named.upper(),
+            )
+        )
+    elif log1p:
         warnings.append(
             _warning(
                 "log1p_target",

@@ -1938,6 +1938,19 @@ def test_propose_hints_at_settings_that_suit_the_target(env):
     assert any("log1p" in w["message"] for w in skewed["warnings"])
     assert "skewed_target" in codes(skewed)
     assert skewed["config"]["target_transform"] == "none"  # a skewness of 8: a hint only
+    relative = call(
+        env,
+        "propose_training_config",
+        {"dataset_id": ds.id, "target": "skewed", "sort_metric": "smape"},
+    )
+    assert relative["config"]["target_transform"] == "log1p"  # but set for a relative error
+    even = call(
+        env,
+        "propose_training_config",
+        {"dataset_id": ds.id, "target": "x", "sort_metric": "smape"},
+    )
+    assert even["config"]["target_transform"] == "none"  # values below 0, not skewed
+    assert "log1p_metric" not in codes(even)
     rare = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "rare"})
     assert any("balanced" in w["message"] and "5.0%" in w["message"] for w in rare["warnings"])
     rare_warning = next(w for w in rare["warnings"] if w["code"] == "rare_class")
@@ -2048,7 +2061,7 @@ def test_propose_learns_a_very_skewed_target_as_log1p_and_says_how_to_undo_it(en
     )
     assert named["config"]["target_transform"] == "log1p"
     assert "skewed_target" not in codes(named)  # no hint to set what is set
-    for metric in ("rmse", "rmsle"):  # a named metric says how the user is scored
+    for metric in ("rmse", "mape"):  # a named metric says how the user is scored
         scored = call(
             env,
             "propose_training_config",
@@ -2057,6 +2070,29 @@ def test_propose_learns_a_very_skewed_target_as_log1p_and_says_how_to_undo_it(en
         assert scored["config"]["target_transform"] == "none"
         assert scored["config"]["sort_metric"] == metric
         assert "skewed_target" in codes(scored) and "log1p_target" not in codes(scored)
+    for metric in ("rmsle", "SMAPE"):  # errors relative to the value, as the logarithm measures
+        scored = call(
+            env,
+            "propose_training_config",
+            {"dataset_id": ds.id, "target": "price", "sort_metric": metric},
+        )
+        assert scored["config"]["target_transform"] == "log1p"
+        assert scored["config"]["sort_metric"] == metric.lower()
+        warning = next(w for w in scored["warnings"] if w["code"] == "log1p_metric")
+        assert warning["params"]["metric"] == metric.upper() and "'none'" in warning["message"]
+        assert not {"log1p_target", "skewed_target"} & set(codes(scored))
+        kept = call(
+            env,
+            "propose_training_config",
+            {
+                "dataset_id": ds.id,
+                "target": "price",
+                "sort_metric": metric,
+                "target_transform": "none",
+            },
+        )
+        assert kept["config"]["target_transform"] == "none"  # what the user names wins
+        assert "skewed_target" in codes(kept) and "log1p_metric" not in codes(kept)
 
 
 def test_a_class_is_rare_against_an_even_share_of_the_classes():
