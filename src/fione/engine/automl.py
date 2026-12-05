@@ -1800,6 +1800,28 @@ class AutoML:
         )
         final = {member.key: member.weight for member in members}
         blended = original(_blend(oof, final))
+        # the folds' rows, counted among the validated rows only
+        at = [(None, np.searchsorted(rows, valid)) for _, valid in first_run]
+        factor = None
+        if (
+            original is np.expm1
+            and c.quantile is None
+            # only when asked for by name: "auto" is what the proposal leaves with its log1p,
+            # chosen for the relative and absolute errors that a factor makes larger
+            and c.sort_metric != "auto"
+            and sort_metric in metrics.SQUARED_ERRORS
+            and y_seen[:own].min() >= 0
+        ):
+            factor = _mean_factor(y_seen[rows], blended, [valid for _, valid in at])
+        if factor is not None:
+            blended = blended * factor
+            self._notice(
+                f"the average of log(1 + value) gives less than the average value, which "
+                f"sort_metric '{sort_metric}' asks for: the predictions are multiplied by "
+                f"{factor:.4g}, which lowers the squared error in cross-validation",
+                kind="log_target_scale",
+                factor=factor,
+            )
         # (the target and the blend as the model delivers them)
         given, delivered = y_seen[rows], blended
         if level is not None:
@@ -1822,8 +1844,6 @@ class AutoML:
                 kind="diagnostics_error",
                 exception=type(e).__name__,
             )
-        # the folds' rows, counted among the validated rows only
-        at = [(None, np.searchsorted(rows, valid)) for _, valid in first_run]
         leaderboard = _leaderboard(
             results,
             final,
@@ -1832,7 +1852,7 @@ class AutoML:
             y_seen[rows],
             at,
             sort_metric,
-            original,
+            original if factor is None else lambda p: np.expm1(p) * factor,
             prior,
             rows,
             tuned or rating_cuts,
@@ -1864,6 +1884,7 @@ class AutoML:
             features=tried,
             class_prior=prior,
             proba_shift=shift,
+            target_scale=factor,
             added=None if level is None else AddedColumn(float(level.mean())),
             target_floor=0.0
             if task == "regression"
@@ -2780,6 +2801,28 @@ def _spread(values: np.ndarray, rows: np.ndarray, n: int) -> np.ndarray:
     out = np.full((n, *values.shape[1:]), np.nan)
     out[rows] = values
     return out
+
+
+def _mean_factor(y: np.ndarray, predicted: np.ndarray, folds: list) -> float | None:
+    """The least-squares factor on ``predicted``, the held-out predictions of ``y`` made on the
+    logarithm and brought back; ``None`` unless factors fitted on the other folds' rows lower
+    the squared error summed over the folds (one fitted on the rows it is judged on always
+    would)."""
+
+    def fit(rows):
+        square = float(predicted[rows] @ predicted[rows])
+        return float(y[rows] @ predicted[rows]) / square if square > 0 else 1.0
+
+    plain = scaled = 0.0
+    for valid in folds:
+        others = np.ones(len(y), dtype=bool)
+        others[valid] = False
+        if not others.any():
+            return None
+        plain += float(np.sum((y[valid] - predicted[valid]) ** 2))
+        scaled += float(np.sum((y[valid] - fit(others) * predicted[valid]) ** 2))
+    factor = fit(np.arange(len(y)))
+    return factor if scaled < plain and factor > 0 else None
 
 
 def _blend(oof: dict[str, np.ndarray], weights: dict[str, float]) -> np.ndarray:
