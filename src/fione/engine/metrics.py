@@ -501,6 +501,8 @@ TARGET_SKEW = 1.0
 # target that is already a logarithm, or mostly 0, stays as skewed.
 TARGET_SKEW_CUT = 0.5
 RELATIVE_WEIGHT_CAP = 0.99
+# The regression metrics that rank by the squared error in the target's own units.
+SQUARED_ERRORS = frozenset({"rmse", "mse", "r2"})
 # The regression metrics whose best average of predictions is not the one of squared error: the
 # blend is chosen on them (the relative errors also weight the rows, see above). The others are
 # squared error or a correlation, which the average of well-fitted models serves as well, or

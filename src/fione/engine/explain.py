@@ -472,6 +472,8 @@ def contributions(model: TrainedModel, df: pd.DataFrame) -> Contributions:
     values = phi @ attribution(model.prep).T  # features -> input columns (model.columns order)
     if model.task == "regression" and model.config.target_transform == "log1p":
         values, bias = _in_target_units(values, bias)
+        if model.target_scale is not None:
+            values, bias = values * model.target_scale, bias * model.target_scale
     if model.config.base_column is not None:
         # The added column counts as that column's: its mean is part of the bias.
         mean = model.added.mean

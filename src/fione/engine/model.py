@@ -64,6 +64,9 @@ class TrainedModel:
     added: "AddedColumn | None" = None
     # 0.0 when no training target is below 0: a regression prediction is not delivered below it.
     target_floor: float | None = None
+    # With target_transform="log1p" and a squared error as the sort_metric: the factor on expm1,
+    # which on the logarithm is the typical value and below the mean. None: no factor.
+    target_scale: float | None = None
 
     def choose(self, proba: np.ndarray) -> np.ndarray:
         """The class index per row of ``proba`` under the model's decision rule."""
@@ -102,6 +105,8 @@ class TrainedModel:
         if self.task == "regression":
             if self.config.target_transform == "log1p":
                 raw = np.expm1(raw)
+                if self.target_scale is not None:
+                    raw = raw * self.target_scale
             if self.config.base_column is not None:
                 raw = raw + self.base_values(df)
             if self.target_floor is not None:
