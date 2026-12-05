@@ -63,7 +63,8 @@ top-level key becomes a column, in the order first seen; a list or an object in 
 as its JSON text; a column of numbers and text is text. A single object whose keys are all whole
 numbers and whose values are all lists or objects (`{"7": [...], "12": [...]}`, rows keyed by an
 id) is refused: it would be one row of as many columns, so write it as JSON Lines or an array of
-objects instead. To try with the classic iris flowers, export the copy that
+objects instead. Any of these may be uploaded compressed with gzip (`.csv.gz`, `.jsonl.gz`); the
+upload limit then also applies to the unpacked file. To try with the classic iris flowers, export the copy that
 ships with scikit-learn from the running container:
 
 ```sh

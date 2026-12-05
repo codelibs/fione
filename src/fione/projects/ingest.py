@@ -1,5 +1,6 @@
 import codecs
 import csv
+import gzip
 import io
 import itertools
 import json
@@ -7,6 +8,7 @@ import logging
 import re
 import sqlite3
 import tempfile
+import zlib
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import BinaryIO
@@ -48,6 +50,7 @@ _MAX_EXACT_FLOAT_INT = 2**53  # integers up to this magnitude survive a float64 
 JSON_ARRAY_MAX_BYTES = 200 * 2**20
 _JSON_NOT_UTF8 = "the JSON is not valid UTF-8 (JSON text is always UTF-8); save it as UTF-8"
 _JSON_ROWS = 50_000  # rows of a JSON upload written at a time
+_GZIP_MAGIC = b"\x1f\x8b"
 
 
 class IngestError(Exception):
@@ -78,6 +81,21 @@ def _spool(stream: BinaryIO, path: Path, max_bytes: int) -> int:
                 raise ValueError("too large")
             out.write(chunk)
     return total
+
+
+def _gunzip(raw: Path, max_bytes: int) -> None:
+    """Replace a gzip upload by the file it holds, which ``max_bytes`` bounds as it bounds a
+    plain upload."""
+    with raw.open("rb") as f:
+        if f.read(len(_GZIP_MAGIC)) != _GZIP_MAGIC:
+            return
+    plain = raw.with_name("unpacked")
+    try:
+        with gzip.open(raw) as packed:
+            _spool(packed, plain, max_bytes)
+    except (gzip.BadGzipFile, EOFError, zlib.error) as e:
+        raise IngestError("the gzip file is damaged or cut short") from e
+    plain.replace(raw)
 
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -696,18 +714,21 @@ def ingest_csv(
     tmp_dir: Path | None = None,
     block_size: int = _BLOCK_SIZE,
 ) -> Dataset:
-    """Convert an uploaded CSV, JSON array of objects or JSON Lines file to Parquet in storage
-    and record it as a dataset (see ``_json_form`` for how JSON is told from CSV).
+    """Convert an uploaded CSV, JSON array of objects or JSON Lines file, as it is or compressed
+    with gzip, to Parquet in storage and record it as a dataset (see ``_json_form`` for how JSON
+    is told from CSV).
 
     The upload is streamed to a scratch file (under ``tmp_dir``, default the system temp
     dir), then converted block by block, so memory stays bounded by ``block_size``. Raises
-    ``ValueError("too large")`` past ``max_bytes`` and ``IngestError`` for unreadable CSV.
+    ``ValueError("too large")`` past ``max_bytes``, for a gzip file also once unpacked, and
+    ``IngestError`` for unreadable CSV.
     Nothing is left in storage or the database unless the dataset is fully recorded.
     """
     service.require_project(conn, project_id)
     with tempfile.TemporaryDirectory(dir=tmp_dir) as work:
         raw, parquet = Path(work) / "upload.csv", Path(work) / "data.parquet"
         _spool(stream, raw, max_bytes)
+        _gunzip(raw, max_bytes)
         if (form := _json_form(raw)) is not None:
             n_rows, schema = _convert_json(raw, parquet, form)
             if n_rows == 0 or not len(schema):

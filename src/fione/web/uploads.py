@@ -30,6 +30,7 @@ MAX_NAME_LEN = 100
 INGEST_ERRORS = (
     ("could not detect the text encoding", "upload.error.encoding"),
     ("empty file", "upload.error.empty"),
+    ("the gzip file is damaged", "upload.error.gzip"),
     ("no data rows", "upload.error.no_rows"),
     ("could not parse the CSV", "upload.error.parse"),
     ("could not parse the JSON", "upload.error.json_parse"),
@@ -95,8 +96,10 @@ async def upload_context(request: Request, conn, pid: str) -> Ctx:
 
 def dataset_name(filename: str) -> str:
     """The dataset name for an uploaded file: its base name without ``.csv``, ``.json``,
-    ``.jsonl`` or ``.ndjson``."""
+    ``.jsonl`` or ``.ndjson``, and without a ``.gz`` after it."""
     base = PureWindowsPath(PurePosixPath(filename).name).name.strip()
+    if base.lower().endswith(".gz"):
+        base = base[: -len(".gz")].strip()
     for suffix in (".csv", ".json", ".jsonl", ".ndjson"):
         if base.lower().endswith(suffix):
             base = base[: -len(suffix)].strip()

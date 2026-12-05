@@ -1,4 +1,5 @@
 import datetime
+import gzip
 import io
 import itertools
 import json
@@ -19,6 +20,7 @@ from fione.projects import ingest, service
 from fione.projects.ingest import IngestError
 from fione.projects.service import DatasetType, ProjectNotFound
 from fione.storage import LocalStorage
+from fione.web.uploads import dataset_name
 
 CSV = "id,name,score\n1,alice,1.5\n2,bob,2.5\n3,carol,\n"
 
@@ -257,6 +259,49 @@ def test_too_large_leaves_nothing(conn, storage, project, tmp_path):
     assert storage.list("") == []
     assert conn.execute("SELECT COUNT(*) FROM datasets").fetchone()[0] == 0
     assert list(tmp.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "plain", [CSV.encode(), b'{"id": 1, "name": "alice", "score": 1.5}\n' * 3], ids=["csv", "jsonl"]
+)
+def test_gzip_upload_is_read_as_the_file_it_holds(conn, storage, project, plain):
+    ds, df = load(conn, storage, project, gzip.compress(plain))
+    assert ds.n_rows == 3
+    assert list(df.columns) == ["id", "name", "score"]
+
+
+def test_gzip_upload_over_max_bytes_once_unpacked_leaves_nothing(conn, storage, project, tmp_path):
+    tmp = tmp_path / "scratch"
+    tmp.mkdir()
+    packed = gzip.compress(b"a,b\n" + b"1,2\n" * 1000)
+    assert len(packed) < 1000
+    with pytest.raises(ValueError, match="too large"):
+        load(conn, storage, project, packed, max_bytes=1000, tmp_dir=tmp)
+    assert storage.list("") == []
+    assert list(tmp.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "packed",
+    [
+        gzip.compress(CSV.encode())[:-6],  # cut short
+        gzip.compress(CSV.encode())[:10] + b"\xff" * 30,  # a stream zlib cannot read
+        b"\x1f\x8b" + b"x" * 30,  # no gzip header after the magic
+    ],
+    ids=["truncated", "corrupt", "header"],
+)
+def test_damaged_gzip_upload_is_refused(conn, storage, project, packed):
+    with pytest.raises(IngestError, match="the gzip file is damaged"):
+        load(conn, storage, project, packed)
+    assert storage.list("") == []
+
+
+@pytest.mark.parametrize(
+    "filename,name",
+    [("train.csv.gz", "train"), ("rows.JSONL.GZ", "rows"), ("notes.gz", "notes"), (".gz", "data")],
+)
+def test_dataset_name_drops_the_gzip_suffix(filename, name):
+    assert dataset_name(filename) == name
 
 
 def test_exactly_max_bytes_is_accepted(conn, storage, project):

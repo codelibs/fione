@@ -355,8 +355,9 @@ for _tool in (
     Tool(
         "create_upload_url",
         "Make a one-time URL for adding a dataset (type train, test or predict) to a project "
-        "from a CSV or JSON file (an array of objects, or JSON Lines) of any size up to the "
-        "server's upload limit. It is valid for "
+        "from a CSV or JSON file (an array of objects, or JSON Lines), as it is or compressed "
+        "with gzip, of any size up to the server's upload limit (counted unpacked). It is "
+        "valid for "
         f"{upload_tokens.TTL_SECS // 60} minutes and for one successful upload: send the file "
         "with the `example` command (an HTTP PUT of the raw file, no credentials needed); the "
         "answer is the dataset. Needs a shell; without one use upload_dataset for small files. "
