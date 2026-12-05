@@ -3589,14 +3589,17 @@ def _project_links(
     project_id: str,
     skip: set[int] = frozenset(),
     first: set[int] = frozenset(),
+    last: set[int] = frozenset(),
 ) -> tuple[list[dict], list[Dataset], list[Dataset], bool, bool]:
     """The links to show for a project, ranked, with the datasets examined and all of them, and
     whether any was sampled and whether the time ran out. The datasets in ``skip`` are not
     examined and take no place among the ``_LINK_DATASETS`` read; those in ``first`` are read
-    before the others, the newest first."""
+    before the others, the newest first, and those in ``last`` after them."""
     every = projects.list_datasets(ctx.conn, project_id)
     kept = [d for d in every if d.id not in skip]
-    datasets = sorted(kept, key=lambda d: (d.id not in first, -d.id if d.id in first else d.id))
+    datasets = sorted(
+        kept, key=lambda d: (d.id not in first, d.id in last, -d.id if d.id in first else d.id)
+    )
     datasets = datasets[:_LINK_DATASETS]
     # a column stored as a float cannot be a key (the file's types are in the schema)
     usable = {
@@ -4009,10 +4012,13 @@ def _propose_first_join(ctx: ToolContext, args: dict) -> dict:
     listed = projects.list_datasets(ctx.conn, project_id)
     replaced = _enriched(ctx, listed)
     # The datasets joined into training data with the column to predict take no place among
-    # those read (they are not joined again), and the ones with that column are read first, the
-    # newest (the last join) first: a project of many datasets still reads the dataset to go on
-    # from and the tables left to join. A table joined only into the test data is still read, as
-    # the training data has yet to get it; the test data itself is not once it is joined.
+    # those read (they are not joined again), and the training data with that column is read
+    # first, the newest (the last join) first: a project of many datasets still reads the dataset
+    # to go on from and the tables left to join. Its test and prediction data with the column
+    # are then read last, so that many of them leave the training data and the tables a place
+    # (with no training data that has the column, they are read first). A table joined only into
+    # the test data is still read, as the training data has yet to get it; the test data itself
+    # is not once it is joined.
     holding = {d.id for d in listed if any(n.lower() == wanted for n, _ in d.schema)}
     listed_by_id = {d.id: d for d in listed}
     training = {d.id for d in listed if d.id in holding and _of_training_data(ctx, d, listed_by_id)}
@@ -4022,8 +4028,11 @@ def _propose_first_join(ctx: ToolContext, args: dict) -> dict:
         for d in _joined_into(ctx, each, listed_by_id)
         if each in training or d in holding
     }
+    ahead = (holding & training) - done or holding - done
     for skip in (replaced | done, done) if replaced else (done,):
-        links, datasets, every, *_ = _project_links(ctx, project_id, skip, holding - done)
+        links, datasets, every, *_ = _project_links(
+            ctx, project_id, skip, ahead, holding - done - ahead
+        )
         holders = {d.id for d in datasets if any(n.lower() == wanted for n, _ in d.schema)}
         # A dataset a join made takes the place of the datasets it was made from: the next join
         # starts from it and does not add them again. Every dataset with the column counts, so a

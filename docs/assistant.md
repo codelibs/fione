@@ -272,8 +272,9 @@ sales gets its stores' columns). A link on the column to predict itself is left 
 holds a row for each class would hand the answer to the join. A dataset that a Join job made takes the
 place of the datasets it was made from: the next proposal starts from it and leaves out the
 datasets already joined into it, so tables are joined one after another; when every link a join
-can follow is joined, it says so. Of the 8 datasets the search reads, those with the column to
-predict come first, the newest first, and those already joined into training data with that column
+can follow is joined, it says so. Of the 8 datasets the search reads, the training datasets with
+the column to predict come first, the newest first, the test and prediction datasets that have it
+too come after all others, and those already joined into training data with that column
 take no place (a table joined only into the test data is still offered), so the last
 joined dataset and the tables left to join are read however many datasets the project holds. A dataset that a module made
 from another with the same rows and all of its columns (a column added with Calc, say) takes that
