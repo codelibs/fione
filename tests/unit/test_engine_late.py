@@ -18,11 +18,12 @@ from fione.engine.model import Member, TrainedModel, feature_importance
 from fione.engine.prep import Prep
 
 # The variants of TextLinear; LinearWide is tested in test_engine_levels, LinearBoost and
-# LinearOpen in test_engine_boost, LinearSpline in test_engine_splines.
+# LinearOpen in test_engine_boost, LinearSpline in test_engine_splines, LinearValues in
+# test_engine_values.
 TEXT_LATE = tuple(
     name
     for name in LATE_ORDER
-    if name not in ("LinearWide", "LinearBoost", "LinearOpen", "LinearSpline")
+    if name not in ("LinearWide", "LinearBoost", "LinearOpen", "LinearValues", "LinearSpline")
     and name not in MEDIAN_ORDER
 )
 # The base families of data with no column of whole numbers.

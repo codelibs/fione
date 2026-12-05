@@ -227,7 +227,8 @@ def test_a_text_model_is_refused_a_fold_its_probe_says_is_far_too_short(slow):
     assert not slow.begun
 
 
-BOOSTED = ("LinearBoost", "LinearOpen")  # trees on a linear model's margin: they have rounds
+# trees on a linear model's margin: they have rounds
+BOOSTED = ("LinearBoost", "LinearOpen", "LinearValues")
 
 
 def test_only_the_text_models_have_the_probe_slack():

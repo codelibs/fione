@@ -90,7 +90,10 @@ def _width(model: TrainedModel, features: int, hidden: bool = True) -> int:
             elif isinstance(member.spec, Linear):
                 widths.append(np.atleast_2d(one.coef_).shape[1])
             elif isinstance(member.spec, LinearBoost):
-                widths.append(np.atleast_2d(one.linear.coef_).shape[1])
+                if isinstance(one.linear, TextModel):  # the values are summed per column
+                    widths.append(len(one.linear.dense) + len(one.linear.texts))
+                else:
+                    widths.append(np.atleast_2d(one.linear.coef_).shape[1])
             elif isinstance(member.spec, TextLinear):  # the words are summed per column
                 widths.append(len(one.dense) + len(one.texts))
     return max(1, *widths)
@@ -301,15 +304,22 @@ def _linear_view_contributions(spec, model, view: pd.DataFrame) -> tuple[np.ndar
 
 
 def _linear_boost_contributions(spec, model, view: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
-    """The linear model's contributions (see ``_linear_view_contributions``) plus the trees'
-    TreeSHAP ones, both margins over the linear view's columns, summed onto the features."""
-    linear, bias = _linear_view_contributions(Linear(spec.task, spec.n_classes), model.linear, view)
+    """The linear model's contributions (see ``_linear_view_contributions``, or
+    ``_text_linear_contributions`` for one with columns of values) plus the trees' TreeSHAP ones,
+    both margins, summed onto the features."""
+    if isinstance(model.linear, TextModel):
+        linear, bias = _text_linear_contributions(model.linear, view)
+    else:
+        plain = Linear(spec.task, spec.n_classes)
+        linear, bias = _linear_view_contributions(plain, model.linear, view)
+    view = model.trees_view(view)
     raw = model.booster.predict(view, pred_contrib=True, num_iteration=spec.rounds(model))
     raw = np.asarray(raw, dtype=float).reshape(len(view), -1, view.shape[1] + 1)
     owner = owners(view.columns)
     trees = np.zeros((len(view), raw.shape[1], owner.max() + 1))
     np.add.at(trees, (slice(None), slice(None), owner), raw[:, :, : view.shape[1]])
-    return linear + trees, bias + raw[:, :, view.shape[1]]
+    n = max(linear.shape[-1], trees.shape[-1])
+    return pad_features(linear, n) + pad_features(trees, n), bias + raw[:, :, view.shape[1]]
 
 
 def _text_linear_contributions(model, view: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
