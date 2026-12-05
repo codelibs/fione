@@ -317,7 +317,8 @@ def contributions_out(
     model_id: int, c: Contributions, slots: np.ndarray, first_row: int, multiclass: bool
 ) -> dict:
     """Per row, the output ``slots`` picks: its prediction, the bias and each column's
-    contribution, which add up to the prediction. ``class_index`` is set for multiclass."""
+    contribution, which add up to the prediction (before any rounding or floor of it).
+    ``class_index`` is set for multiclass."""
     rows = []
     for i, slot in enumerate(slots.tolist()):
         values = c.values[i, slot]
