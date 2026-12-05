@@ -1822,6 +1822,35 @@ class AutoML:
                 kind="log_target_scale",
                 factor=factor,
             )
+        # The absolute error of whole numbers is lowest at a whole number. (Nothing is fitted,
+        # so the blend's own score can judge it.)
+        whole = (
+            task == "regression"
+            and not survival
+            and level is None
+            and c.quantile is None
+            and sort_metric == "mae"
+            and bool((y_seen == np.round(y_seen)).all())
+        )
+        if whole:  # as predict does it: the floor at 0 first, then the rounding
+            low = 0.0 if y_seen[:own].min() >= 0 else -np.inf
+            kept = np.maximum(blended, low)
+            rounded = np.round(kept)
+            whole = bool(np.abs(y_seen[rows] - rounded).mean() < np.abs(y_seen[rows] - kept).mean())
+        if whole:
+            blended = rounded
+            self._notice(
+                "every value of the target is a whole number: the predictions are rounded to "
+                "the nearest one, which lowers the mae in cross-validation",
+                kind="whole_predictions",
+            )
+
+        def as_delivered(p):  # a held-out prediction in the form the model gives it
+            p = original(p)
+            if factor is not None:
+                p = p * factor
+            return np.round(np.maximum(p, low)) if whole else p
+
         # (the target and the blend as the model delivers them)
         given, delivered = y_seen[rows], blended
         if level is not None:
@@ -1852,7 +1881,7 @@ class AutoML:
             y_seen[rows],
             at,
             sort_metric,
-            original if factor is None else lambda p: np.expm1(p) * factor,
+            as_delivered,
             prior,
             rows,
             tuned or rating_cuts,
@@ -1885,6 +1914,7 @@ class AutoML:
             class_prior=prior,
             proba_shift=shift,
             target_scale=factor,
+            whole=whole,
             added=None if level is None else AddedColumn(float(level.mean())),
             target_floor=0.0
             if task == "regression"

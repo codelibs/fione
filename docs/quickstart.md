@@ -222,6 +222,13 @@ same predictions), and `predict` returns the rating they give, not the fraction.
 are part of the model: do not apply them again to its predictions. `keep_cv_predictions` keeps the
 blend's fractions, before the cut points.
 
+With `mae` as the ranking metric on a target of whole numbers (a count, a number of days), the
+absolute error is lowest at a whole number. So when rounding the final blend's out-of-fold
+predictions to the nearest whole number lowers their error, `predict` returns whole numbers, and a
+notice of the training says so. The scores of the model are those of the rounded predictions; the
+explanation of a row shows the prediction before rounding. A quantile model and one that learns the
+difference from a column are not rounded.
+
 ## Choosing the predicted class
 
 A classification model predicts the class with the largest probability. When one class is much

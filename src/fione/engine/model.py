@@ -67,6 +67,9 @@ class TrainedModel:
     # With target_transform="log1p" and a squared error as the sort_metric: the factor on expm1,
     # which on the logarithm is the typical value and below the mean. None: no factor.
     target_scale: float | None = None
+    # With sort_metric="mae" on a target of whole numbers: predictions are the nearest whole
+    # number.
+    whole: bool = False
 
     def choose(self, proba: np.ndarray) -> np.ndarray:
         """The class index per row of ``proba`` under the model's decision rule."""
@@ -111,6 +114,8 @@ class TrainedModel:
                 raw = raw + self.base_values(df)
             if self.target_floor is not None:
                 raw = np.maximum(raw, self.target_floor)
+            if self.whole:
+                raw = np.round(raw)
             if isinstance(self.class_prior, Cuts):  # rounded_qwk: the rating its cut points give
                 raw = self.class_prior[0] + np.searchsorted(np.asarray(self.class_prior[1:]), raw)
             return pd.Series(raw, index=df.index, name=self.target, dtype=float)
