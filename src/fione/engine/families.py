@@ -38,7 +38,9 @@ text view without the derived features. They differ from it only in what they re
 
 LinearBoost is a late family too: a linear model on the ``linear`` view and small trees boosted
 from its margin. LinearOpen is the same on the ``linear_open`` view, which does not clip the
-numbers, for a regression where a number has outliers that the target follows. LightGBM, XGBoost and
+numbers, for a regression where a number has outliers that the target follows. LinearValues is the
+same on the ``values`` view, whose linear part also has a column for each value of the numbers
+whose values repeat. LightGBM, XGBoost and
 CatBoost also start with a trial of very small trees (``starts``) and may choose them: trees of
 two to four leaves can beat the defaults where the signal is mostly additive.
 
@@ -418,18 +420,25 @@ class LightGBM(FamilySpec):
 
 class OffsetBoost:
     """A linear model and the small trees boosted from its margin: the prediction is the sum of
-    the two in margin space (logits, or the value for regression)."""
+    the two in margin space (logits, or the value for regression). The trees read ``columns`` of
+    the view (all of it if None)."""
 
-    def __init__(self, linear, booster, classification: bool):
+    columns = None  # class default: models pickled before it existed read the whole view
+
+    def __init__(self, linear, booster, classification: bool, columns=None):
         self.linear = linear
         self.booster = booster
         self.classification = classification
+        self.columns = columns
         self.classes_ = getattr(booster, "classes_", None)
         self.baseline_ = linear.baseline_
 
     def margin(self, X: pd.DataFrame) -> np.ndarray:
         base = self.linear.decision_function(X) if self.classification else self.linear.predict(X)
-        return base + self.booster.predict(X, raw_score=True)
+        return base + self.booster.predict(self.trees_view(X), raw_score=True)
+
+    def trees_view(self, X: pd.DataFrame) -> pd.DataFrame:
+        return X if self.columns is None else X[self.columns]
 
     def predict_proba(self, X: pd.DataFrame) -> np.ndarray:
         margin = self.margin(X)
@@ -489,16 +498,14 @@ class LinearBoost(LightGBM):
     def _fit(self, params, X_tr, y_tr, X_va, y_va, deadline, sample_weight=None, rounds=None):
         params = dict(params)
         c = params.pop("C")
-        if self.classification:
-            linear = LogisticRegression(C=c, max_iter=Linear.max_iter)
-        else:
-            linear = Ridge(alpha=1.0 / c)
-        linear.fit(X_tr, y_tr, sample_weight=sample_weight)
-        linear.baseline_ = X_tr.to_numpy(np.float64).mean(axis=0)
+        linear, columns = self._fit_linear(c, X_tr, y_tr, sample_weight)
         deadline.remaining()  # consulted once, so that the unit time is measured (see ``fit``)
 
         def offset(X):
             return linear.decision_function(X) if self.classification else linear.predict(X)
+
+        def trees(X):
+            return X if columns is None else X[columns]
 
         cls = lgb.LGBMClassifier if self.classification else lgb.LGBMRegressor
         booster = cls(
@@ -514,25 +521,39 @@ class LinearBoost(LightGBM):
         if X_va is not None:
             callbacks.insert(0, lgb.early_stopping(EARLY_STOPPING_ROUNDS, verbose=False))
             evaluation = {
-                "eval_X": (X_va,),
+                "eval_X": (trees(X_va),),
                 "eval_y": (y_va,),
                 "eval_init_score": [offset(X_va)],
             }
         booster.fit(
-            X_tr,
+            trees(X_tr),
             y_tr,
             sample_weight=sample_weight,
             init_score=offset(X_tr),
             callbacks=callbacks,
             **evaluation,
         )
-        return OffsetBoost(linear, booster, self.classification)
+        return OffsetBoost(linear, booster, self.classification, columns)
+
+    def _linear_model(self, c: float):
+        if self.classification:
+            return LogisticRegression(C=c, max_iter=Linear.max_iter)
+        return Ridge(alpha=1.0 / c)
+
+    def _fit_linear(self, c: float, X, y, sample_weight):
+        """The fitted linear model and the columns the trees read (None: all of the view)."""
+        linear = self._linear_model(c)
+        linear.fit(X, y, sample_weight=sample_weight)
+        linear.baseline_ = X.to_numpy(np.float64).mean(axis=0)
+        return linear, None
 
     def rounds(self, model) -> int:
         return super().rounds(model.booster)
 
     def cut(self, model, keep: int):
-        return OffsetBoost(model.linear, super().cut(model.booster, keep), self.classification)
+        cut = copy.copy(model)
+        cut.booster = super().cut(model.booster, keep)
+        return cut
 
     def size_bytes(self, model) -> int:
         return super().size_bytes(model.booster) + model.linear.coef_.size * 8 + 1024
@@ -894,6 +915,61 @@ class LinearOpen(LinearBoost):
         return bool(prep._clipped)
 
 
+class LinearValues(LinearBoost):
+    """``LinearBoost`` whose linear model also has a 0/1 column for every value of the
+    categorical columns and of the numbers whose values repeat (the ``values`` view); the trees
+    read the linear columns of that view, which are LinearBoost's but for the rates of the target
+    held constant (``Prep._rates_off_values``). Where the target follows the exact value of a
+    number in no smooth way (a price point, a time given to one decimal), a line or a curve
+    misses it and trees need many splits to single the values out. A late candidate."""
+
+    name = "LinearValues"
+    view = "values"
+    cost = 1.5
+    reference = "LinearBoost"
+    defaults = {**LinearBoost.defaults, "C": 0.1, "num_leaves": 16}
+
+    @classmethod
+    def applies(cls, prep, X: pd.DataFrame) -> bool:
+        return bool(prep._value_at)
+
+    @classmethod
+    def coef_bytes(cls, prep, outputs: int) -> int:
+        """The most the linear part can take (see ``size_bytes``): a weight per output for every
+        column, and the value behind each column of values."""
+        weights = max(1, outputs) * 8
+        return (prep.linear_width + prep.value_width) * weights + prep.value_width * 100 + 1024
+
+    def _fit_linear(self, c: float, X, y, sample_weight):
+        dense = [name for name in X.columns if not is_text_column(name)]
+        texts = [name for name in X.columns if is_text_column(name)]
+        vectorizers = [Levels(X[name]) for name in texts]
+        linear = TextModel(dense, texts, vectorizers, self._linear_model(c), None)
+        M = linear.matrix(X)
+        with threadpool_limits(limits=SMALL_DATA_THREADS, user_api="blas"):  # see TextLinear
+            linear.model.fit(M, y, sample_weight=sample_weight)
+        linear.baseline_ = np.asarray(M.mean(axis=0)).ravel()
+        return linear, dense
+
+    def size_bytes(self, model) -> int:
+        levels = sum(len(v.vocabulary_) for v in model.linear.vectorizers)
+        coef = model.linear.model.coef_.size
+        return LightGBM.size_bytes(self, model.booster) + coef * 8 + levels * 100 + 1024
+
+    def importance(self, model) -> np.ndarray:
+        linear = model.linear
+        names = list(linear.dense)
+        for column, width in zip(linear.texts, linear.blocks()[1:], strict=True):
+            names += [column] * width
+        weight = by_feature(np.abs(np.atleast_2d(linear.model.coef_)).sum(axis=0), names)
+        trees = by_feature(LightGBM.importance(self, model.booster), list(linear.dense))
+        n = max(len(weight), len(trees))
+        # Gains and coefficients are in different units: each part counts for half.
+        return sum(
+            (pad_features(p, n) / p.sum() for p in (trees, weight) if p.sum() > 0), np.zeros(n)
+        )
+
+
 class LinearSpline(Linear):
     """``Linear`` on the splines view: the linear view and a hinge at each knot of every number
     with many values, so that each number has its own piecewise linear curve (an additive model
@@ -1095,6 +1171,9 @@ class TextModel:
 
     def predict_proba(self, X, **options):
         return self.model.predict_proba(self.matrix(X))
+
+    def decision_function(self, X):
+        return self.model.decision_function(self.matrix(X))
 
     def predict(self, X, **options):
         return self.model.predict(self.matrix(X))
@@ -1464,6 +1543,7 @@ FAMILIES: dict[str, type[FamilySpec]] = {
         LightGBMLevels,
         LinearBoost,
         LinearOpen,
+        LinearValues,
         XGBoost,
         CatBoost,
         RandomForest,

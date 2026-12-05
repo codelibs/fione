@@ -23,7 +23,8 @@ spec 5.1/5.7) and spends it in phases:
    After them come the *late* families (``LATE_ORDER``: LinearWide, for data with categorical
    columns that the linear view cuts short; the variants of TextLinear, for data with prose; and
    LinearBoost, small trees boosted from a linear model, and LinearOpen, the same on numbers
-   that are not clipped, for a regression on data with outliers; LinearSpline, a linear model with a
+   that are not clipped, for a regression on data with outliers; LinearValues, the same with a
+   column for each value of the numbers whose values repeat; LinearSpline, a linear model with a
    curve for each number), and for a regression ranked by MAE,
    MEDAE or SMAPE with no ``quantile``, the L1 variants of the boosting families
    (``MEDIAN_ORDER``: LightGBM_L1, XGBoost_L1, CatBoost_L1, which learn the median; each after the
@@ -35,7 +36,7 @@ spec 5.1/5.7) and spends it in phases:
    each one the search time still left times its ``LATE_WEIGHTS`` share among the late families
    not yet run, and only when its first trial is expected to fit in that share (``cost`` times
    the first trial of its reference family: TextLinear, Linear for LinearWide, LinearBoost,
-   LinearOpen and LinearSpline,
+   LinearOpen and LinearSpline, LinearBoost for LinearValues,
    the boosting family itself for its L1 variant). A late
    family that does not apply to the data is not run and changes nothing; one that does not
    improve the ensemble gets weight 0 from ``caruana``.
@@ -199,13 +200,14 @@ LATE_ORDER = (
     "TextLinearWide",
     "LinearBoost",
     "LinearOpen",
+    "LinearValues",
     "LinearSpline",
     *MEDIAN_ORDER,
 )
 # sum 1; LinearBoost comes after the text ones and takes what they leave. LinearSpline has a
 # nominal weight: it takes what is left only where no median variant follows it, so LinearBoost
 # keeps nearly all the time it had. LinearOpen takes 1/16, and the others are scaled alike, so
-# that their shares are what they were wherever it does not apply.
+# that their shares are what they were wherever it does not apply; LinearValues likewise.
 _OTHER_LATE_WEIGHTS = {
     "LinearWide": 5 / 64,
     "TextLinearChar": 25 / 128,
@@ -217,9 +219,13 @@ _OTHER_LATE_WEIGHTS = {
     "XGBoost_L1": 15 / 128,
     "CatBoost_L1": 15 / 128,
 }
-LATE_WEIGHTS = {
+_WITHOUT_VALUES = {
     "LinearOpen": 1 / 16,
     **{name: weight * 15 / 16 for name, weight in _OTHER_LATE_WEIGHTS.items()},
+}
+LATE_WEIGHTS = {
+    "LinearValues": 1 / 16,
+    **{name: weight * 15 / 16 for name, weight in _WITHOUT_VALUES.items()},
 }
 LATE_SHARE = 0.15  # of the search time is kept for the late families, when any applies
 # The first trial of a base family may take up to this share of the search time left, if that is

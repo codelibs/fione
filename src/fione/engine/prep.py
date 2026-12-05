@@ -60,6 +60,7 @@ MIN_FEW_LEVELS = 3  # ... and with at least this many (two values are a flag alr
 COPIED_LEVELS = 100  # a whole-number column of up to this many values is copied as a category ...
 MAX_COPIED_COLUMNS = 100  # ... in a table of at most this many of them (a wide table of counts not)
 MAX_LEVELS = 20_000  # values with a column of their own in the levels view, per input column
+VALUE_ROWS = 20  # rows per value a number needs on average to be read by its values (values view)
 MAX_NATIVE_LEVELS = 1_000_000  # a frequency column with more values is no categorical to CatBoost
 NATIVE_REPEAT = 0.9  # ... nor one with more values than this share of its rows (an id)
 _LETTERS = re.compile(r"[^\W\d_]+")  # runs of letters, so a timestamp or a code has no words
@@ -424,6 +425,9 @@ class Prep:
     _unseen: dict = {}  # frequency column -> share given to a value not seen in training (old: 0)
     _no_trend: tuple = ()  # view columns the linear view leaves out (see ``_fit_no_trend``)
     _level_at: dict = {}  # levels view column (``f3_l``) -> the input column it reads
+    # values view column (``f3_l``) -> a number read by its values besides the levels (old: none)
+    _value_at: dict = {}
+    _value_width: int = 0  # their different values in the training rows
     _native_at: dict = {}  # catboost view column (``f3``) -> frequency column it reads as text
     # tree_levels view column (``f3_w``) -> (the number it copies as a category, its values as text)
     _copies: dict = {}
@@ -433,6 +437,7 @@ class Prep:
     # where they are, so that the importances and contributions, which go by position, hold.
     _rates_off_catboost: tuple = ()  # catboost view columns held constant
     _rates_off_levels: tuple = ()  # levels view columns held constant
+    _rates_off_values: tuple = ()  # values view columns held constant
     codes: tuple = ()  # numeric columns also read as categories (``CodeLevels``; old: none)
     _code_shares: dict = {}  # code column -> share of the training rows with each value as text
     _code_unseen: dict = {}  # code column -> share given to a value not seen in training
@@ -547,6 +552,7 @@ class Prep:
         self._category_at: dict[str, str] = {}  # view column -> categorical source column
         self._level_at = {}
         self._native_at = {}
+        self._value_at, self._value_width = {}, 0
         for column, kind in self._plan:
             check()
             if kind == "category":
@@ -564,6 +570,13 @@ class Prep:
                 or column in self.codes
             ):
                 self._level_at[f"f{len(self.feature_names)}_l"] = column
+            elif kind == "numeric" and column not in timed:  # later rows have other values
+                values = X[column].nunique()
+                if MIN_FEW_LEVELS <= values <= MAX_LEVELS and (
+                    X[column].notna().sum() >= VALUE_ROWS * values
+                ):
+                    self._value_at[f"f{len(self.feature_names)}_l"] = column
+                    self._value_width += values
             if kind == "datetime":
                 parts = self._date_parts(column)
                 self.feature_names += [f"{column}__{part}" for part in parts]
@@ -596,7 +609,8 @@ class Prep:
         )
         native = {*self._native_at.values(), *self._category_at.values()}
         levels = set(self._level_at.values())
-        off_catboost, off_levels = [], []
+        by_value = levels | set(self._value_at.values())
+        off_catboost, off_levels, off_values = [], [], []
         for group in self.groups:
             if group.uses_target:
                 for at, sources in enumerate(group.sources, start=len(self.feature_names)):
@@ -604,9 +618,12 @@ class Prep:
                         off_catboost.append(f"f{at}")
                     if set(sources) <= levels:
                         off_levels.append(f"f{at}")
+                    if self._value_at and set(sources) <= by_value:
+                        off_values.append(f"f{at}")
             self.feature_names += group.names
             self.sources += group.sources
         self._rates_off_catboost, self._rates_off_levels = tuple(off_catboost), tuple(off_levels)
+        self._rates_off_values = tuple(off_values)
         check()
         base = self._base(X)
         numbers = base.drop(columns=list(self._category_at))
@@ -975,6 +992,26 @@ class Prep:
         for column in out.columns:
             if column.split("_")[0] in self._rates_off_levels:
                 out[column] = 0.0
+        texts = self._level_texts(df)
+        # one concat: an insert each fragments the frame
+        return pd.concat([out, *texts], axis=1) if texts else out
+
+    def values(self, df: pd.DataFrame) -> pd.DataFrame:
+        """The linear view and, after it as columns of values (``f3_l``), the categoricals and the
+        numbers of ``_level_at`` as the levels view has them and the numbers whose values repeat
+        (``_value_at``), for a model that one-hot encodes every value beside the number."""
+        out = self.linear(df)
+        for column in out.columns:
+            if column.split("_")[0] in self._rates_off_values:
+                out[column] = 0.0
+        texts = self._level_texts(df)
+        for name, column in self._value_at.items():
+            numbers = pd.to_numeric(df[column], errors="coerce").astype(float)
+            texts.append(numbers.replace([np.inf, -np.inf], np.nan).rename(name))
+        return pd.concat([out, *texts], axis=1) if texts else out
+
+    def _level_texts(self, df: pd.DataFrame) -> list[pd.Series]:
+        """The columns of ``_level_at`` as text, missing being a value of its own."""
         texts = []
         for name, column in self._level_at.items():
             values = df[column]
@@ -982,8 +1019,7 @@ class Prep:
                 texts.append(_whole_text(values).fillna("__na__").rename(name))
             else:
                 texts.append(values.astype(str).where(values.notna(), "__na__").rename(name))
-        # one concat: an insert each fragments the frame
-        return pd.concat([out, *texts], axis=1) if texts else out
+        return texts
 
     @property
     def level_width(self) -> int:
@@ -999,6 +1035,11 @@ class Prep:
             else:
                 width += FEW_LEVELS + 1
         return width
+
+    @property
+    def value_width(self) -> int:
+        """The most columns the values view's columns of values can hold."""
+        return self.level_width + self._value_width
 
     @property
     def linear_width(self) -> int:

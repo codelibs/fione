@@ -307,9 +307,14 @@ only when its cross-validation scores improve the ensemble; otherwise it gets we
 dropped. The three variants are not run for data without a text column. LinearBoost, small
 trees boosted from a linear model, is a late candidate of every table: it runs after them and
 takes the time they leave. LinearOpen, the same on numbers that are not clipped, follows it for
-a regression on a table where a number has outliers, and LinearSpline, a linear model with a
-piecewise linear curve for each number that has many values, on the tables that have such
-numbers.
+a regression on a table where a number has outliers. LinearValues, small trees boosted from a
+linear model that also has a 0/1 column for every value of the categorical columns and of the
+numbers whose values repeat, runs on tables with a number that has 3 to 20,000 values and on
+average 20 rows or more for each (not counting a column of up to 30 whole numbers or one read as
+a code, which are read value by value already, nor a date written as a number, the time column
+or a column that moves with it): it helps where the target follows the exact value of such a
+number. LinearSpline, a linear model with a piecewise
+linear curve for each number that has many values, runs on the tables that have such numbers.
 
 ### Language-model vectors of text
 
