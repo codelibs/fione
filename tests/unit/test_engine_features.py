@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 from sklearn.tree import DecisionTreeClassifier
 
-from fione.engine import features
+from fione.engine import features, level_models
 from fione.engine.automl import AutoML
 from fione.engine.config import Deadline, TrainConfig
 from fione.engine.features import (
@@ -2228,12 +2228,96 @@ def test_select_groups_judges_value_encoding_with_the_extra_rows():
 
 def test_select_groups_does_not_encode_values_for_many_classes_or_grouped_folds():
     X, y = _prices(3000)
-    y3 = y + (np.arange(len(y)) % 3 == 0)
-    _, verdicts = select_groups(X, y3, "classification", 5, 0, Deadline(60))
+    many = np.arange(len(y)) % (features.MAX_RATED_CLASSES + 1)
+    _, verdicts = select_groups(X, many, "classification", 5, 0, Deadline(60))
     assert all(v.group != "target rates of number values" for v in verdicts)
     groups = np.arange(len(X)) // 6
     _, verdicts = select_groups(X, y, "classification", 5, 0, Deadline(60), row_groups=groups)
     assert all(v.group != "target rates of number values" for v in verdicts)
+
+
+def _three_classes(n=60000, seed=0):
+    """A price whose whole part sets which of three classes is likely."""
+    X, _ = _prices(n, seed)
+    rng = np.random.default_rng(seed + 100)
+    likely = (np.floor(X["price"].to_numpy()).astype(int) * 7) % 3
+    y = np.where(rng.random(n) < 0.6, likely, rng.integers(0, 3, n))
+    return X, y
+
+
+def test_value_encoding_gives_the_rate_of_each_class_it_is_given():
+    X, y = _three_classes(3000)
+    group = ValueEncoding([("price", "whole")], (0, 2)).fit(X, y)
+    assert list(group.names) == ["price__whole_target_0", "price__whole_target_2"]
+    assert group.sources == [("price",), ("price",)]
+    new = pd.DataFrame({"price": [3.5, 1000.5]})
+    out = group.transform(new)
+    whole = np.floor(X["price"].to_numpy())
+    for c in (0, 2):
+        prior = (y == c).mean()
+        m = features.ENCODING_SMOOTHING
+        rate = ((y[whole == 3] == c).sum() + prior * m) / ((whole == 3).sum() + m)
+        values = out[f"price__whole_target_{c}"].tolist()
+        assert values == pytest.approx([_odds(rate), _odds(prior)])
+    # a training row's rates hold no label of its own
+    train = group.transform(X)
+    row = int(np.random.default_rng(0).permutation(len(X))[10])
+    flipped = y.copy()
+    flipped[row] = (flipped[row] + 1) % 3
+    other = ValueEncoding([("price", "whole")], (0, 2)).fit(X, flipped).transform(X)
+    assert np.abs(other.iloc[row] - train.iloc[row]).max() < 0.01  # (the priors moved a little)
+    loaded = pickle.loads(pickle.dumps(group))
+    assert loaded.transform(new).to_numpy() == pytest.approx(out.to_numpy())
+
+
+def test_value_encoding_of_whole_ratings_without_classes_stays_a_mean():
+    X, y = _three_classes(3000)
+    group = ValueEncoding([("price", "whole")]).fit(X, y)
+    rates = group.transform(X.iloc[:5].copy().assign(price=3.5))
+    assert list(rates.columns) == ["price__whole_target"]
+    assert ((rates > 0) & (rates < 2)).all().all()
+
+
+def test_value_encoding_pickled_before_it_knew_classes_still_gives_its_rates():
+    X, y = _prices(3000)
+    group = ValueEncoding([("price", "whole")]).fit(X, y)
+    new = pd.DataFrame({"price": [3.5, 1000.5]})
+    expected = group.transform(new).to_numpy()
+    old = pickle.loads(pickle.dumps(group))
+    del old.__dict__["_priors"]  # as such a group was kept
+    assert old.transform(new).to_numpy() == pytest.approx(expected)
+
+
+def test_select_groups_judges_value_encoding_for_three_classes(monkeypatch):
+    def binary_only(*args, **kwargs):
+        raise AssertionError("a group of two classes was built for three")
+
+    monkeypatch.setattr(level_models, "level_models", binary_only)
+    monkeypatch.setattr(features, "text_value_encoding", binary_only)
+    X, y = _three_classes()
+    kept, verdicts = select_groups(X, y, "classification", 5, 0, Deadline(3600))
+    verdict = next(v for v in verdicts if v.group == "target rates of number values")
+    assert verdict.adopted
+    group = next(g for g in kept if isinstance(g, ValueEncoding))
+    assert len(group._classes) == 2 and int(np.bincount(y).argmax()) not in group._classes
+
+
+def test_rates_of_many_classes_are_limited_in_features_and_in_rates(monkeypatch):
+    rng = np.random.default_rng(0)
+    X = pd.DataFrame({f"c{i}": rng.integers(0, 50, 2000) + 0.5 for i in range(12)})
+
+    def keys(classes):
+        found = features.candidates(Prep().fit(X), X, list(X.columns), classes=classes)
+        return next((g._keys for g in found if isinstance(g, ValueEncoding)), [])
+
+    every = keys(())
+    assert len(keys((1, 2))) == len(every)  # few classes, few values: every key
+    nine = keys(tuple(range(1, 10)))
+    assert nine == every[: features.MAX_RATED_FEATURES // 9]
+    monkeypatch.setattr(features, "TEXT_KEY_MAX_LEVELS", 250)  # room for two keys of 50 values
+    assert keys((1, 2)) == every[:2]
+    monkeypatch.setattr(features, "TEXT_KEY_MAX_LEVELS", 50)
+    assert keys((1, 2)) == []
 
 
 def test_value_encoding_reads_the_mean_of_a_numeric_target():
@@ -2252,7 +2336,7 @@ def test_value_encoding_does_not_take_the_training_rows_in_another_order_for_the
     shuffled = group.transform(X.iloc[order].reset_index(drop=True))["price__value_target"]
     straight = group.transform(X)["price__value_target"].to_numpy()
     allrows = group._log_odds(
-        X["price"].iloc[order].round(6).map(group._rates[0]).fillna(group._prior).to_numpy()
+        X["price"].iloc[order].round(6).map(group._rates[0]).fillna(group._priors[0]).to_numpy()
     )
     allrows = pd.Series(allrows)
     assert np.allclose(shuffled.to_numpy(), allrows.to_numpy())  # the rates of all rows

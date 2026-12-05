@@ -108,6 +108,8 @@ ENCODING_MIN_LEVELS = 20  # a number needs this many distinct keys ...
 ENCODING_ROWS_PER_KEY = 5  # ... and at least this many rows per key on average to be encoded
 ENCODING_SHARED = 0.5  # with extra rows, or this share of the rows on values that so many have
 MAX_ENCODED_COLUMNS = 12  # numbers (the most useful by rank) whose values are encoded
+MAX_RATED_CLASSES = 10  # a target of more classes gets no rates: a column for each but one
+MAX_RATED_FEATURES = 72  # features of the rates of classes, twice the keys of the number columns
 # The values of a text or category column (a group, a store, a code) are encoded by the target rate
 # the same way, when the rates of its values differ beyond noise (``_order_share``'s z, over all
 # the rows) by TEXT_KEY_Z, which is cheap to see; when they differ by TEXT_KEY_FIRST_Z the group is
@@ -1023,24 +1025,49 @@ def _shared(key: pd.Series) -> float:
     return float(counts[counts >= ENCODING_ROWS_PER_KEY].sum() / len(key))
 
 
+def _rated_keys(
+    keys: list[tuple[str, str]], classes: int, rows: pd.DataFrame, more: pd.DataFrame | None
+) -> list[tuple[str, str]]:
+    """Of ``keys``, in their order (the most useful column first), those whose rates of
+    ``classes`` classes stay within ``MAX_RATED_FEATURES`` features and, since the rates are kept
+    with the model, ``TEXT_KEY_MAX_LEVELS`` rates in all."""
+    kept, rates = [], 0
+    for column, kind in keys:
+        if (len(kept) + 1) * classes > MAX_RATED_FEATURES:
+            break
+        values = rows[column]
+        if more is not None:
+            values = pd.concat([values, more[column]], ignore_index=True)
+        more_rates = classes * pd.Series(ValueEncoding._key(values, kind)).nunique()
+        if rates + more_rates <= TEXT_KEY_MAX_LEVELS:
+            kept.append((column, kind))
+            rates += more_rates
+    return kept
+
+
 class ValueEncoding(Group):
     """The rate of the target (as log-odds; the mean for a number) among the rows that share a
     number's whole part, its fraction in hundredths or its value, smoothed towards the overall
     rate, for numbers whose values repeat. The frame the group was fitted on (told by its
     fingerprint) gets the rate among the rows of the value that come before it in a random order,
     never its own target; any other frame gets the rate of all the training rows, and so does a
-    copy or a pickle of the fitted group, which do not keep the ordered values. Binary
-    classification and regression only."""
+    copy or a pickle of the fitted group, which do not keep the ordered values. For more than two
+    classes, ``classes`` names those whose rate each key gets, a feature each (all but one: the
+    rates of all sum to one)."""
 
     uses_target = True
     _logit = False  # class-level default: groups pickled before it existed give the rate itself
+    _classes: tuple = ()  # (old and for two classes or a number: the target itself)
+    _priors = None  # the overall rate of each of ``_classes`` (old: ``_prior``, of the target)
     _oof = None  # (rows, features) of the training rows' ordered values; kept by no copy
     _seen = None  # (rows, hash of their values in order) the encodings were computed for
 
-    def __init__(self, keys: list[tuple[str, str]]):
+    def __init__(self, keys: list[tuple[str, str]], classes: tuple[int, ...] = ()):
         self.label = "target rates of number values"
         self.columns = tuple(dict.fromkeys(c for c, _ in keys))
         self._keys = list(keys)
+        if classes:
+            self._classes = tuple(classes)
 
     def __getstate__(self):
         return {k: v for k, v in self.__dict__.items() if k not in ("_oof", "_seen")}
@@ -1070,31 +1097,37 @@ class ValueEncoding(Group):
 
     def _fit(self, X, y):
         y = np.asarray(y, dtype=float)
-        self._prior = float(y.mean())
-        self._logit = set(np.unique(y)) == {0.0, 1.0}  # the rate of a class, not a two-valued mean
+        # (name suffix, what is averaged): each class's 0/1, else the target itself
+        targets = [(f"_{c}", (y == c).astype(float)) for c in self._classes] or [("", y)]
+        self._priors = [float(target.mean()) for _, target in targets]
+        self._prior = self._priors[0]  # without classes: kept as such groups always had it
+        # the rate of a class, not a two-valued mean
+        self._logit = bool(self._classes) or set(np.unique(y)) == {0.0, 1.0}
         order = np.random.default_rng(0).permutation(len(X))
-        m, prior = ENCODING_SMOOTHING, self._prior
+        m = ENCODING_SMOOTHING
         self._rates, self._sources, names = [], {}, []
-        oof = np.empty((len(X), len(self._keys)), dtype=np.float32)
-        for i, (column, kind) in enumerate(self._keys):
+        oof = np.empty((len(X), len(self._keys) * len(targets)), dtype=np.float32)
+        for column, kind in self._keys:
             codes, levels = pd.factorize(self._key(X[column], kind))
             known = codes >= 0
             size = len(levels)
             count = np.bincount(codes[known], minlength=size)
-            total = np.bincount(codes[known], weights=y[known], minlength=size)
-            self._rates.append(pd.Series((total + prior * m) / (count + m), index=levels))
-            oof[:, i] = prior
             # A training row's rate is read from the rows of its value that come before it in a
             # random order (an ordered statistic), so it never holds the row's own target, nor
             # the sum of a fold's targets that its own is one of: a model that can tell the value
             # apart reads that sum out of a rate taken from the other folds.
             at = order[known[order]]
-            seen = pd.Series(y[at]).groupby(codes[at])
-            before = seen.cumsum().to_numpy() - y[at]
-            oof[at, i] = (before + prior * m) / (seen.cumcount().to_numpy() + m)
-            name = f"{column}__{kind}_target"
-            names.append(name)
-            self._sources[name] = (column,)
+            for (suffix, target), prior in zip(targets, self._priors, strict=True):
+                total = np.bincount(codes[known], weights=target[known], minlength=size)
+                self._rates.append(pd.Series((total + prior * m) / (count + m), index=levels))
+                i = len(names)
+                oof[:, i] = prior
+                seen = pd.Series(target[at]).groupby(codes[at])
+                before = seen.cumsum().to_numpy() - target[at]
+                oof[at, i] = (before + prior * m) / (seen.cumcount().to_numpy() + m)
+                name = f"{column}__{kind}_target{suffix}"
+                names.append(name)
+                self._sources[name] = (column,)
         self._names = names
         self._oof, self._seen = self._log_odds(oof), self._fingerprint(X)
 
@@ -1109,10 +1142,14 @@ class ValueEncoding(Group):
     def _compute(self, df):
         if self._oof is not None and self._fingerprint(df) == self._seen:
             return pd.DataFrame(self._oof, columns=self._names, index=df.index).astype(float)
+        priors = self._priors or [self._prior]
+        features = [(key, prior) for key in self._keys for prior in priors]
         out = {}
-        for (column, kind), rates, name in zip(self._keys, self._rates, self._names, strict=True):
+        for ((column, kind), prior), rates, name in zip(
+            features, self._rates, self._names, strict=True
+        ):
             key = pd.Series(self._key(df[column], kind), index=df.index)
-            out[name] = self._log_odds(key.map(rates).astype(float).fillna(self._prior).to_numpy())
+            out[name] = self._log_odds(key.map(rates).astype(float).fillna(prior).to_numpy())
         return pd.DataFrame(out, index=df.index)
 
 
@@ -1615,6 +1652,7 @@ def candidates(
     embedding=None,
     embedding_columns: tuple[str, ...] = (),
     more: pd.DataFrame | None = None,
+    classes: tuple[int, ...] = (),
 ) -> list[Group]:
     """The groups worth judging for these columns, in the order the gate tries them.
     ``ranked`` lists the input columns, the most useful first, to pick the few that pairwise
@@ -1622,7 +1660,8 @@ def candidates(
     an entity, and the numbers whose values are encoded, are looked for in it, since a sample
     shows too few repeats of a value. With ``embedding`` (an ``EmbeddingSpec``), the texts of
     ``embedding_columns`` (two or more, their vectors in the cache) are also compared by what
-    that language model reads in them."""
+    that language model reads in them. ``classes`` are those whose rates the encoding of numbers'
+    values gives, for a target of more than two."""
     order = {column: i for i, column in enumerate(ranked)}
     columns = prep.columns
 
@@ -1717,8 +1756,10 @@ def candidates(
     if repeated:
         found.append(ValueFrequency(repeated[:MAX_PAIR_COLUMNS]))
     encoded = encoding_keys(by_rank(prep.numeric_columns)[:MAX_ENCODED_COLUMNS], seen, more)
+    if classes:
+        encoded = _rated_keys(encoded, len(classes), seen, more)
     if encoded:  # judged apart from the others, on more rows (see ``select_groups``)
-        found.append(ValueEncoding(encoded))
+        found.append(ValueEncoding(encoded, classes))
     cluster_columns = by_rank(prep.numeric_columns)[:MAX_CLUSTER_COLUMNS]
     if len(cluster_columns) > 1:
         found.append(ClusterDistances(cluster_columns))
@@ -2018,6 +2059,11 @@ def select_groups(
 
     all_rows, all_y, all_groups = X, y, row_groups
     encodes = row_groups is None and (task == "regression" or int(y.max()) <= 1)
+    # for a few classes more, the values of numbers get the rate of each class but the commonest
+    rated: tuple[int, ...] = ()
+    if row_groups is None and task == "classification" and 1 < y.max() < MAX_RATED_CLASSES:
+        counts = np.bincount(y.astype(int))
+        rated = tuple(c for c in range(len(counts)) if c != counts.argmax())
 
     narrow: list = [None]  # the columns every gate reads, set by the first gate's ranking
 
@@ -2057,8 +2103,9 @@ def select_groups(
                 embedding,
                 embedding_columns,
                 None if extra is None else extra[0],
+                rated,
             )
-            if encodes or not g.uses_target
+            if encodes or rated or not g.uses_target
         ]
         if encodes and task == "classification":  # models per value of a column (binary only)
             pool += level_models(prep, X, y, ranked, all_rows, all_y, seed)

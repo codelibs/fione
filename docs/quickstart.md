@@ -1155,6 +1155,15 @@ validation (the "Add derived features" option, `feature_engineering` in the API,
   take at most about 160 MB, so a table of many values and columns uses fewer columns (and a
   fit holds at most 300 million cells). The importance of the group is shared among its source
   columns.
+- target rates of number values (a group that reads the target): of the twelve most useful number
+  columns, the whole part, the fraction in hundredths and the value itself (to six decimals) that
+  repeat (at least 20 different ones, 5 rows each on average) give the smoothed rate of the target
+  among the rows that share them (as log-odds; the mean for a number target). For a target of
+  three to ten classes each gives the rate of every class but the most frequent, a feature each,
+  at most 72 features and 500,000 rates kept with the model, the most useful columns first;
+  with more classes the group is not tried. Training rows get ordered rates, as for text values
+  below, and the group is judged last, on 100,000 rows (up to 300,000 when the time covers them);
+  not tried with a group column for validation;
 - target rates of text values (a group that reads the target): a text or category column of at
   least 1,000 different values (the models' own category handling covers fewer) and 5 rows per
   value on average (a code, a group, a store; a value per row is an identifier and running text
