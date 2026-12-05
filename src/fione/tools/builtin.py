@@ -3103,6 +3103,16 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
         overrides["sort_metric"] = _metric_for(
             overrides["sort_metric"], found.y, task, survival=event is not None
         )
+    # the kappa of the most probable class is far below that of cut points fitted to the order
+    # of the classes; the order of numbers is plain, that of text labels need not be alphabetical
+    if (
+        "decision" not in args
+        and task == "classification"
+        and overrides["sort_metric"] == "qwk"
+        and pd.api.types.is_numeric_dtype(found.y)
+        and found.y.nunique() > 2
+    ):
+        overrides["decision"] = "tuned"
     if overrides.get("decision") == "tuned" and task == "classification":
         try:
             name = metrics.resolve(overrides["sort_metric"], task, "sort_metric")
