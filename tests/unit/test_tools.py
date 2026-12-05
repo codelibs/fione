@@ -2121,6 +2121,34 @@ def test_propose_suggests_the_kappa_for_ordered_classes_besides_a_rare_class(env
     assert "ordered_classes" not in codes(other)
 
 
+def test_propose_tunes_the_decision_of_numbered_classes_ranked_by_the_kappa(env):
+    rng = np.random.default_rng(0)
+    grade = rng.integers(3, 9, 400)  # a rating that does not start at 0 or 1
+    frame = pd.DataFrame(
+        {
+            "x": rng.normal(size=400),
+            "grade": grade,
+            "word": np.array(["low", "mid", "high"])[grade % 3],
+            "flag": grade % 2,
+        }
+    )
+    ds = ingest.ingest_batches(
+        env.storage, env.conn, env.project.id, "grades", DatasetType.TRAIN, [frame]
+    )
+
+    def decision(target, **args):
+        args = {"dataset_id": ds.id, "target": target, **args}
+        return call(env, "propose_training_config", args)["config"]["decision"]
+
+    for given in ("qwk", "QWK"):
+        assert decision("grade", sort_metric=given) == "tuned"
+    assert decision("grade", sort_metric="qwk", decision="argmax") == "argmax"
+    assert decision("grade") == "argmax"
+    # the alphabetical order of text labels need not be their order
+    assert decision("word", sort_metric="qwk") == "argmax"
+    assert decision("flag", sort_metric="qwk") == "argmax"  # two classes
+
+
 @pytest.mark.parametrize(
     ("values", "expected"),
     [

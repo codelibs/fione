@@ -275,6 +275,10 @@ class its expected number falls in. The cut points are stored with the model and
 threshold above; without `tuned`, a `qwk` run says in a notice that it would score better with
 them.
 
+A training proposal asked for `sort_metric` `qwk` over three or more classes that are numbers sets
+`decision` `tuned` itself, unless a decision is given; text labels are left at `argmax`, as the
+alphabetical order of their names need not be their order.
+
 The analysis page and the training proposal suggest `qwk` with `tuned` when the classes are three to ten
 whole numbers in a row starting at 0 or 1 (a rating of 1 to 5). A regression
 ranked by `rounded_qwk` is the alternative: it needs no decision, and its cut points are fitted on
