@@ -31,6 +31,7 @@ INGEST_ERRORS = (
     ("could not detect the text encoding", "upload.error.encoding"),
     ("empty file", "upload.error.empty"),
     ("the gzip file is damaged", "upload.error.gzip"),
+    ("the gzip file holds a tar archive", "upload.error.archive"),
     ("no data rows", "upload.error.no_rows"),
     ("could not parse the CSV", "upload.error.parse"),
     ("could not parse the JSON", "upload.error.json_parse"),

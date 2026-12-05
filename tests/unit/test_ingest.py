@@ -4,6 +4,7 @@ import io
 import itertools
 import json
 import sqlite3
+import tarfile
 import time
 
 import numpy as np
@@ -275,7 +276,7 @@ def test_gzip_upload_over_max_bytes_once_unpacked_leaves_nothing(conn, storage, 
     tmp.mkdir()
     packed = gzip.compress(b"a,b\n" + b"1,2\n" * 1000)
     assert len(packed) < 1000
-    with pytest.raises(ValueError, match="too large"):
+    with pytest.raises(ValueError, match="too large once unpacked"):
         load(conn, storage, project, packed, max_bytes=1000, tmp_dir=tmp)
     assert storage.list("") == []
     assert list(tmp.iterdir()) == []
@@ -293,6 +294,18 @@ def test_gzip_upload_over_max_bytes_once_unpacked_leaves_nothing(conn, storage, 
 def test_damaged_gzip_upload_is_refused(conn, storage, project, packed):
     with pytest.raises(IngestError, match="the gzip file is damaged"):
         load(conn, storage, project, packed)
+    assert storage.list("") == []
+
+
+@pytest.mark.parametrize("form", [tarfile.USTAR_FORMAT, tarfile.GNU_FORMAT, tarfile.PAX_FORMAT])
+def test_gzipped_tar_archive_is_refused(conn, storage, project, form):
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz", format=form) as archive:
+        info = tarfile.TarInfo("data.csv")
+        info.size = len(CSV)
+        archive.addfile(info, io.BytesIO(CSV.encode()))
+    with pytest.raises(IngestError, match="holds a tar archive"):
+        load(conn, storage, project, buffer.getvalue())
     assert storage.list("") == []
 
 

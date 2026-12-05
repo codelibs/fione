@@ -51,6 +51,7 @@ JSON_ARRAY_MAX_BYTES = 200 * 2**20
 _JSON_NOT_UTF8 = "the JSON is not valid UTF-8 (JSON text is always UTF-8); save it as UTF-8"
 _JSON_ROWS = 50_000  # rows of a JSON upload written at a time
 _GZIP_MAGIC = b"\x1f\x8b"
+_TAR_MAGIC, _TAR_MAGIC_AT = b"ustar", 257  # in the header that starts a tar archive
 
 
 class IngestError(Exception):
@@ -95,7 +96,14 @@ def _gunzip(raw: Path, max_bytes: int) -> None:
             _spool(packed, plain, max_bytes)
     except (gzip.BadGzipFile, EOFError, zlib.error) as e:
         raise IngestError("the gzip file is damaged or cut short") from e
+    except ValueError as e:  # _spool's size refusal: the file as sent was within the limit
+        raise ValueError("too large once unpacked") from e
     plain.replace(raw)
+    # an archive's headers decode as text: it would be read as one table of garbled rows
+    with raw.open("rb") as f:
+        f.seek(_TAR_MAGIC_AT)
+        if f.read(len(_TAR_MAGIC)) == _TAR_MAGIC:
+            raise IngestError("the gzip file holds a tar archive, not one CSV or JSON file")
 
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -720,8 +728,8 @@ def ingest_csv(
 
     The upload is streamed to a scratch file (under ``tmp_dir``, default the system temp
     dir), then converted block by block, so memory stays bounded by ``block_size``. Raises
-    ``ValueError("too large")`` past ``max_bytes``, for a gzip file also once unpacked, and
-    ``IngestError`` for unreadable CSV.
+    ``ValueError("too large")`` past ``max_bytes`` (``"too large once unpacked"`` for a gzip
+    file that only what it holds takes past it) and ``IngestError`` for unreadable CSV.
     Nothing is left in storage or the database unless the dataset is fully recorded.
     """
     service.require_project(conn, project_id)

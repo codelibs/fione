@@ -132,10 +132,10 @@ async def ingest_upload(
                 tmp_dir=tmp_dir(settings),
             )
         except ValueError as e:
-            if str(e) == "too large":  # ingest's size refusal
-                raise ApiError(
-                    413, "too_large", f"the file exceeds {settings.max_upload_bytes} bytes"
-                ) from e
+            if str(e).startswith("too large"):  # ingest's size refusal
+                unpacked = " once unpacked" if str(e).endswith("unpacked") else ""
+                message = f"the file exceeds {settings.max_upload_bytes} bytes{unpacked}"
+                raise ApiError(413, "too_large", message) from e
             raise
 
     return await run_in_threadpool(ingest)
