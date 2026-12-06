@@ -1,6 +1,7 @@
 """Datasets over HTTP: upload, limits, download, preview, profiles, cross-project ids."""
 
 import dataclasses
+import gzip
 import io
 import json
 
@@ -99,6 +100,10 @@ def test_oversize_upload_is_413_and_leaves_nothing(make_client):
     r = upload(client, project, b"a\n" + b"1\n" * 600, headers=headers)
     assert r.status_code == 413
     assert r.json() == {"error": "the file exceeds 1000 bytes", "code": "too_large"}
+    assert stored(client, project) == (0, [])
+    r = upload(client, project, gzip.compress(b"a\n" + b"1\n" * 600), headers=headers)
+    assert r.status_code == 413
+    assert r.json()["error"] == "the file exceeds 1000 bytes once unpacked"
     assert stored(client, project) == (0, [])
 
 

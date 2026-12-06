@@ -4,6 +4,7 @@ escaping, polling, cancelling, error pages and upload limits."""
 
 import csv
 import dataclasses
+import gzip
 import io
 import re
 import time
@@ -229,6 +230,8 @@ def test_a_regression_flow(runner_owner):
         (b'{"a": 1}\n{"a": 2,\n', "could not read the file as JSON"),
         (b'{"a": 1}\n{"a": "\xff"}\n', "the JSON is not valid UTF-8"),  # JSON, not a CSV
         (b'{"7": [1, 2], "12": [3]}', "one row with a column per ID"),
+        (b"\x1f\x8bbroken", "could not unpack this .gz file"),
+        (gzip.compress(bytes(257) + b"ustar" + bytes(250)), "holds a tar archive"),
     ],
 )
 def test_a_bad_csv_is_refused_in_plain_words(owner, content, message):
@@ -246,6 +249,16 @@ def test_an_upload_without_a_file_is_refused(owner):
         f"/projects/{pid}/upload", data={"csrf_token": csrf}, files={"other": ("x", b"")}
     )
     assert r.status_code == 422 and "Choose a CSV or JSON file" in r.text
+
+
+def test_a_gzip_upload_is_unpacked_and_named_after_the_file(owner):
+    client, pid, csrf = owner
+    packed = gzip.compress(iris_csv())
+    r = upload(client, f"/projects/{pid}/upload", csrf, packed, filename="iris.csv.gz")
+    page = client.get(location(r))
+    assert page.status_code == 200
+    assert "iris" in page.text and "iris.csv" not in page.text
+    assert "petal length (cm)" in page.text
 
 
 @pytest.fixture
