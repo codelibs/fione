@@ -1318,7 +1318,7 @@ def test_the_run_time_need_counts_the_text_of_the_data():
     dataset = SimpleNamespace(n_rows=100_000, n_cols=3)
     text = ColumnProfile("t", "text", 0.0, 90_000, None, None, None, None, mean_length=4_000.0)
     plain = ColumnProfile("x", "numeric", 0.0, 90_000, None, None, None, None)
-    cells = 100_000 * builtin.MIN_EFFECTIVE_COLUMNS * builtin.SECS_PER_CELL * builtin.TRIALS_WANTED
+    cells = builtin.SHORT_TABLE_SECS  # 100,000 rows of 60 columns (1,080 s), cut at the cap
     assert runtime_need_secs(dataset) == cells
     assert runtime_need_secs(dataset, SimpleNamespace(columns=[plain])) == cells
     profile = SimpleNamespace(columns=[text, plain])
@@ -1339,6 +1339,37 @@ def test_the_run_time_need_counts_the_text_of_the_data():
         builtin.MAX_RUNTIME_SECS,
         60 * math.ceil(100_000 * 4_000 * builtin.SECS_PER_TEXT_CHAR / 60),
     )
+
+
+def test_a_short_table_gets_the_time_of_sixty_columns_up_to_a_cap():
+    per_column = builtin.SECS_PER_CELL * builtin.TRIALS_WANTED
+    # 58,000 rows of 11 columns: 313 s at 30 columns, 626 s at 60, which the cap cuts to 600 s
+    eleven_columns = SimpleNamespace(n_rows=58_000, n_cols=12)
+    assert runtime_need_secs(eleven_columns) == builtin.SHORT_TABLE_SECS
+    assert builtin._runtime_secs(eleven_columns) == 600
+    # 42,000 rows of 17 columns: 227 s at 30 columns, 454 s at 60 (8 minutes)
+    seventeen_columns = SimpleNamespace(n_rows=42_000, n_cols=18)
+    assert runtime_need_secs(seventeen_columns) == pytest.approx(
+        42_000 * builtin.SHORT_TABLE_COLUMNS * per_column
+    )
+    assert builtin._runtime_secs(seventeen_columns) == 480
+    # a table of 136,000 rows keeps the time of 30 columns: the cap is below it
+    large = SimpleNamespace(n_rows=136_000, n_cols=14)
+    assert runtime_need_secs(large) == pytest.approx(
+        136_000 * builtin.MIN_EFFECTIVE_COLUMNS * per_column
+    )
+    # a table of 30 columns or more counts its own columns
+    wide = SimpleNamespace(n_rows=58_000, n_cols=31)
+    assert runtime_need_secs(wide) == pytest.approx(58_000 * 30 * per_column)
+    # a small table stays at the shortest run
+    tiny = SimpleNamespace(n_rows=5_000, n_cols=12)
+    assert builtin._runtime_secs(tiny) == builtin.MIN_RUNTIME_SECS
+    # the classes past ten scale the table's time before the cap (2 times at 20 classes)
+    many = SimpleNamespace(n_rows=20_000, n_cols=12)
+    assert runtime_need_secs(many, None, 20) == pytest.approx(
+        2 * 20_000 * builtin.SHORT_TABLE_COLUMNS * per_column
+    )
+    assert runtime_need_secs(many, None, 20) < builtin.SHORT_TABLE_SECS
 
 
 def test_a_table_of_few_columns_needs_the_time_of_the_least_columns_a_trial_costs(monkeypatch):
@@ -1373,8 +1404,8 @@ def test_a_table_of_few_columns_needs_the_time_of_the_least_columns_a_trial_cost
     )
     plain = ColumnProfile("x", "numeric", 0.0, 9, None, None, None, None)
     assert runtime_need_secs(with_id, SimpleNamespace(columns=[ident, plain])) == pytest.approx(
-        100_000 * builtin.MIN_EFFECTIVE_COLUMNS * builtin.SECS_PER_CELL * builtin.TRIALS_WANTED
-    )
+        builtin.SHORT_TABLE_SECS
+    )  # the floor counts its one input column
     # a table of nothing but a text and the target: the floor of columns is gone, whatever the
     # text itself asks for
     only_text = SimpleNamespace(n_rows=100_000, n_cols=2)
@@ -1386,7 +1417,7 @@ def test_a_table_of_few_columns_needs_the_time_of_the_least_columns_a_trial_cost
 
 
 def test_the_text_of_a_table_that_the_cells_alone_would_not_cover_sets_the_run_time():
-    # 104k wines: two text columns of 30.7M characters, 14 columns. The cells ask for 9 minutes
+    # 104k wines: two text columns of 30.7M characters, 14 columns. The cells ask for 10 minutes
     # (30 trials), but a text model's first trial takes about 0.15 of the run: in 600 s it had no
     # model, and the run then used nothing of the 40 words of each row.
     dataset = SimpleNamespace(n_rows=103_865, n_cols=14)
@@ -1396,7 +1427,7 @@ def test_the_text_of_a_table_that_the_cells_alone_would_not_cover_sets_the_run_t
     ]
     profile = SimpleNamespace(columns=texts)
     cells = runtime_need_secs(dataset)
-    assert cells == pytest.approx(103_865 * builtin.MIN_EFFECTIVE_COLUMNS * 6e-6 * 30)
+    assert cells == builtin.SHORT_TABLE_SECS  # 561 s at 30 columns, 1,122 s at 60: the cap
     need = runtime_need_secs(dataset, profile, 2)
     assert need == pytest.approx(103_865 * 296 * builtin.SECS_PER_TEXT_CHAR) and need > 1.4 * cells
     assert builtin._runtime_secs(dataset, profile, 2) == 60 * math.ceil(need / 60) >= 840

@@ -693,11 +693,12 @@ def test_propose_cleans_notes_and_never_interprets_them(env):
 
 @pytest.mark.parametrize(
     ("rows", "cols", "secs"),
-    [(1, 2, 120), (18_000, 9, 120), (166_000, 9, 900), (100_000, 11, 540), (750_000, 19, 1800)],
+    [(1, 2, 120), (18_000, 9, 240), (166_000, 9, 900), (100_000, 11, 600), (750_000, 19, 1800)],
 )
 def test_runtime_follows_the_size_of_the_data(rows, cols, secs):
     dataset = SimpleNamespace(n_rows=rows, n_cols=cols)  # in whole minutes, from 2 to 30
-    # a table of fewer than MIN_EFFECTIVE_COLUMNS columns counts as that many
+    # a table of fewer than MIN_EFFECTIVE_COLUMNS columns counts as SHORT_TABLE_COLUMNS, up to
+    # SHORT_TABLE_SECS, and as MIN_EFFECTIVE_COLUMNS beyond that
     assert builtin._runtime_secs(dataset) == secs
 
 
