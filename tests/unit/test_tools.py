@@ -2186,6 +2186,40 @@ def test_propose_tunes_the_decision_of_numbered_classes_ranked_by_the_kappa(env)
     assert decision("flag", sort_metric="qwk") == "argmax"  # two classes
 
 
+def test_propose_balances_the_decision_of_three_classes_ranked_by_balanced_accuracy(env):
+    rng = np.random.default_rng(0)
+    kind = rng.choice(["a", "b", "c"], 600, p=[0.65, 0.2, 0.15])
+    frame = pd.DataFrame(
+        {
+            "x": rng.normal(size=600),
+            "kind": kind,
+            "rare": np.where(rng.random(600) < 0.04, "r", "n"),
+        }
+    )
+    frame["many"] = np.where(frame["rare"] == "r", "r", kind)  # three classes and a rare one
+    ds = ingest.ingest_batches(
+        env.storage, env.conn, env.project.id, "kinds", DatasetType.TRAIN, [frame]
+    )
+
+    def proposed(target, **args):
+        args = {"dataset_id": ds.id, "target": target, **args}
+        return call(env, "propose_training_config", args)
+
+    for given in ("balanced_accuracy", "Balanced_Accuracy", "mean_per_class_error"):
+        assert proposed("kind", sort_metric=given)["config"]["decision"] == "balanced"
+    assert (
+        proposed("kind", sort_metric="balanced_accuracy", decision="argmax")["config"]["decision"]
+        == "argmax"
+    )
+    assert proposed("kind")["config"]["decision"] == "argmax"
+    assert proposed("kind", sort_metric="accuracy")["config"]["decision"] == "argmax"
+    assert proposed("rare", sort_metric="balanced_accuracy")["config"]["decision"] == "argmax"
+    # the warning that a rare class may call for it is not said when the proposal sets it
+    rare = proposed("many", sort_metric="balanced_accuracy")
+    assert rare["config"]["decision"] == "balanced" and "rare_class" not in codes(rare)
+    assert "rare_class" in codes(proposed("many", sort_metric="macro_f1"))
+
+
 @pytest.mark.parametrize(
     ("values", "expected"),
     [
