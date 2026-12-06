@@ -1,0 +1,255 @@
+"""``train_and_predict``: one MCP call gives a shell command that sends a training file and a
+file to predict to a one-time URL, and gets the predictions back as a file."""
+
+import contextlib
+import io
+import os
+import shlex
+import shutil
+import subprocess
+import threading
+import time
+from contextlib import closing
+from urllib.parse import urlsplit
+
+import numpy as np
+import pandas as pd
+import pytest
+import uvicorn
+from test_mcp import bearer, call, post, rpc
+from test_mcp_actions import writes  # noqa: F401  (the fixture)
+
+from api_helpers import connect
+from fione.api.security import redact_upload_token
+from fione.jobs import builtin, store, worker  # noqa: F401  (builtin registers the handlers)
+from fione.projects import run_tokens
+from fione.projects import service as projects
+from fione.switches import set_switch
+
+SPEC = {"target": "label", "max_runtime_secs": 10}
+
+
+def frames(rows=120):
+    rng = np.random.default_rng(0)
+    a, b = rng.normal(size=rows), rng.normal(size=rows)
+    label = np.where(a + 0.3 * rng.normal(size=rows) > 0, "yes", "no")
+    train = pd.DataFrame({"a": a, "b": b, "after": rng.normal(size=rows), "label": label})
+    test = pd.DataFrame(
+        {"row_id": np.arange(1, 61), "a": a[:60], "b": b[:60], "after": np.full(60, np.nan)}
+    )
+    return train, test
+
+
+def as_csv(frame) -> bytes:
+    return frame.to_csv(index=False).encode()
+
+
+def new_run(client, user, spec=SPEC, **kwargs):
+    with closing(connect(client)) as conn:
+        project = projects.create_project(conn, user, "Run")
+        return run_tokens.create(conn, user.id, project.id, spec, **kwargs), project.id
+
+
+def send(client, token, train=None, test=None):
+    default_train, default_test = frames()
+    return client.post(
+        f"/api/v1/runs/{token}",
+        files={
+            "train": ("train.csv", io.BytesIO(train or as_csv(default_train)), "text/csv"),
+            "predict": ("test.csv", io.BytesIO(test or as_csv(default_test)), "text/csv"),
+        },
+    )
+
+
+def jobs(conn):
+    rows = conn.execute("SELECT id FROM jobs ORDER BY id").fetchall()
+    return [store.get_job(conn, row[0]) for row in rows]
+
+
+def work(client):
+    """Run every queued job, as the worker process would."""
+    with closing(connect(client)) as conn:
+        while queued := [j for j in jobs(conn) if j.status == store.JobStatus.QUEUED]:
+            assert store.claim_job(conn, queued[0].id, "t")
+            worker._run(conn, store.get_job(conn, queued[0].id), client.app.state.settings)
+
+
+def kinds(client):
+    with closing(connect(client)) as conn:
+        return sorted(j.kind for j in jobs(conn))
+
+
+def test_the_tool_returns_one_command_for_a_new_project(writes):  # noqa: F811
+    client, user = writes
+    args = {"target": "label", "train_file": "my train.csv", "output_file": "out.csv"}
+    out = call(client, bearer(client, user), "train_and_predict", args)
+    assert out["isError"] is False, out
+    result = out["structuredContent"]
+    command = result["command"]
+    assert "\n" not in command
+    assert shlex.quote("train=@my train.csv") in command
+    assert shlex.quote("predict=@test.csv") in command and "out.csv" in command
+    url = next(w for w in shlex.split(command) if "/api/v1/runs/" in w).removeprefix("U=")
+    token = urlsplit(url.rstrip(";")).path.rsplit("/", 1)[1]
+    with closing(connect(client)) as conn:
+        assert run_tokens.find(conn, token).project_id == result["project_id"]
+        stored = conn.execute("SELECT token_sha256 FROM run_tokens").fetchone()[0]
+    assert token != stored
+    assert result["time_limit_secs"] > run_tokens.DEFAULT_RUNTIME_SECS
+
+
+@pytest.mark.parametrize("name", ['a"b.csv', "a;b.csv", "a,b.csv", "a\nb.csv", ""])
+def test_a_file_name_the_command_cannot_hold_is_refused(writes, name):  # noqa: F811
+    client, user = writes
+    args = {"target": "label", "train_file": name}
+    assert call(client, bearer(client, user), "train_and_predict", args)["isError"] is True
+
+
+def test_the_instructions_lead_with_it(writes):  # noqa: F811
+    client, user = writes
+    params = {
+        "protocolVersion": "2025-06-18",
+        "capabilities": {},
+        "clientInfo": {"name": "t", "version": "1"},
+    }
+    r = post(client, rpc("initialize", params), bearer(client, user))
+    said = r.json()["result"]["instructions"]
+    assert said.index("train_and_predict") < said.index("create_project")
+
+
+def test_a_run_trains_predicts_and_gives_the_file(writes):  # noqa: F811
+    client, user = writes
+    token, _ = new_run(client, user)
+    url = f"/api/v1/runs/{token}"
+    assert client.get(url).status_code == 409  # nothing sent yet
+    r = send(client, token)
+    assert r.status_code == 202, r.text
+    assert send(client, token).status_code == 409  # sent once
+    assert client.get(f"{url}/predictions.csv").status_code == 202
+    work(client)  # the training
+    assert client.get(f"{url}/predictions.csv").status_code == 202
+    assert client.get(f"{url}/predictions.csv").status_code == 202  # queued once
+    assert kinds(client).count("batch_predict") == 1
+    work(client)
+    r = client.get(f"{url}/predictions.csv")
+    assert r.status_code == 200, r.text
+    got = pd.read_csv(io.BytesIO(r.content))
+    assert sorted(got.columns) == ["p_no", "p_yes", "predict", "row_id"]
+    assert got["row_id"].tolist() == list(range(1, 61))
+    summary = client.get(url)
+    assert summary.status_code == 200
+    said = summary.text
+    assert "auc" in said and "60 rows" in said
+    assert "after (empty in the test data)" in said
+    assert "columns used (2): a, b" in said
+
+
+def test_a_file_that_cannot_be_read_can_be_sent_again(writes):  # noqa: F811
+    client, user = writes
+    token, project_id = new_run(client, user)
+    r = send(client, token, test=b"\x00\x01\x02")
+    assert r.status_code == 422, r.text
+    with closing(connect(client)) as conn:
+        assert projects.list_datasets(conn, project_id) == []
+    assert send(client, token).status_code == 202
+
+
+def test_a_target_the_data_lacks_queues_nothing(writes):  # noqa: F811
+    client, user = writes
+    token, project_id = new_run(client, user, {**SPEC, "target": "nope"})
+    assert send(client, token).status_code == 422
+    assert kinds(client) == []
+    with closing(connect(client)) as conn:
+        assert projects.list_datasets(conn, project_id) == []
+
+
+def test_a_failed_training_is_said_without_its_values(writes):  # noqa: F811
+    client, user = writes
+    token, _ = new_run(client, user)
+    assert send(client, token).status_code == 202
+    with closing(connect(client)) as conn:
+        (job,) = jobs(conn)
+        assert store.claim_job(conn, job.id, "t")
+        assert store.finish_job(conn, job.id, store.JobStatus.FAILED, message="value 'secret'")
+    for path in ("", "/predictions.csv"):
+        r = client.get(f"/api/v1/runs/{token}{path}")
+        assert r.status_code == 422 and "failed" in r.text and "secret" not in r.text
+
+
+def test_every_token_it_will_not_use_is_not_found(writes):  # noqa: F811
+    client, user = writes
+    expired, _ = new_run(client, user, now=0)
+    for token in ("nope", expired):
+        assert send(client, token).status_code == 404
+        assert client.get(f"/api/v1/runs/{token}").status_code == 404
+    token, project_id = new_run(client, user)
+    with closing(connect(client)) as conn:
+        set_switch(conn, "mcp_write", False, user.id)
+    assert send(client, token).status_code == 404
+    with closing(connect(client)) as conn:
+        set_switch(conn, "mcp_write", True, user.id)
+        conn.execute("UPDATE users SET role = 'viewer' WHERE id = ?", (user.id,))
+    assert send(client, token).status_code == 404
+
+
+def test_the_token_stays_out_of_the_access_log():
+    assert redact_upload_token("/api/v1/runs/abc/predictions.csv") == (
+        "/api/v1/runs/<token>/predictions.csv"
+    )
+
+
+def test_files_past_the_small_body_limit_are_taken(writes):  # noqa: F811
+    client, user = writes
+    token, _ = new_run(client, user)
+    train, _ = frames(40_000)
+    assert len(as_csv(train)) > 1 << 20
+    assert send(client, token, train=as_csv(train)).status_code == 202
+
+
+@contextlib.contextmanager
+def served(app):
+    """``app`` on a real port, for a command run in a shell."""
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 30
+        while not server.started:
+            assert time.monotonic() < deadline and thread.is_alive()
+            time.sleep(0.05)
+        port = server.servers[0].sockets[0].getsockname()[1]
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        server.should_exit = True
+        thread.join(30)
+
+
+@pytest.mark.skipif(shutil.which("curl") is None or os.name != "posix", reason="needs sh and curl")
+@pytest.mark.parametrize("target, worked", [("label", True), ("nope", False)])
+def test_the_command_runs_in_a_shell(writes, tmp_path, target, worked):  # noqa: F811
+    client, user = writes
+    train, test = frames()
+    (tmp_path / "my train.csv").write_bytes(as_csv(train))
+    (tmp_path / "test.csv").write_bytes(as_csv(test))
+    args = {"target": target, "train_file": "my train.csv", "max_runtime_secs": 30}
+    command = call(client, bearer(client, user), "train_and_predict", args)["structuredContent"][
+        "command"
+    ]
+    with served(client.app) as base:
+        command = command.replace("http://testserver", base)
+        ran = subprocess.Popen(
+            ["sh", "-c", command], cwd=tmp_path, stdout=subprocess.PIPE, text=True
+        )
+        deadline = time.monotonic() + 120
+        while ran.poll() is None and time.monotonic() < deadline:
+            work(client)
+            time.sleep(0.5)
+        ran.kill()
+        said = ran.communicate()[0]
+    assert (ran.returncode == 0) is worked, said
+    assert (tmp_path / "predictions.csv").exists() is worked
+    assert not (tmp_path / "predictions.csv.part").exists()
+    if worked:
+        assert len(pd.read_csv(tmp_path / "predictions.csv")) == 60 and "done" in said
+    else:
+        assert "column not found" in said

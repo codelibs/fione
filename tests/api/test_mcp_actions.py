@@ -25,6 +25,7 @@ ACTIONS = READS | {
     "create_project",
     "upload_dataset",
     "create_upload_url",
+    "train_and_predict",
     "predict",
 }
 CONFIG = {"target": "species", "max_runtime_secs": 30}

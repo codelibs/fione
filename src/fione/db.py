@@ -235,6 +235,21 @@ MIGRATIONS: list[str] = [
         changed_at REAL NOT NULL
     );
     """,
+    """
+    CREATE TABLE run_tokens (
+        id INTEGER PRIMARY KEY,
+        token_sha256 TEXT NOT NULL UNIQUE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        spec TEXT NOT NULL,
+        report TEXT,
+        sent INTEGER NOT NULL DEFAULT 0 CHECK (sent IN (0, 1)),
+        train_job_id INTEGER,
+        predicting INTEGER NOT NULL DEFAULT 0 CHECK (predicting IN (0, 1)),
+        predict_job_id INTEGER,
+        expires_at REAL NOT NULL
+    );
+    """,
 ]
 
 

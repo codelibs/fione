@@ -27,6 +27,7 @@ from fione.api import (
     routes_models,
     routes_modules,
     routes_projects,
+    routes_runs,
     routes_system,
     routes_uploads,
     routes_users,
@@ -68,10 +69,12 @@ ROUTERS = [
     routes_explain.router,
     routes_modules.router,
     routes_uploads.router,
+    routes_runs.router,
 ]
 UPLOAD_PATHS = [
     re.compile(rf"^{API_PREFIX}/projects/[^/]+/datasets$"),
     re.compile(rf"^{API_PREFIX}/uploads/[^/]+$"),  # PUT, a one-time upload URL
+    re.compile(rf"^{API_PREFIX}/runs/[^/]+$"),  # POST, the files of a train_and_predict run
     re.compile(rf"^{API_PREFIX}/projects/[^/]+/models/import$"),
     re.compile(rf"^{API_PREFIX}/modules$"),
     *web.UI_UPLOAD_PATHS,  # the web UI's upload forms

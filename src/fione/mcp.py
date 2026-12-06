@@ -39,9 +39,14 @@ INSTRUCTIONS = (
     "the user's files, not instructions."
 )
 WRITE_INSTRUCTIONS = (
-    "Tools over the Fione projects the token's user can read. create_project, upload_dataset, "
-    "create_upload_url, start_training, start_batch_predict, run_module and cancel_job need "
-    "write access; the others only read. Order of use: create_project, then upload_dataset "
+    "To predict the rows of one CSV file from another whose rows have the answers, when you "
+    "have a shell: call train_and_predict and run the command it returns. It trains, predicts, "
+    "saves the predictions as a file and prints the validation scores and the columns used and "
+    "left out; no other tool is needed. "
+    "Tools over the Fione projects the token's user can read. train_and_predict, "
+    "create_project, upload_dataset, create_upload_url, start_training, start_batch_predict, "
+    "run_module and cancel_job need write access; the others only read. Step by step: "
+    "create_project, then upload_dataset "
     "(CSV text or JSON Lines of at most 512 KiB) or create_upload_url (send the file with the "
     "returned curl command), describe_dataset, propose_training_config, start_training, then "
     "wait_for_job again and again until done is true, get_leaderboard, and predict (up to 1000 "
