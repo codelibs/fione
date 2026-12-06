@@ -946,11 +946,12 @@ the neural network leave out its number and its year; to keep a counter as an in
 the model a copy of it under another name. A counter that is the only input is kept.
 
 The time the training proposal sets (2 to 30 minutes) is what the data needs to try about 30 models,
-from its cells (rows times input columns, a table of fewer than 30 input columns counting as 30,
-since a trial of such a table costs more than its cells: the boosting rounds, the date and
-category encodings and the folds are work per row; a table of nothing but text counts its own
-columns), times the number of classes over ten (at most 30 times) for a classification target of
-more than ten classes, since a boosting round grows one tree per class; for columns of lists of
+from its cells (rows times input columns; a table of fewer than 30 input columns counts as 30,
+or as 60 up to 10 minutes whatever the classes, since a trial of such a table costs more than
+its cells: the boosting rounds, the date and category encodings and the folds are work per row;
+a table of nothing but text counts its own columns), times the number of classes over ten (at
+most 30 times) for a classification target of more than ten classes, since a boosting round
+grows one tree per class; for columns of lists of
 numbers, the time their list statistics need to be judged, if that is more (about 60 microseconds
 per number: 13 minutes for 1,300 rows of two lists of 5,000 numbers; short lists rarely need more
 than the table); or, for text, from its characters if that is more. When the data needs more than 1.5 times the longest time the training

@@ -709,6 +709,14 @@ TRIALS_WANTED = 30
 # off only where boosting is the best family, so a table counts as at least half of that, to keep
 # the default wait moderate.
 MIN_EFFECTIVE_COLUMNS = 30
+# On a table of fewer rows, where that is only a few minutes, the run gets more: a table of about
+# 40,000 to 60,000 rows of 11 to 17 columns, given the time of 60 columns (8 to 11 minutes instead
+# of 4 to 6), judged its derived features and tried more models, and its cross-validated AUC rose
+# by 0.002 to 0.006, and the test AUC of a table of 58,000 rows by 0.004 to 0.007; the time of 60
+# columns counts up to SHORT_TABLE_SECS (never less than the time of 30), since on tables of
+# 130,000 rows and more, twice the time gained nothing.
+SHORT_TABLE_COLUMNS = 60
+SHORT_TABLE_SECS = 600
 # A text model fits all its data in one unit that cannot be cut short, and its first trial may
 # take only part of the search time (half of what is left when it starts: 0.15 to 0.25 of the run,
 # measured). One trial of two classes costs about 2e-6 seconds per character alone, up to twice
@@ -844,8 +852,9 @@ def runtime_need_secs(
     dataset: Dataset, profile: DatasetProfile | None = None, classes: int = 2
 ) -> float:
     """Seconds a run needs to try about ``TRIALS_WANTED`` models on ``dataset`` (its rows times its
-    columns, a table of fewer than ``MIN_EFFECTIVE_COLUMNS`` columns counting as that many unless
-    all its inputs are prose, identifiers or constants), or, when ``profile`` shows prose columns
+    columns, a table of fewer than ``MIN_EFFECTIVE_COLUMNS`` columns counting as that many, or as
+    ``SHORT_TABLE_COLUMNS`` up to ``SHORT_TABLE_SECS`` whatever the classes, unless all
+    its inputs are prose, identifiers or constants), or, when ``profile`` shows prose columns
     (the first ``MAX_PROSE`` are read), to give a text model one trial (``SECS_PER_TEXT_CHAR``,
     times ``classes / 2`` for a classification target of more than two ``classes``), if that is
     more. The table term counts ``classes / CLASS_COST_FROM`` times (at most ``MAX_CLASS_FACTOR``)
@@ -854,10 +863,15 @@ def runtime_need_secs(
     columns = max(1, dataset.n_cols - 1)
     prose = [] if profile is None else [c for c in profile.columns if c.mean_length is not None]
     unused = [] if profile is None else [c for c in profile.columns if c.kind in ("id", "constant")]
+    short = False
     if columns - len(unused) > len(prose):  # else no column is left for the trials the floor counts
+        short = columns < MIN_EFFECTIVE_COLUMNS
         columns = max(columns, MIN_EFFECTIVE_COLUMNS)
-    need = dataset.n_rows * columns * SECS_PER_CELL * TRIALS_WANTED
-    need *= min(MAX_CLASS_FACTOR, max(1.0, classes / CLASS_COST_FROM))
+    per_column = dataset.n_rows * SECS_PER_CELL * TRIALS_WANTED
+    per_column *= min(MAX_CLASS_FACTOR, max(1.0, classes / CLASS_COST_FROM))
+    need = per_column * columns
+    if short:
+        need = max(need, min(per_column * SHORT_TABLE_COLUMNS, SHORT_TABLE_SECS))
     if profile is None:
         return need
     numbers = dataset.n_rows * sum(
