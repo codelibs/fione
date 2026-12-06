@@ -83,10 +83,11 @@ token of a user who can only read.
 with the answers and one to predict, needs only `train_and_predict`: it takes the `target`
 column, the file names and, optionally, `sort_metric`, `time_column`, `ignored_columns`,
 `id_columns`, `project_id` and `max_runtime_secs` (the training time, 120 seconds by default,
-30 to 3600), and returns a `command` for a POSIX shell with `curl`. The command sends both
+30 to 3600; a command that runs over 5 minutes makes a client with a 5-minute prompt cache pay for its context again), and returns a `command` for a POSIX shell with `curl`. The command sends both
 files to a one-time URL, waits, saves the predictions as CSV (`predict`, `p_<class>` for
 classification, and the id columns) and prints the validation scores, the columns used and left
 out, and any warnings. It fails when the run does; running it again waits for the same run.
+The tool is listed with `_meta` `anthropic/alwaysLoad`, so a client that defers tool schemas, such as Claude Code, has it without a search first.
 The file to predict is stored as `test` data, so the proposed configuration leaves out the
 columns it lacks or holds no value in. The id columns (at most 10, named or not) are, unless named, the columns only that
 file has and the ids it has. The files are read as an upload URL reads them (gzip included). Rows and predictions go between the files and Fione; they do not
