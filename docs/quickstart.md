@@ -636,6 +636,9 @@ change from the bias to the prediction in proportion to each column's effect on 
 which is an approximation. Only the scores of the search itself (the trial history) stay on the
 logarithm scale. Every value must be above -1, and the setting is ignored for classification.
 
+A log target ranked by a metric in the column's own units (`rmse`, `mae`, `r2`) is blended on
+that metric in those units.
+
 The average of log(1 + value) gives back less than the average value, which a squared error asks
 for. So when you set the ranking metric to `rmse`, `mse` or `r2` and no value is below 0, Fione
 fits one factor on the held-out predictions and multiplies every prediction by it. With the ranking
@@ -646,9 +649,11 @@ error (`mae`, `rmsle`) larger, so it is not used with those.
 
 The assistant's training proposal sets *Logarithm* itself when the target is 0 or more and very
 skewed (a skewness above 10 that the logarithm evens out), and says so: on such targets the
-logarithm is far more accurate for the many small values, and about as accurate in the target's
-own units. Set "Learning the target" to *As it is* (`target_transform: "none"`) to learn the values
-as they are. It also sets *Logarithm* for a skewed target of 0 or more when the request names
+logarithm is far more accurate for the many small values and for the absolute and relative
+errors (`mae`, `rmsle`), but the squared error (`rmse`) can be larger than with the values as they
+are. Set "Learning the target" to *As it is* (`target_transform: "none"`) to learn the values
+as they are, which is the choice when RMSE is the score. It also sets *Logarithm* for a skewed
+target of 0 or more when the request names
 `smape` or `rmsle` as the ranking metric, which measure the error relative to the value.
 Otherwise, for a target skewed less, or when the request names another ranking metric (how the
 work is scored), the proposal only suggests it. The ranking metric is not changed.

@@ -2726,8 +2726,10 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
                 "log1p_target",
                 f"the target is 0 or more and very skewed (skewness {skewness:.0f}), so "
                 "target_transform is 'log1p': the models learn log(1 + value) and predict in the "
-                "target's own units. To learn the values as they are, set target_transform to "
-                "'none'",
+                "target's own units. The squared error (RMSE) can be larger with the logarithm, "
+                "while MAE and RMSLE are smaller: to learn the values as they are, set "
+                "target_transform to 'none' (or, if RMSE is the score, propose again with "
+                "sort_metric 'rmse')",
                 skew=f"{skewness:.0f}",
             )
         )

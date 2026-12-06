@@ -455,6 +455,71 @@ def test_a_regression_metric_that_differs_from_squared_error_picks_the_blend(
     assert (chosen[0] is not None) is by_metric
 
 
+@pytest.mark.parametrize(
+    ("metric", "transform", "by_metric"),
+    [
+        ("rmse", "log1p", True),
+        ("mse", "log1p", True),
+        ("r2", "log1p", True),
+        ("rmse", "none", False),
+        ("pearson", "log1p", False),
+    ],
+)
+def test_a_log_target_ranked_in_its_own_units_picks_the_blend_in_those_units(
+    monkeypatch, metric, transform, by_metric
+):
+    chosen = []
+    original = automl_module.caruana
+
+    def spy(oof, y, task, rounds=30, metric=None, quantile=None):
+        chosen.append(metric)
+        return original(oof, y, task, rounds, metric, quantile)
+
+    monkeypatch.setattr(automl_module, "caruana", spy)
+    _fit(
+        _skewed(),
+        families=["LightGBM"],
+        target="y",
+        max_models=1,
+        sort_metric=metric,
+        target_transform=transform,
+    )
+    assert (chosen[0] is not None) is by_metric
+
+
+def test_a_log_target_ranked_in_its_own_units_blends_no_worse_than_its_best_member(monkeypatch):
+    monkeypatch.setattr(automl_module, "BAG_EXTRA", 0)
+    model = _fit(
+        _skewed(),
+        families=["LightGBM", "ExtraTrees", "Linear"],
+        target="y",
+        max_models=3,
+        sort_metric="rmse",
+        target_transform="log1p",
+    )
+    board = model.leaderboard.set_index("model")["cv_score"]
+    members = board.drop("Ensemble")
+    assert board["Ensemble"] <= members.min() + 1e-9
+
+
+def test_the_squared_error_caveat_of_a_log_target_is_said_for_squared_errors_only():
+    def notices(metric):
+        events = []
+        _fit(
+            _skewed(),
+            events,
+            families=["LightGBM"],
+            target="y",
+            max_models=1,
+            sort_metric=metric,
+            target_transform="log1p",
+        )
+        return [e.data["message"] for e in events if e.data.get("kind") == "log_target_metric"]
+
+    assert "squared error" in notices("rmse")[0]
+    assert "squared error" not in notices("mae")[0]
+
+
 def test_a_relative_error_needs_a_target_without_zeros():
     df = _positive()
     df.loc[0, "y"] = 0.0

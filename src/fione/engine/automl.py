@@ -1365,10 +1365,16 @@ class AutoML:
             return
         if self.config.target_transform == "log1p":
             if original:
+                squared = (
+                    "; the squared error can be larger than with the values as they are, so to "
+                    "learn them as they are, set target_transform to 'none'"
+                    if sort_metric in metrics.SQUARED_ERRORS
+                    else ""
+                )
                 self._notice(
                     f"the models learn the target as log1p, but sort_metric '{sort_metric}' "
                     "ranks them in the target's own units; to rank on the log scale, set "
-                    "sort_metric to 'rmsle'",
+                    f"sort_metric to 'rmsle'{squared}",
                     kind="log_target_metric",
                 )
         elif (skew := metrics.log1p_skew(y)) is not None:
@@ -1754,7 +1760,12 @@ class AutoML:
         # The weights are chosen on every repeat's predictions, one below the other.
         stacked = {name: result.stacked(rows) for name, result in results.items()}
         blend_metric = None
-        if task == "regression" and sort_metric in metrics.BLEND_ON_METRIC:
+        # (a log target ranked in the original units: the average of the logs is not the best
+        # average of the values, so its blend is chosen on those units too)
+        if task == "regression" and (
+            sort_metric in metrics.BLEND_ON_METRIC
+            or (original is not _same and sort_metric in metrics.ORIGINAL_UNITS)
+        ):
             blend_metric = lambda y, p: metrics.loss(  # noqa: E731
                 sort_metric, original(y), original(p), None, c.quantile
             )
