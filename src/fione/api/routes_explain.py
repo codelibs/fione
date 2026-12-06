@@ -154,7 +154,8 @@ def contributions(
     ``class_index`` is given), or the value (regression). Rows are up to 100 ``instances``,
     or ``limit`` rows of ``dataset_id`` from ``offset`` (``row`` numbers them from 0 or
     ``offset``); a model with many classes x columns allows fewer (422). The values are
-    approximate (combined over the ensemble), but always add up. Instances' values are
+    approximate (combined over the ensemble), but always add up to ``prediction``, which for a
+    regression is before any rounding or floor of the predicted value. Instances' values are
     scalars; numeric columns take numbers, not ``true``/``false``."""
     record = _model(conn, user, model_id, "read")
     live = request.app.state.live_models

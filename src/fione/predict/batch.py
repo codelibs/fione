@@ -340,7 +340,8 @@ def batch_predict(
 
     Columns: ``predict``, one ``p_<class>`` per class (classification), with ``contributions``
     the ``contribution_columns`` (to ``p_<classes_[1]>`` for binary, to the predicted class's
-    ``p_`` for multiclass, to ``predict`` for regression; they and the bias add up to it), then
+    ``p_`` for multiclass, to ``predict`` for regression; they and the bias add up to it, before
+    any rounding or floor of the prediction), then
     the input columns chosen by ``include_columns`` (all of them by default; see
     ``included_columns`` for renames). Raises ``PredictInputError`` for missing columns,
     unknown ``include_columns`` or text in a column the model reads as numeric. Rows are
