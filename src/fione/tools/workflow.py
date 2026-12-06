@@ -220,8 +220,11 @@ def _create_upload_url(ctx: ToolContext, args: dict) -> dict:
 def _file_name(args: dict, key: str, default: str) -> str:
     """A file name the command can hold: curl reads quotes, commas and semicolons in ``-F``."""
     name = args.get(key, default)
-    if not name or any(c in '",;' or not c.isprintable() for c in name):
-        raise ToolError(f"{key} must be a file path without quotes, commas or semicolons")
+    if not name or name.startswith("-") or any(c in '",;' or not c.isprintable() for c in name):
+        raise ToolError(
+            f"{key} must be a file path that does not start with '-' and has no quotes, "
+            "commas or semicolons"
+        )
     return name
 
 
@@ -233,7 +236,7 @@ def _run_command(url: str, train: str, predict: str, output: str) -> str:
         f"U={shlex.quote(url)}; "
         f"curl -sS -F {shlex.quote(f'train=@{train}')} -F {shlex.quote(f'predict=@{predict}')} "
         '"$U"; echo; '
-        f"while c=$(curl -sS -o {part} -w '%{{http_code}}' \"$U/predictions.csv\") "
+        f"while c=$(curl -sS -o {part} -w '%{{http_code}}' \"$U/predictions.csv\" || echo 000) "
         '&& [ "$c" = 202 ]; do sleep 5; done; '
         f'if [ "$c" = 200 ]; then mv {part} {shlex.quote(output)}; else rm -f {part}; fi; '
         'curl -sS "$U"; [ "$c" = 200 ]'

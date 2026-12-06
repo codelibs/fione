@@ -2,6 +2,7 @@
 file to predict to a one-time URL, and gets the predictions back as a file."""
 
 import contextlib
+import http.server
 import io
 import os
 import shlex
@@ -21,10 +22,12 @@ from test_mcp_actions import writes  # noqa: F401  (the fixture)
 
 from api_helpers import connect
 from fione.api.security import redact_upload_token
+from fione.engine.events import Event
 from fione.jobs import builtin, store, worker  # noqa: F401  (builtin registers the handlers)
 from fione.projects import run_tokens
 from fione.projects import service as projects
 from fione.switches import set_switch
+from fione.tools.workflow import _run_command
 
 SPEC = {"target": "label", "max_runtime_secs": 10}
 
@@ -44,10 +47,10 @@ def as_csv(frame) -> bytes:
     return frame.to_csv(index=False).encode()
 
 
-def new_run(client, user, spec=SPEC, **kwargs):
+def new_run(client, user, spec=SPEC, project_id=None, **kwargs):
     with closing(connect(client)) as conn:
-        project = projects.create_project(conn, user, "Run")
-        return run_tokens.create(conn, user.id, project.id, spec, **kwargs), project.id
+        project_id = project_id or projects.create_project(conn, user, "Run").id
+        return run_tokens.create(conn, user.id, project_id, spec, **kwargs), project_id
 
 
 def send(client, token, train=None, test=None):
@@ -98,7 +101,7 @@ def test_the_tool_returns_one_command_for_a_new_project(writes):  # noqa: F811
     assert result["time_limit_secs"] > run_tokens.DEFAULT_RUNTIME_SECS
 
 
-@pytest.mark.parametrize("name", ['a"b.csv', "a;b.csv", "a,b.csv", "a\nb.csv", ""])
+@pytest.mark.parametrize("name", ['a"b.csv', "a;b.csv", "a,b.csv", "a\nb.csv", "", "-x.csv"])
 def test_a_file_name_the_command_cannot_hold_is_refused(writes, name):  # noqa: F811
     client, user = writes
     args = {"target": "label", "train_file": name}
@@ -231,20 +234,18 @@ def test_the_command_runs_in_a_shell(writes, tmp_path, target, worked):  # noqa:
     train, test = frames()
     (tmp_path / "my train.csv").write_bytes(as_csv(train))
     (tmp_path / "test.csv").write_bytes(as_csv(test))
-    args = {"target": target, "train_file": "my train.csv", "max_runtime_secs": 30}
-    command = call(client, bearer(client, user), "train_and_predict", args)["structuredContent"][
-        "command"
-    ]
+    token, _ = new_run(client, user, {**SPEC, "target": target})
     with served(client.app) as base:
-        command = command.replace("http://testserver", base)
+        url = f"{base}/api/v1/runs/{token}"
+        command = _run_command(url, "my train.csv", "test.csv", "predictions.csv")
         ran = subprocess.Popen(
             ["sh", "-c", command], cwd=tmp_path, stdout=subprocess.PIPE, text=True
         )
-        deadline = time.monotonic() + 120
+        deadline = time.monotonic() + 300
         while ran.poll() is None and time.monotonic() < deadline:
             work(client)
             time.sleep(0.5)
-        ran.kill()
+        assert ran.poll() is not None, "the command did not finish"
         said = ran.communicate()[0]
     assert (ran.returncode == 0) is worked, said
     assert (tmp_path / "predictions.csv").exists() is worked
@@ -253,3 +254,103 @@ def test_the_command_runs_in_a_shell(writes, tmp_path, target, worked):  # noqa:
         assert len(pd.read_csv(tmp_path / "predictions.csv")) == 60 and "done" in said
     else:
         assert "column not found" in said
+
+
+class Truncating(http.server.BaseHTTPRequestHandler):
+    """A server whose predictions download is cut off after three bytes."""
+
+    def do_POST(self):
+        self.send_response(202)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_GET(self):
+        if self.path.endswith("/predictions.csv"):
+            self.send_response(200)
+            self.send_header("Content-Length", "1000")
+            self.end_headers()
+            self.wfile.write(b"abc")
+            self.wfile.flush()
+            self.close_connection = True
+        else:
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.mark.skipif(shutil.which("curl") is None or os.name != "posix", reason="needs sh and curl")
+def test_a_download_that_is_cut_off_is_not_saved_as_the_output(tmp_path):
+    (tmp_path / "train.csv").write_text("a\n1\n")
+    (tmp_path / "test.csv").write_text("a\n1\n")
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Truncating) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{server.server_address[1]}/api/v1/runs/t"
+        command = _run_command(url, "train.csv", "test.csv", "predictions.csv")
+        ran = subprocess.run(["sh", "-c", command], cwd=tmp_path, capture_output=True, text=True)
+        server.shutdown()
+    assert ran.returncode != 0, ran.stdout
+    assert list(tmp_path.glob("predictions*")) == []
+
+
+def test_a_second_run_in_a_project_leaves_out_what_its_own_file_lacks(writes):  # noqa: F811
+    client, user = writes
+    train, test = frames()
+    train["x"] = np.arange(len(train), dtype=float)
+    first, project_id = new_run(client, user)
+    assert (
+        send(client, first, as_csv(train), as_csv(test.assign(x=np.arange(60.0)))).status_code
+        == 202
+    )
+    work(client)
+    second, _ = new_run(client, user, project_id=project_id)
+    assert send(client, second, as_csv(train), as_csv(test)).status_code == 202
+    work(client)
+    client.get(f"/api/v1/runs/{second}/predictions.csv")  # queues the prediction
+    work(client)
+    r = client.get(f"/api/v1/runs/{second}/predictions.csv")
+    assert r.status_code == 200, r.text
+    said = client.get(f"/api/v1/runs/{second}").text
+    assert "x (not in the file to predict)" in said and "columns used (2): a, b" in said
+
+
+def test_a_run_that_waits_in_the_queue_keeps_its_token(writes):  # noqa: F811
+    client, user = writes
+    token, _ = new_run(client, user)
+    assert send(client, token).status_code == 202
+    with closing(connect(client)) as conn:
+        conn.execute("UPDATE run_tokens SET expires_at = ?", (time.time() + 5,))
+    assert client.get(f"/api/v1/runs/{token}").status_code == 202
+    with closing(connect(client)) as conn:
+        (expires,) = conn.execute("SELECT expires_at FROM run_tokens").fetchone()
+    assert expires > time.time() + run_tokens.READ_TTL_SECS - 60
+
+
+def test_files_that_are_still_being_received_are_running(writes):  # noqa: F811
+    client, user = writes
+    token, _ = new_run(client, user)
+    with closing(connect(client)) as conn:
+        assert run_tokens.claim_start(conn, run_tokens.find(conn, token).id)
+    url = f"/api/v1/runs/{token}"
+    assert client.get(url).status_code == 202
+    assert client.get(f"{url}/predictions.csv").status_code == 202
+    assert send(client, token).status_code == 409
+
+
+def test_the_summary_shows_only_the_notices_it_knows(writes):  # noqa: F811
+    client, user = writes
+    token, _ = new_run(client, user)
+    assert send(client, token).status_code == 202
+    work(client)
+    client.get(f"/api/v1/runs/{token}/predictions.csv")
+    with closing(connect(client)) as conn:
+        (job,) = [j for j in jobs(conn) if j.kind == "batch_predict"]
+        for kind, message in (("columns_emptier", "known notice"), ("other", "class 'secret'")):
+            event = Event("notice", data={"message": message, "kind": kind})
+            store.append_event(conn, job.id, event)
+    work(client)
+    said = client.get(f"/api/v1/runs/{token}").text
+    assert "known notice" in said and "secret" not in said

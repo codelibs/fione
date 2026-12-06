@@ -26,11 +26,14 @@ from fione.projects import service as projects
 from fione.projects.ingest import IngestError, export_csv, ingest_error_message
 from fione.projects.service import DatasetType
 from fione.switches import mcp_switches
+from fione.tools.builtin import EMPTY_TEST_MIN_ROWS, _empty_columns
 from fione.tools.registry import ToolContext, ToolError, call_tool, clean_text
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
 MAX_ID_COLUMNS = 10
+# The notices of a batch prediction that name only columns and numbers; others may quote values.
+KNOWN_NOTICES = ("columns_emptier", "inputs_outside")
 _SHOWN_COLUMNS = 40
 _SHOWN_WARNINGS = 10
 _WARNING_CHARS = 400
@@ -76,13 +79,21 @@ def _start(ctx: ToolContext, run, train, test) -> None:
     suggested = proposal["ignored_suggestions"]
     left_out = {s["column"]: s["reason"] for s in suggested}
     ignored = list(config.get("ignored_columns") or [])
-    for name in spec.get("ignored_columns", []):
-        if name not in ignored:
-            ignored.append(name)
-            left_out[name] = "asked for"
-    config["ignored_columns"] = ignored
     inputs = [name for name, _ in train.schema if name != config["target"]]
     held = [name for name, _ in test.schema]
+    # The proposal looks at every test dataset of the project; this run is about its own file.
+    rows, empty = _empty_columns(ctx.storage, test, [n for n in inputs if n in held])
+    if rows < EMPTY_TEST_MIN_ROWS:  # too few rows to say a column is empty
+        empty = {}
+    own = {n: "not in the file to predict" for n in inputs if n not in held}
+    own |= {n: "empty in the test data" for n, is_empty in empty.items() if is_empty}
+    for name in spec.get("ignored_columns", []):
+        own[name] = "asked for"
+    for name, reason in own.items():
+        if name not in ignored:
+            ignored.append(name)
+        left_out.setdefault(name, reason)
+    config["ignored_columns"] = ignored
     ids = spec.get("id_columns")
     if ids is None:
         named = [s["column"] for s in suggested if s["code"] == "id"]
@@ -150,9 +161,12 @@ def _failed(request: Request, run, job, what: str) -> tuple[int, str]:
 def _advance(request: Request, conn, run, user) -> tuple[int, str]:
     """(status, words) of the run, queueing the batch prediction once the training is done."""
     if run.train_job_id is None:
+        if run.sent:  # the files are being read and the training is being queued
+            return 202, "running: receiving the files\n"
         return 409, "nothing has been sent to this URL yet\n"
     training = store.get_job(conn, run.train_job_id)
     if training.status not in store.TERMINAL:
+        run_tokens.extend(conn, run.id)
         return 202, "running: training\n"
     if training.status != store.JobStatus.DONE:
         return _failed(request, run, training, "training")
@@ -168,15 +182,16 @@ def _advance(request: Request, conn, run, user) -> tuple[int, str]:
             try:
                 ctx = _context(request, conn, run, user)
                 job = call_tool("start_batch_predict", args, ctx, actions=True)
+                run_tokens.predicting(conn, run.id, job["job_id"])
             except BaseException as e:
                 run_tokens.release_predict(conn, run.id)
                 if isinstance(e, ToolError):
                     return 422, f"the prediction was refused: {e}\n"
                 raise
-            run_tokens.predicting(conn, run.id, job["job_id"])
         return 202, "running: predicting\n"
     prediction = store.get_job(conn, run.predict_job_id)
     if prediction.status not in store.TERMINAL:
+        run_tokens.extend(conn, run.id)
         return 202, "running: predicting\n"
     if prediction.status != store.JobStatus.DONE:
         return _failed(request, run, prediction, "prediction")
@@ -213,7 +228,7 @@ def _summary(conn, run, training, prediction) -> str:
     notices = [
         event.data.get("message")
         for _, event in store.events_since(conn, prediction.id)
-        if event.type == "notice" and "rows_done" not in event.data
+        if event.type == "notice" and event.data.get("kind") in KNOWN_NOTICES
     ]
     warnings = [*report["warnings"], *filter(None, notices)]
     lines += [f"warning: {clean_text(w, _WARNING_CHARS)}" for w in warnings[:_SHOWN_WARNINGS]]

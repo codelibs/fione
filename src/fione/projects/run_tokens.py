@@ -26,6 +26,7 @@ class Run:
     project_id: str
     spec: dict  # what train_and_predict was asked for
     report: dict  # what was decided when the files arrived
+    sent: bool  # the files arrived (the training may not be queued yet)
     train_job_id: int | None
     predict_job_id: int | None
 
@@ -68,6 +69,7 @@ def find(conn: sqlite3.Connection, token: str, *, now: float | None = None) -> R
         row["project_id"],
         json.loads(row["spec"]),
         json.loads(row["report"] or "{}"),
+        bool(row["sent"]),
         row["train_job_id"],
         row["predict_job_id"],
     )
@@ -89,6 +91,15 @@ def started(conn: sqlite3.Connection, run_id: int, job_id: int, report: dict) ->
     conn.execute(
         "UPDATE run_tokens SET train_job_id = ?, report = ?, expires_at = ? WHERE id = ?",
         (job_id, json.dumps(report), time.time() + runtime + READ_TTL_SECS, run_id),
+    )
+
+
+def extend(conn: sqlite3.Connection, run_id: int) -> None:
+    """Keep the token for ``READ_TTL_SECS`` more while a job of the run has not finished, so
+    that a job waiting in the queue cannot outlive it."""
+    conn.execute(
+        "UPDATE run_tokens SET expires_at = MAX(expires_at, ?) WHERE id = ?",
+        (time.time() + READ_TTL_SECS, run_id),
     )
 
 

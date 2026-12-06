@@ -88,8 +88,8 @@ files to a one-time URL, waits, saves the predictions as CSV (`predict`, `p_<cla
 classification, and the id columns) and prints the validation scores, the columns used and left
 out, and any warnings. It fails when the run does; running it again waits for the same run.
 The file to predict is stored as `test` data, so the proposed configuration leaves out the
-columns it lacks or holds no value in. The id columns are, unless named, the columns only that
-file has and the ids it has. Rows and predictions go between the files and Fione; they do not
+columns it lacks or holds no value in. The id columns (at most 10, named or not) are, unless named, the columns only that
+file has and the ids it has. The files are read as an upload URL reads them (gzip included). Rows and predictions go between the files and Fione; they do not
 pass through the client's model. The URL takes the files for 15 minutes and once (a request
 that starts no training does not use it up) and then reads that run's result for the training
 time and an hour; both files together must fit `FIONE_MAX_UPLOAD_BYTES`. It needs no
