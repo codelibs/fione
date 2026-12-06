@@ -245,7 +245,9 @@ score is a log loss averaged over the classes instead, rank by `balanced_logloss
 probabilities themselves. When it is MCC or F1 of two classes, rank by that metric with *Fit to the
 ranking metric* (below): with a rare class, the most likely class is nearly always the common one,
 and a threshold fitted to the score predicts the rare one where it pays. The training proposal
-names all three when a class is rare.
+names all three when a class is rare. A proposal asked for `sort_metric` `balanced_accuracy` or
+`mean_per_class_error` over three or more classes sets `decision` `balanced` itself, unless a
+decision is given, and then does not name them.
 
 For two classes scored by a metric that counts right answers, *Fit to the ranking metric*
 (`decision: "tuned"`) picks the probability threshold that gives that metric its best value on the

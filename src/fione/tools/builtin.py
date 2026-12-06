@@ -747,6 +747,8 @@ TARGET_SKEW = metrics.TARGET_SKEW
 # 2% more; below 10 the RMSE could grow by 16%, so there it stays a hint unless the call ranks
 # the models by smape or rmsle.
 LOG1P_SKEW = 10.0
+# The metrics that count every class alike: the proposal sets decision="balanced" for them.
+BALANCED_METRICS = frozenset({"balanced_accuracy", "mean_per_class_error"})
 RARE_CLASS_SHARE = 0.10  # below this share of the rows, suggest decision="balanced"
 # ... and only when the class is also under this fraction of an even share (1 / classes): with
 # many classes every one of them is under RARE_CLASS_SHARE, rare or not.
@@ -3131,6 +3133,16 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
         and found.y.nunique() > 2
     ):
         overrides["decision"] = "tuned"
+    # the class with the largest probability is not the best answer to a score that counts every
+    # class alike: the best one has the largest probability relative to its share of the rows
+    if (
+        "decision" not in args
+        and task == "classification"
+        and overrides["sort_metric"] in BALANCED_METRICS
+        and found.y.nunique() > 2
+    ):
+        overrides["decision"] = "balanced"
+        warnings[:] = [w for w in warnings if w["code"] != "rare_class"]  # said by the decision
     if overrides.get("decision") == "tuned" and task == "classification":
         try:
             name = metrics.resolve(overrides["sort_metric"], task, "sort_metric")
