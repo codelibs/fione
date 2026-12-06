@@ -585,6 +585,27 @@ ROWS = [
         e(404, 404, 404, 404, 404, 404, 404),
         note="the token is the credential, whoever asks (tests/api/test_uploads_api.py)",
     ),
+    Row(
+        "POST",
+        "/api/v1/runs/{token}",
+        "/api/v1/runs/not-a-token",
+        e(404, 404, 404, 404, 404, 404, 404),
+        note="the token is the credential, whoever asks (tests/api/test_train_and_predict.py)",
+    ),
+    Row(
+        "GET",
+        "/api/v1/runs/{token}",
+        "/api/v1/runs/not-a-token",
+        e(404, 404, 404, 404, 404, 404, 404),
+        note="the token is the credential, whoever asks (tests/api/test_train_and_predict.py)",
+    ),
+    Row(
+        "GET",
+        "/api/v1/runs/{token}/predictions.csv",
+        "/api/v1/runs/not-a-token/predictions.csv",
+        e(404, 404, 404, 404, 404, 404, 404),
+        note="the token is the credential, whoever asks (tests/api/test_train_and_predict.py)",
+    ),
 ]
 
 

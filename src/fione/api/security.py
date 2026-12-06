@@ -269,11 +269,12 @@ def discard_setup_token(settings: Settings) -> None:
     _setup_token_path(settings).unlink(missing_ok=True)
 
 
-_UPLOAD_TOKEN = re.compile(r"(/uploads/)[^/?#\s]+")
+_UPLOAD_TOKEN = re.compile(r"(/uploads/|/api/v1/runs/)[^/?#\s]+")
 
 
 def redact_upload_token(text: str) -> str:
-    """``text`` (a request path or URL) with the one-time upload token left out."""
+    """``text`` (a request path or URL) with the token of a one-time URL (an upload, a run) left
+    out."""
     return _UPLOAD_TOKEN.sub(r"\1<token>", text)
 
 

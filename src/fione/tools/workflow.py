@@ -6,6 +6,7 @@ they are for MCP clients only and only while MCP's tools that change things are 
 
 import io
 import json
+import shlex
 import time
 from typing import Literal
 
@@ -18,12 +19,12 @@ from fione.models import service as models
 from fione.models.live import Busy, TooLarge, Untrusted
 from fione.models.service import ModelNotFound
 from fione.predict.batch import PredictInputError, batch_predict, class_columns, instances_frame
+from fione.projects import run_tokens, upload_tokens
 from fione.projects import service as projects
-from fione.projects import upload_tokens
 from fione.projects.ingest import IngestError, ingest_csv, ingest_error_message, read_dataset_rows
 from fione.projects.service import DatasetType
 from fione.tools.actions import _ID, _PROJECT, _schema, _writable
-from fione.tools.builtin import _dataset_block
+from fione.tools.builtin import _COLUMN, _dataset_block
 from fione.tools.registry import (
     MAX_RESULT_BYTES,
     Tool,
@@ -42,6 +43,9 @@ _LISTED = 50  # jobs of one list_jobs call, the newest
 INLINE_UPLOAD_MAX_BYTES = 512 * 1024
 _NAME_CHARS = 100  # a project or dataset name, as the REST routes allow
 _UPLOAD_PATH = "/api/v1/uploads"  # routes_uploads, under the API prefix
+_RUN_PATH = "/api/v1/runs"  # routes_runs, under the API prefix
+_RUN_MARGIN_SECS = 120  # of a run beyond its training time: sending, proposing, predicting
+_COLUMNS = {"type": "array", "items": {"type": "string"}}
 MAX_PREDICT_ROWS = 1000
 _PAGE_ROWS = 100  # rows of one get_predictions call unless asked for more or fewer
 _SCALARS = (str, int, float, bool, type(None))
@@ -213,6 +217,62 @@ def _create_upload_url(ctx: ToolContext, args: dict) -> dict:
     }
 
 
+def _file_name(args: dict, key: str, default: str) -> str:
+    """A file name the command can hold: curl reads quotes, commas and semicolons in ``-F``."""
+    name = args.get(key, default)
+    if not name or name.startswith("-") or any(c in '",;' or not c.isprintable() for c in name):
+        raise ToolError(
+            f"{key} must be a file path that does not start with '-' and has no quotes, "
+            "commas or semicolons"
+        )
+    return name
+
+
+def _run_command(url: str, train: str, predict: str, output: str) -> str:
+    """One line for a POSIX shell: send the files, wait for the predictions, save them and
+    print what was learned. Running it again waits for and fetches the same run."""
+    part = shlex.quote(f"{output}.part")
+    return (
+        f"U={shlex.quote(url)}; "
+        f"curl -sS -F {shlex.quote(f'train=@{train}')} -F {shlex.quote(f'predict=@{predict}')} "
+        '"$U"; echo; '
+        f"while c=$(curl -sS -o {part} -w '%{{http_code}}' \"$U/predictions.csv\" || echo 000) "
+        '&& [ "$c" = 202 ]; do sleep 5; done; '
+        f'if [ "$c" = 200 ]; then mv {part} {shlex.quote(output)}; else rm -f {part}; fi; '
+        'curl -sS "$U"; [ "$c" = 200 ]'
+    )
+
+
+def _train_and_predict(ctx: ToolContext, args: dict) -> dict:
+    train = _file_name(args, "train_file", "train.csv")
+    predict = _file_name(args, "predict_file", "test.csv")
+    output = _file_name(args, "output_file", "predictions.csv")
+    if ctx.base_url is None:
+        raise ToolError("one-time URLs are not available")
+    if "project_id" in args:
+        project_id = args["project_id"]
+        _writable(ctx, project_id)
+    else:
+        name = f"Predict {args['target']}"[:_NAME_CHARS]
+        project_id = _create_project(ctx, {"name": name})["project_id"]
+    runtime = args.get("max_runtime_secs", run_tokens.DEFAULT_RUNTIME_SECS)
+    keys = ("target", "sort_metric", "time_column", "ignored_columns", "id_columns")
+    spec = {k: args[k] for k in keys if k in args} | {"max_runtime_secs": runtime}
+    token = run_tokens.create(ctx.conn, ctx.user.id, project_id, spec)
+    limit = runtime + _RUN_MARGIN_SECS
+    return {
+        "project_id": project_id,
+        "command": _run_command(f"{ctx.base_url}{_RUN_PATH}/{token}", train, predict, output),
+        "time_limit_secs": limit,
+        "next": (
+            "run command as it is in a POSIX shell with curl, where the files are, with a time "
+            f"limit of at least {limit} seconds; it saves the predictions to the output file and "
+            "prints the validation scores and the columns used and left out. If it is cut off, "
+            "run it again. The URL in it is private"
+        ),
+    }
+
+
 def _model(ctx: ToolContext, project_id: str, model_id: int) -> models.ModelRecord:
     """The model, resolved first and then authorized on its project, as ``routes_models._model``
     does; one that belongs to another project does not exist here."""
@@ -327,6 +387,47 @@ def _get_predictions(ctx: ToolContext, args: dict) -> dict:
 
 
 for _tool in (
+    Tool(
+        "train_and_predict",
+        "Train on one CSV file and predict the rows of another, in one command: returns a shell "
+        "command that sends both files to a one-time URL, waits, saves the predictions as CSV "
+        "(the ids, `predict` and `p_<class>`) and prints the validation scores and the columns "
+        "used and left out. Columns the file to predict lacks or holds no value in are left "
+        "out. No other tool is needed. Makes a new project unless project_id is given. The URL "
+        f"takes the files for {run_tokens.START_TTL_SECS // 60} minutes.",
+        _schema(
+            {
+                "target": {**_COLUMN, "description": "the column to predict"},
+                "train_file": {"type": "string", "default": "train.csv"},
+                "predict_file": {"type": "string", "default": "test.csv"},
+                "output_file": {"type": "string", "default": "predictions.csv"},
+                "project_id": _PROJECT,
+                "sort_metric": {
+                    "type": "string",
+                    "description": "the score the goal names (auc, rmse, f1, ...)",
+                },
+                "time_column": {
+                    **_COLUMN,
+                    "description": "a date or time column, when the rows to predict are later",
+                },
+                "ignored_columns": {**_COLUMNS, "description": "more columns not to learn from"},
+                "id_columns": {
+                    **_COLUMNS,
+                    "description": "columns of the file to predict to copy into the predictions",
+                },
+                "max_runtime_secs": {
+                    "type": "integer",
+                    "minimum": 30,
+                    "maximum": 3600,
+                    "default": run_tokens.DEFAULT_RUNTIME_SECS,
+                    "description": "the training time",
+                },
+            },
+            ["target"],
+        ),
+        False,
+        _train_and_predict,
+    ),
     Tool(
         "create_project",
         "Create a project that you own; returns its project_id.",

@@ -56,13 +56,15 @@ codex mcp add fione --url http://127.0.0.1:8080/mcp --bearer-token-env-var FIONE
 ## Starting jobs from an MCP client
 
 While the tools that change things are on, the client also gets the tools below, as the
-token's user. `create_project` needs the role of an editor or an administrator; `upload_dataset`,
+token's user. `create_project` (and `train_and_predict` without a `project_id`) needs the role of
+an editor or an administrator; `train_and_predict`, `upload_dataset`,
 `create_upload_url`, `start_training`, `start_batch_predict`, `run_module` and `cancel_job` need
 write access to the project (an owner or editor, as for the REST API); the others need only read
 access:
 
 | Tool | What it does |
 |---|---|
+| `train_and_predict` | Returns one shell command that sends a training file and a file to predict, trains, and saves the predictions as a file (see below). |
 | `create_project` | Creates a project the user owns and returns its `project_id`. |
 | `upload_dataset` | Adds a dataset (type `train`, `test` or `predict`) from CSV text (or JSON Lines) sent inline, at most 512 KiB of UTF-8. |
 | `create_upload_url` | Returns a one-time URL for a CSV or JSON file, as it is or compressed with gzip, of any size up to `FIONE_MAX_UPLOAD_BYTES`, counted unpacked (a JSON array up to 200 MB). |
@@ -76,6 +78,23 @@ They delete nothing, and no tool returns example values. Fione cannot ask a pers
 client's own approval step is the only one: the tools are marked as changing things so that a
 client asks. A token has the rights of its user; for a client that must not start jobs, use the
 token of a user who can only read.
+
+**Training and predicting in one command.** A client that has a shell and two CSV files, one
+with the answers and one to predict, needs only `train_and_predict`: it takes the `target`
+column, the file names and, optionally, `sort_metric`, `time_column`, `ignored_columns`,
+`id_columns`, `project_id` and `max_runtime_secs` (the training time, 120 seconds by default,
+30 to 3600), and returns a `command` for a POSIX shell with `curl`. The command sends both
+files to a one-time URL, waits, saves the predictions as CSV (`predict`, `p_<class>` for
+classification, and the id columns) and prints the validation scores, the columns used and left
+out, and any warnings. It fails when the run does; running it again waits for the same run.
+The file to predict is stored as `test` data, so the proposed configuration leaves out the
+columns it lacks or holds no value in. The id columns (at most 10, named or not) are, unless named, the columns only that
+file has and the ids it has. The files are read as an upload URL reads them (gzip included). Rows and predictions go between the files and Fione; they do not
+pass through the client's model. The URL takes the files for 15 minutes and once (a request
+that starts no training does not use it up) and then reads that run's result for the training
+time and an hour; both files together must fit `FIONE_MAX_UPLOAD_BYTES`. It needs no
+credentials, so keep it private; as with upload URLs, redact paths that start with
+`/api/v1/runs/` in a proxy's access log.
 
 **Waiting for a job.** `wait_for_job` waits up to `timeout_secs` (default 10, at most 15) and
 returns the job with `done` set to whether it has finished; call it again while `done` is
@@ -102,7 +121,7 @@ upload a `predict` dataset, run `start_batch_predict` and read the result with
 values, `limit` rows at a time from `offset`; when the page is cut to fit 32 KiB, `truncated` is true
 and the next page starts at `offset` plus the rows returned.
 
-An example with Claude Code, which has a shell:
+The same step by step, for a client with a shell such as Claude Code:
 
 1. `create_project` with a name.
 2. `create_upload_url` for that project (`name`, type `train`), then `curl -T train.csv '<url>'`

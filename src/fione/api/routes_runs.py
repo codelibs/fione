@@ -1,0 +1,259 @@
+"""The one-time URL of ``train_and_predict``.
+
+``POST /runs/{token}`` takes the multipart files ``train`` and ``predict``, trains with the
+configuration the proposal gives (the file to predict counts as test data, so columns it lacks
+or holds no value in are left out) and answers at once. ``GET /runs/{token}/predictions.csv`` is
+202 until the predictions are ready, queueing the batch prediction once the training is done;
+``GET /runs/{token}`` says the same in words, and in the end what was learned. No request waits
+for a job. No ``Authorization`` header or cookie is needed: the token is the credential, and
+every token that will not be used gets the same 404.
+"""
+
+from fastapi import APIRouter, Request
+from fastapi.responses import PlainTextResponse
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import UploadFile
+
+from fione.api.deps import Conn
+from fione.api.downloads import attachment, content_disposition
+from fione.api.errors import ApiError, not_found
+from fione.api.routes_datasets import ingest_upload
+from fione.auth import service as auth_service
+from fione.auth.roles import can_access_project
+from fione.jobs import store
+from fione.projects import run_tokens
+from fione.projects import service as projects
+from fione.projects.ingest import IngestError, export_csv, ingest_error_message
+from fione.projects.service import DatasetType
+from fione.switches import mcp_switches
+from fione.tools.builtin import EMPTY_TEST_MIN_ROWS, _empty_columns
+from fione.tools.registry import ToolContext, ToolError, call_tool, clean_text
+
+router = APIRouter(prefix="/runs", tags=["runs"])
+
+MAX_ID_COLUMNS = 10
+# The notices of a batch prediction that name only columns and numbers; others may quote values.
+KNOWN_NOTICES = ("columns_emptier", "inputs_outside")
+_SHOWN_COLUMNS = 40
+_SHOWN_WARNINGS = 10
+_WARNING_CHARS = 400
+_SHOWN_METRICS = 4
+
+
+def _access(request: Request, conn, token: str):
+    """The run of ``token`` and its user, if the user may still write to its project."""
+    if not mcp_switches(conn, request.app.state.settings).writes:
+        raise not_found("run not found")
+    run = run_tokens.find(conn, token)
+    if run is None:
+        raise not_found("run not found")
+    user = auth_service.get_user(conn, run.user_id)
+    if user is None or not can_access_project(conn, user, run.project_id, "write"):
+        raise not_found("run not found")
+    return run, user
+
+
+def _context(request: Request, conn, run, user) -> ToolContext:
+    return ToolContext(
+        conn=conn,
+        storage=request.app.state.storage,
+        user=user,
+        allow_samples=False,
+        project_id=run.project_id,
+        via="mcp",
+    )
+
+
+def _start(ctx: ToolContext, run, train, test) -> None:
+    """Propose the configuration, queue the training and remember what was decided."""
+    spec = run.spec
+    asked = {k: spec[k] for k in ("sort_metric", "time_column") if k in spec}
+    runtime = spec.get("max_runtime_secs", run_tokens.DEFAULT_RUNTIME_SECS)
+    proposal = call_tool(
+        "propose_training_config",
+        {"dataset_id": train.id, "target": spec["target"], "max_runtime_secs": runtime, **asked},
+        ctx,
+    )
+    config = dict(proposal["config"])
+    config["max_runtime_secs"] = runtime
+    suggested = proposal["ignored_suggestions"]
+    left_out = {s["column"]: s["reason"] for s in suggested}
+    ignored = list(config.get("ignored_columns") or [])
+    inputs = [name for name, _ in train.schema if name != config["target"]]
+    held = [name for name, _ in test.schema]
+    # The proposal looks at every test dataset of the project; this run is about its own file.
+    rows, empty = _empty_columns(ctx.storage, test, [n for n in inputs if n in held])
+    if rows < EMPTY_TEST_MIN_ROWS:  # too few rows to say a column is empty
+        empty = {}
+    own = {n: "not in the file to predict" for n in inputs if n not in held}
+    own |= {n: "empty in the test data" for n, is_empty in empty.items() if is_empty}
+    for name in spec.get("ignored_columns", []):
+        own[name] = "asked for"
+    for name, reason in own.items():
+        if name not in ignored:
+            ignored.append(name)
+        left_out.setdefault(name, reason)
+    config["ignored_columns"] = ignored
+    ids = spec.get("id_columns")
+    if ids is None:
+        named = [s["column"] for s in suggested if s["code"] == "id"]
+        ids = [n for n in held if n not in inputs and n != config["target"]]
+        ids += [n for n in held if n in named and n not in ids]
+    elif unknown := [n for n in ids if n not in held]:
+        raise ToolError(f"id_columns are not in the file to predict: {unknown}")
+    job = call_tool(
+        "start_training",
+        {"project_id": run.project_id, "dataset_id": train.id, "config": config},
+        ctx,
+        actions=True,
+    )
+    report = {
+        "max_runtime_secs": runtime,
+        "predict_dataset_id": test.id,
+        "id_columns": ids[:MAX_ID_COLUMNS],
+        "used": [n for n in inputs if n not in ignored],
+        "left_out": left_out,
+        "warnings": [w["message"] for w in proposal.get("warnings", [])],
+    }
+    run_tokens.started(ctx.conn, run.id, job["job_id"], report)
+
+
+@router.post("/{token}", status_code=202, response_class=PlainTextResponse)
+async def send_files(token: str, request: Request, conn: Conn) -> str:
+    # the body is read only after the token is checked
+    run, user = await run_in_threadpool(_access, request, conn, token)
+    if not await run_in_threadpool(run_tokens.claim_start, conn, run.id):
+        raise ApiError(409, "already_sent", "the files of this run were already sent")
+    made = []
+    try:
+        async with request.form(max_files=2, max_fields=2) as form:
+            files = [form.get("train"), form.get("predict")]
+            if not all(isinstance(f, UploadFile) for f in files):
+                raise ApiError(422, "missing_file", "send the files 'train' and 'predict'")
+            for upload, name, type_ in zip(
+                files, ("train", "predict"), (DatasetType.TRAIN, DatasetType.TEST), strict=True
+            ):
+                try:
+                    made.append(
+                        await ingest_upload(request, conn, run.project_id, name, type_, upload)
+                    )
+                except IngestError as e:
+                    message = f"the file '{name}': {ingest_error_message(e)}"
+                    raise ApiError(422, "invalid_csv", message) from None
+        try:
+            await run_in_threadpool(_start, _context(request, conn, run, user), run, *made)
+        except ToolError as e:
+            raise ApiError(422, "refused", str(e)) from None
+    except BaseException:  # no training: take the files back out and let them be sent again
+        for dataset in made:
+            projects.delete_dataset(conn, request.app.state.storage, dataset.id)
+        run_tokens.release_start(conn, run.id)
+        raise
+    return "received; training\n"
+
+
+def _failed(request: Request, run, job, what: str) -> tuple[int, str]:
+    base = request.app.state.settings.public_url or str(request.base_url).rstrip("/")
+    page = f"{base}/projects/{run.project_id}/jobs/{job.id}"
+    return 422, f"the {what} {job.status.value}; the job page says why: {page}\n"
+
+
+def _advance(request: Request, conn, run, user) -> tuple[int, str]:
+    """(status, words) of the run, queueing the batch prediction once the training is done."""
+    if run.train_job_id is None:
+        if run.sent:  # the files are being read and the training is being queued
+            return 202, "running: receiving the files\n"
+        return 409, "nothing has been sent to this URL yet\n"
+    training = store.get_job(conn, run.train_job_id)
+    if training.status not in store.TERMINAL:
+        run_tokens.extend(conn, run.id)
+        return 202, "running: training\n"
+    if training.status != store.JobStatus.DONE:
+        return _failed(request, run, training, "training")
+    if run.predict_job_id is None:
+        if run_tokens.claim_predict(conn, run.id):
+            args = {
+                "project_id": run.project_id,
+                "model_id": training.result["model_id"],
+                "dataset_id": run.report["predict_dataset_id"],
+            }
+            if run.report["id_columns"]:
+                args["include_columns"] = run.report["id_columns"]
+            try:
+                ctx = _context(request, conn, run, user)
+                job = call_tool("start_batch_predict", args, ctx, actions=True)
+                run_tokens.predicting(conn, run.id, job["job_id"])
+            except BaseException as e:
+                run_tokens.release_predict(conn, run.id)
+                if isinstance(e, ToolError):
+                    return 422, f"the prediction was refused: {e}\n"
+                raise
+        return 202, "running: predicting\n"
+    prediction = store.get_job(conn, run.predict_job_id)
+    if prediction.status not in store.TERMINAL:
+        run_tokens.extend(conn, run.id)
+        return 202, "running: predicting\n"
+    if prediction.status != store.JobStatus.DONE:
+        return _failed(request, run, prediction, "prediction")
+    return 200, _summary(conn, run, training, prediction)
+
+
+def _named(names: list[str]) -> str:
+    shown = ", ".join(clean_text(n) for n in names[:_SHOWN_COLUMNS])
+    more = len(names) - _SHOWN_COLUMNS
+    return f"{shown} and {more} more" if more > 0 else shown
+
+
+def _summary(conn, run, training, prediction) -> str:
+    result, report = training.result, run.report
+    dataset = projects.get_dataset(conn, prediction.result["dataset_id"])
+    metric = str(training.payload["config"].get("sort_metric") or "").lower()
+    metrics = {
+        k: v
+        for k, v in (result.get("metrics") or {}).items()
+        if isinstance(v, int | float) and not isinstance(v, bool)
+    }
+    ordered = sorted(metrics, key=lambda k: k.lower() != metric)[:_SHOWN_METRICS]
+    lines = [
+        "done",
+        f"project {run.project_id}, model {result['model_id']}: {result.get('best_model')} "
+        f"(training stopped: {result.get('stop_reason')})",
+        "validation on the training data: "
+        + ", ".join(f"{name} {metrics[name]:.4f}" for name in ordered),
+        f"columns used ({len(report['used'])}): {_named(report['used'])}",
+    ]
+    if report["left_out"]:
+        left = [f"{clean_text(n)} ({r})" for n, r in report["left_out"].items()]
+        lines.append("left out: " + "; ".join(left[:_SHOWN_COLUMNS]))
+    notices = [
+        event.data.get("message")
+        for _, event in store.events_since(conn, prediction.id)
+        if event.type == "notice" and event.data.get("kind") in KNOWN_NOTICES
+    ]
+    warnings = [*report["warnings"], *filter(None, notices)]
+    lines += [f"warning: {clean_text(w, _WARNING_CHARS)}" for w in warnings[:_SHOWN_WARNINGS]]
+    columns = ", ".join(clean_text(n) for n, _ in dataset.schema)
+    lines.append(f"predictions: {dataset.n_rows} rows, columns {columns}")
+    return "\n".join(lines) + "\n"
+
+
+@router.get("/{token}", response_class=PlainTextResponse)
+def read_run(token: str, request: Request, conn: Conn):
+    run, user = _access(request, conn, token)
+    status, words = _advance(request, conn, run, user)
+    return PlainTextResponse(words, status_code=status)
+
+
+@router.get("/{token}/predictions.csv")
+def read_predictions(token: str, request: Request, conn: Conn):
+    run, user = _access(request, conn, token)
+    status, words = _advance(request, conn, run, user)
+    if status != 200:
+        return PlainTextResponse(words, status_code=status)
+    result = store.get_job(conn, run_tokens.find(conn, token).predict_job_id).result
+    dataset = projects.get_dataset(conn, result["dataset_id"])
+    return attachment(
+        export_csv(request.app.state.storage, dataset),
+        "text/csv; charset=utf-8",
+        content_disposition("predictions"),
+    )
