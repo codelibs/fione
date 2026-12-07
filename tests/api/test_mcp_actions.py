@@ -92,6 +92,15 @@ def test_listed_with_honest_annotations(writes):
     assert tools["start_training"]["inputSchema"]["properties"]["config"]["type"] == "object"
 
 
+def test_the_one_command_tool_is_loaded_up_front(writes):
+    """A client that defers tool schemas would spend a turn searching for the tool whose purpose
+    is to save turns; Claude Code loads a tool whose listing says so."""
+    client, user = writes
+    tools = tool_list(client, bearer(client, user))
+    assert tools["train_and_predict"]["_meta"] == {"anthropic/alwaysLoad": True}
+    assert [name for name, tool in tools.items() if "_meta" in tool] == ["train_and_predict"]
+
+
 def test_start_training_queues_a_job(writes):
     client, user = writes
     project, dataset = iris_dataset(client, user)
