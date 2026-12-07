@@ -967,7 +967,7 @@ it scored the same where a level moves with time. A whole-number time column tha
 the neural network leave out its number and its year; to keep a counter as an input, give
 the model a copy of it under another name. A counter that is the only input is kept.
 
-The time the training proposal sets (2 to 30 minutes) is what the data needs to try about 30 models,
+The time the training proposal sets (2 to 120 minutes) is what the data needs to try about 30 models,
 from its cells (rows times input columns; a table of fewer than 30 input columns counts as 30,
 or as 60 up to 10 minutes whatever the classes, since a trial of such a table costs more than
 its cells: the boosting rounds, the date and category encodings and the folds are work per row;
@@ -977,8 +977,8 @@ grows one tree per class; for columns of lists of
 numbers, the time their list statistics need to be judged, if that is more (about 60 microseconds
 per number: 13 minutes for 1,300 rows of two lists of 5,000 numbers; short lists rarely need more
 than the table); or, for text, from its characters if that is more. When the data needs more than 1.5 times the longest time the training
-proposal sets (30 minutes), which holds from about 15 million cells on (500,000 rows of 30 columns or
-fewer; 1.5 million with 100 classes), its proposal warns that many models may be cut by time and
+proposal sets (120 minutes), which holds from about 60 million cells on (2 million rows of 30 columns or
+fewer; 6 million with 100 classes), its proposal warns that many models may be cut by time and
 each kind tried with few settings. A longer `max_runtime_secs` is allowed, and so is training on a
 part of the rows (made with **Split into train, valid and test**).
 

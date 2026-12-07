@@ -693,10 +693,17 @@ def test_propose_cleans_notes_and_never_interprets_them(env):
 
 @pytest.mark.parametrize(
     ("rows", "cols", "secs"),
-    [(1, 2, 120), (18_000, 9, 240), (166_000, 9, 900), (100_000, 11, 600), (750_000, 19, 1800)],
+    [
+        (1, 2, 120),
+        (18_000, 9, 240),
+        (166_000, 9, 900),
+        (100_000, 11, 600),
+        (750_000, 19, 4080),
+        (3_000_000, 60, 7200),
+    ],
 )
 def test_runtime_follows_the_size_of_the_data(rows, cols, secs):
-    dataset = SimpleNamespace(n_rows=rows, n_cols=cols)  # in whole minutes, from 2 to 30
+    dataset = SimpleNamespace(n_rows=rows, n_cols=cols)  # in whole minutes, from 2 to 120
     # a table of fewer than MIN_EFFECTIVE_COLUMNS columns counts as SHORT_TABLE_COLUMNS, up to
     # SHORT_TABLE_SECS, and as MIN_EFFECTIVE_COLUMNS beyond that
     assert builtin._runtime_secs(dataset) == secs
@@ -724,7 +731,7 @@ def test_the_proposed_run_time_counts_the_text_of_the_data(env, monkeypatch):
 
 def test_the_proposed_run_time_of_a_text_counts_its_classes(env, monkeypatch):
     comments = [f"free text comment number {i % 300} " + "word " * 40 for i in range(400)]
-    monkeypatch.setattr(builtin, "SECS_PER_TEXT_CHAR", 0.0044)
+    monkeypatch.setattr(builtin, "SECS_PER_TEXT_CHAR", 0.02)
     chars = sum(map(len, comments))
 
     def proposal(labels):
@@ -738,12 +745,12 @@ def test_the_proposed_run_time_of_a_text_counts_its_classes(env, monkeypatch):
             projects.delete_dataset(env.conn, env.storage, ds.id)
 
     two = proposal(["a", "b"] * 200)
-    assert two["config"]["max_runtime_secs"] == 60 * math.ceil(chars * 0.0044 / 60)
+    assert two["config"]["max_runtime_secs"] == 60 * math.ceil(chars * 0.02 / 60)
     assert "runtime_short" not in codes(two)
     many = proposal(
         [f"c{i % 20}" for i in range(400)]
-    )  # ten times the text term: over 1.5 x 30 min
-    assert many["config"]["max_runtime_secs"] == 1800
+    )  # ten times the text term: over 1.5 x 120 min
+    assert many["config"]["max_runtime_secs"] == 7200
     assert "runtime_short" in codes(many)
 
 
@@ -772,12 +779,12 @@ def codes(result):
 @pytest.mark.parametrize(
     ("need", "args", "warned"),
     [
-        (5200, {}, True),  # a third of the time the data needs
-        (2701, {}, True),  # just over 1.5 times the 30 minutes proposed
-        (2700, {}, False),
-        (1800, {}, False),  # the proposal is not capped
+        (21_600, {}, True),  # a third of the time the data needs
+        (10_801, {}, True),  # just over 1.5 times the 120 minutes proposed
+        (10_800, {}, False),
+        (7200, {}, False),  # the proposal is not capped
         (60, {}, False),
-        (5200, {"max_runtime_secs": 7200}, False),  # the time limit was chosen
+        (21_600, {"max_runtime_secs": 7200}, False),  # the time limit was chosen
     ],
 )
 def test_propose_warns_when_the_run_time_is_capped_far_below_what_the_data_needs(
@@ -797,15 +804,15 @@ def test_propose_warns_when_the_run_time_is_capped_far_below_what_the_data_needs
         projects.delete_dataset(env.conn, env.storage, ds.id)
     assert ("runtime_short" in codes(result)) is warned
     if warned and not args:
-        assert result["config"]["max_runtime_secs"] == 1800
+        assert result["config"]["max_runtime_secs"] == 7200
         warning = next(w for w in result["warnings"] if w["code"] == "runtime_short")
-        assert warning["params"] == {"need": f"{math.ceil(need / 60)}", "limit": 30}
+        assert warning["params"] == {"need": f"{math.ceil(need / 60)}", "limit": 120}
 
 
-def test_a_table_of_900k_rows_and_32_columns_needs_over_one_and_a_half_times_the_cap():
-    dataset = SimpleNamespace(n_rows=900_000, n_cols=32)
+def test_a_table_of_3m_rows_and_32_columns_needs_over_one_and_a_half_times_the_cap():
+    dataset = SimpleNamespace(n_rows=3_000_000, n_cols=32)
     need = builtin.runtime_need_secs(dataset)
-    assert need > builtin.MAX_RUNTIME_SECS * builtin.RUNTIME_SHORT_FACTOR  # about 84 minutes
+    assert need > builtin.MAX_RUNTIME_SECS * builtin.RUNTIME_SHORT_FACTOR  # about 279 minutes
 
 
 def test_propose_says_how_to_remove_the_rows_with_an_empty_target(env):

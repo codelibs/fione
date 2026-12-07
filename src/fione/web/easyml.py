@@ -84,7 +84,7 @@ router = APIRouter(include_in_schema=False)
 
 # Merged into every training config the wizard submits (tests make runs fast with it).
 EASYML_CONFIG: dict = {}
-RUNTIME_PRESETS = (1, 3, 10, 30)  # minutes
+RUNTIME_PRESETS = (1, 3, 10, 30, 60, 120)  # minutes
 DEFAULT_RUNTIME = 3
 MAX_RUNTIME_DIGITS = 6  # custom minutes: a whole number of 1 or more, at most 6 digits
 TASKS = ("classification", "regression")
