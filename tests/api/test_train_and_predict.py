@@ -18,7 +18,7 @@ import pandas as pd
 import pytest
 import uvicorn
 from test_mcp import bearer, call, post, rpc
-from test_mcp_actions import writes  # noqa: F401  (the fixture)
+from test_mcp_actions import tool_list, writes  # noqa: F401  (writes is a fixture)
 
 from api_helpers import connect
 from fione.api.security import redact_upload_token
@@ -99,6 +99,13 @@ def test_the_tool_returns_one_command_for_a_new_project(writes):  # noqa: F811
         stored = conn.execute("SELECT token_sha256 FROM run_tokens").fetchone()[0]
     assert token != stored
     assert result["time_limit_secs"] > run_tokens.DEFAULT_RUNTIME_SECS
+
+
+def test_the_training_time_says_what_a_longer_one_costs(writes):  # noqa: F811
+    client, user = writes
+    tools = tool_list(client, bearer(client, user))
+    time_limit = tools["train_and_predict"]["inputSchema"]["properties"]["max_runtime_secs"]
+    assert "5 minutes" in time_limit["description"] and time_limit["default"] == 120
 
 
 @pytest.mark.parametrize("name", ['a"b.csv', "a;b.csv", "a,b.csv", "a\nb.csv", "", "-x.csv"])

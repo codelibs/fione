@@ -1938,7 +1938,7 @@ def test_propose_hints_at_settings_that_suit_the_target(env):
     skewed = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "skewed"})
     assert any("log1p" in w["message"] for w in skewed["warnings"])
     assert "skewed_target" in codes(skewed)
-    assert skewed["config"]["target_transform"] == "none"  # a skewness of 8: a hint only
+    assert skewed["config"]["target_transform"] == "auto"  # a skewness of 8: the training decides
     relative = call(
         env,
         "propose_training_config",
@@ -2068,7 +2068,7 @@ def test_propose_learns_a_very_skewed_target_as_log1p_and_says_how_to_undo_it(en
             "propose_training_config",
             {"dataset_id": ds.id, "target": "price", "sort_metric": metric},
         )
-        assert scored["config"]["target_transform"] == "none"
+        assert scored["config"]["target_transform"] == ("auto" if metric == "rmse" else "none")
         assert scored["config"]["sort_metric"] == metric
         assert "skewed_target" in codes(scored) and "log1p_target" not in codes(scored)
     for metric in ("rmsle", "SMAPE"):  # errors relative to the value, as the logarithm measures
@@ -2108,6 +2108,52 @@ def test_propose_learns_a_mildly_skewed_target_as_log1p_only_for_rmsle(env):
         assert (found["config"]["target_transform"] == "log1p") is log1p
         assert ("log1p_metric" in codes(found)) is log1p
         assert "skewed_target" not in codes(found)  # too mild for the hint, except for RMSLE
+
+
+def test_propose_leaves_the_log_of_a_regression_target_to_the_training(env):
+    rng = np.random.default_rng(0)
+    frame = pd.DataFrame(
+        {"x": rng.normal(size=500), "y": rng.gamma(2.0, 5.0, 500), "c": rng.integers(0, 2, 500)}
+    )
+    ds = ingest.ingest_batches(
+        env.storage, env.conn, env.project.id, "plain", DatasetType.TRAIN, [frame]
+    )
+    found = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "y"})
+    assert found["config"]["target_transform"] == "auto"
+    warning = next(w for w in found["warnings"] if w["code"] == "target_transform_auto")
+    assert "'none'" in warning["message"]
+    named = call(
+        env,
+        "propose_training_config",
+        {"dataset_id": ds.id, "target": "y", "target_transform": "none"},
+    )
+    assert named["config"]["target_transform"] == "none"
+    assert "target_transform_auto" not in codes(named)
+    classes = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "c"})
+    assert classes["config"]["target_transform"] == "none"
+    assert "target_transform_auto" not in codes(classes)
+    signed = frame.assign(y=frame["y"] - 40)
+    low = ingest.ingest_batches(
+        env.storage, env.conn, env.project.id, "signed", DatasetType.TRAIN, [signed]
+    )
+    below = call(env, "propose_training_config", {"dataset_id": low.id, "target": "y"})
+    assert below["config"]["target_transform"] == "none"
+
+
+def test_propose_leaves_the_log_to_the_training_only_where_the_folds_mimic_the_test_rows(env):
+    rng = np.random.default_rng(0)
+    n = 600
+    train = pd.DataFrame({"x": rng.normal(size=n), "z": rng.normal(size=n)})
+    train["label"] = 5 + train["x"] + rng.gamma(2.0, 1.0, n)
+    like = pd.DataFrame({"x": rng.normal(size=n), "z": rng.normal(size=n)})
+    far = pd.DataFrame({"x": rng.normal(size=n), "z": rng.normal(10, 1, n)})
+    same = _propose_with_datasets(env, train, [like])
+    assert same["config"]["target_transform"] == "auto"
+    assert "test_shift" not in codes(same)
+    moved = _propose_with_datasets(env, train, [far])
+    assert "test_shift" in codes(moved)
+    assert moved["config"]["target_transform"] == "none"
+    assert "target_transform_auto" not in codes(moved)
 
 
 def test_a_class_is_rare_against_an_even_share_of_the_classes():
@@ -3058,14 +3104,14 @@ def _days_after(first, n=300, step=1):
     return list(pd.Timestamp(first) + pd.to_timedelta(np.arange(n) * step, unit="D"))
 
 
-def test_propose_says_when_the_test_dates_are_all_later_and_changes_nothing(env):
+def test_propose_sets_the_dated_column_as_time_column_when_the_test_dates_are_all_later(env):
     result = _propose_dated_with_test(env, _days_after("2021-06-01"))
     assert "time_test_later" in codes(result)  # translated in both languages
     found = [w["code"] for w in result["warnings"]]
     assert "time_hint" not in found  # said once
     warning = next(w for w in result["warnings"] if w["code"] == "time_test_later")
     assert warning["params"] == {"column": "when"} and "turns the search" in warning["message"]
-    assert result["config"]["time_column"] is None
+    assert result["config"]["time_column"] == "when"
 
 
 @pytest.mark.parametrize(
