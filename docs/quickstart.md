@@ -653,10 +653,23 @@ logarithm is far more accurate for the many small values and for the absolute an
 errors (`mae`, `rmsle`), but the squared error (`rmse`) can be larger than with the values as they
 are. Set "Learning the target" to *As it is* (`target_transform: "none"`) to learn the values
 as they are, which is the choice when RMSE is the score. It also sets *Logarithm* for a skewed
-target of 0 or more when the request names
-`smape` or `rmsle` as the ranking metric, which measure the error relative to the value.
-Otherwise, for a target skewed less, or when the request names another ranking metric (how the
-work is scored), the proposal only suggests it. The ranking metric is not changed.
+target of 0 or more when the request names `smape` or `rmsle` as the ranking metric, which
+measure the error relative to the value. For a target skewed less, with no ranking metric named
+or one in the target's own units, the proposal
+sets "Learning the target" to *Choose automatically*
+(`target_transform: "auto"`), and says so. The training then runs its whole search twice over
+the same validation, with the target as it is and as log(1 + value), each with half of the
+`max_runtime_secs`, and keeps the model whose score in the target's own units is better by 3% or
+more (two runs of the same configuration can differ by that much); otherwise the target stays as it is. The
+trained model holds the choice, and a notice gives both scores. Only the first search is shown
+while the second runs. The target also stays as it is, with a notice, when the data holds dates and
+no time column is given (shuffled folds would not show how the logarithm does on later rows), when
+each search would get under 30 seconds, or when the second search fails. It applies to a
+regression ranked by `rmse`, `mse`, `mae` or `medae` (the default is `rmse`) whose target has no
+value of -1 or less, with no base column, event column or quantile. The proposal does not set it
+when the test rows differ from the training rows (the test shift warning) and no time column is
+set, since shuffled folds would not show how the logarithm does on rows like those. A ranking
+metric named in the request is not changed.
 
 A regression target with no value below 0 (a price, a count) never gets a prediction below 0:
 `predict` and batch prediction raise such a prediction to 0, with or without the logarithm. The
@@ -868,11 +881,12 @@ When the rows are listed in time order but no column says so, add the calculated
 columns), so that the rows to predict do not need it. A proposal that is not told the time column
 leaves such a column out as an id; one that is given it as `time_column` keeps it as an input.
 
-The assistant's proposal does not set it for you, but takes it (`time_column`, a column other than
-the target with a value on every row). When a column of dates exists and a test dataset of the
-project holds it with at least 99% of its dates after the last training date, the proposal says so
-(the rows to predict are later) instead of the general hint about dates, and says that the time
-order turns the search for derived features off.
+The assistant's proposal sets it only when the rows to predict are later: when a column of dates
+exists and a test dataset of the project holds it with at least 99% of its dates after the last
+training date, the proposal sets that column as the time column, says so (the rows to predict are
+later) instead of giving the general hint about dates, and says that the time order turns the
+search for derived features off. Without that evidence the proposal leaves it to you (a column
+other than the target with a value on every row).
 With a group column too ("Keep related rows together by"), each group is ordered by its
 last row and all its rows are in one part, so no group has rows on both sides of a fold, and a
 fold learns only from groups that end no later than the ones it predicts. Rows are not ordered

@@ -420,7 +420,9 @@ for _tool in (
                     "minimum": 30,
                     "maximum": 3600,
                     "default": run_tokens.DEFAULT_RUNTIME_SECS,
-                    "description": "the training time",
+                    "description": "the training time limit in seconds. The default is enough for "
+                    "most files: more time adds little to the score, and a command that runs for "
+                    "more than 5 minutes makes a client pay again for the context its cache lost",
                 },
             },
             ["target"],

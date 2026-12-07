@@ -360,7 +360,7 @@ def _config(record: ModelRecord) -> list[tuple[str, tuple[str, str | None]]]:
             key = f"train.task.{value}"
         elif name == "decision" and value in ("argmax", "balanced", "tuned", "cost"):
             key = f"train.decision.{value}"
-        elif name == "target_transform" and value in ("none", "log1p"):
+        elif name == "target_transform" and value in ("none", "log1p", "auto"):
             key = f"train.transform.{value}"
         elif name in ("stopping_metric", "sort_metric") and isinstance(value, str):
             known = value.lower() == "auto" or value.lower() in engine_metrics.REGISTRY
