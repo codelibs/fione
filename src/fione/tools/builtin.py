@@ -732,7 +732,7 @@ SECS_PER_TEXT_CHAR = 2.8e-5
 # it took with 10 classes (each family within 25 % of that), so the table term counts
 # ``classes / CLASS_COST_FROM`` times, up to ``MAX_CLASS_FACTOR``.
 # A column of lists of numbers (``list``): the run must give the derived features time to judge
-# its list statistics, and the choice of derived features gets FEATURE_SHARE (a tenth) of the run.
+# its list statistics, and the choice of derived features gets FEATURE_SHARE (15 %) of the run.
 # Judging one list column took about 6e-6 seconds per number of it (two columns of about 1,300
 # lists of over 5,000 numbers: neither judged in 300 s, one in 480 s, both in 900 s), so the run
 # needs about ten times that, if the table does not need longer already (short lists, such as an

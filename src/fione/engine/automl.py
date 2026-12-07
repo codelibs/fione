@@ -234,7 +234,7 @@ LATE_SHARE = 0.15  # of the search time is kept for the late families, when any 
 # a boosting family needs minutes for one trial, and a trial cut short by a small share scores
 # worse. Where every family already fits a trial in its share, it changes nothing.
 FIRST_TRIAL_SHARE = 0.5
-FEATURE_SHARE = 0.10  # of the time, at most, goes to choosing derived features
+FEATURE_SHARE = 0.15  # of the time, at most, goes to choosing derived features
 PROSE_SAMPLE_ROWS = 5_000  # rows the prose columns compared by a language model are judged on
 # A short run gets more: the choice needs about this long on a few thousand rows, and without it
 # the most useful candidates run out of time unconfirmed. Never over FEATURE_MAX_SHARE.
