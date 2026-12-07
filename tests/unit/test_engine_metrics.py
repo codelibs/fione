@@ -597,6 +597,15 @@ def test_log1p_skew_is_for_a_skewed_target_the_logarithm_helps():
     assert metrics.log1p_skew(-money) is None  # negative
 
 
+def test_a_milder_skew_is_enough_for_log1p_when_ranked_by_rmsle():
+    mild = np.random.default_rng(0).gamma(10, 10, 5000)  # skewness about 0.6
+    assert 0.5 < pd.Series(mild).skew() < metrics.TARGET_SKEW
+    assert metrics.log1p_skew(mild) is None
+    assert metrics.log1p_skew(mild, metrics.skew_limit("rmsle")) is not None
+    for other in ("auto", "smape", "rmse"):
+        assert metrics.skew_limit(other) == metrics.TARGET_SKEW
+
+
 def test_log1p_skew_spares_a_target_that_is_already_a_logarithm():
     rng = np.random.default_rng(0)
     revenue = np.where(rng.random(5000) < 0.05, rng.lognormal(8, 1.5, 5000), 0.0)

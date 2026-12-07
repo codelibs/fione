@@ -497,6 +497,9 @@ CORRELATIONS = frozenset({"pearson", "spearman"})
 # A non-negative target skewed more than this may be learned better as log1p (see the tip in
 # ``fione.tools.builtin`` for the evidence behind the value).
 TARGET_SKEW = 1.0
+# ... and when the ranking metric is RMSLE, the error the logarithm measures: on every regression
+# set measured with RMSLE that skewed 0.5 or more, the logarithm helped or held.
+RMSLE_TARGET_SKEW = 0.5
 # The logarithm has to cut the skewness at least by half for the advice to log1p to stand: a
 # target that is already a logarithm, or mostly 0, stays as skewed.
 TARGET_SKEW_CUT = 0.5
@@ -512,13 +515,18 @@ BLEND_ON_METRIC = frozenset(
 )
 
 
-def log1p_skew(y: np.ndarray) -> float | None:
-    """The skewness of a target of 0 or more that is skewed above ``TARGET_SKEW`` and that
-    log1p brings down to ``TARGET_SKEW_CUT`` of it or less, else ``None``."""
+def skew_limit(sort_metric: str) -> float:
+    """The skewness above which a target is skewed enough for log1p when ranked by this metric."""
+    return RMSLE_TARGET_SKEW if sort_metric == "rmsle" else TARGET_SKEW
+
+
+def log1p_skew(y: np.ndarray, limit: float = TARGET_SKEW) -> float | None:
+    """The skewness of a target of 0 or more that is skewed above ``limit`` and that log1p
+    brings down to ``TARGET_SKEW_CUT`` of it or less, else ``None``."""
     if len(y) <= 2 or y.min() < 0:
         return None
     skewness = float(skew(y, bias=False))
-    if not skewness > TARGET_SKEW:
+    if not skewness > limit:
         return None
     return skewness if float(skew(np.log1p(y), bias=False)) <= TARGET_SKEW_CUT * skewness else None
 

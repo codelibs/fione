@@ -2944,6 +2944,16 @@ def test_a_relative_metric_on_a_target_that_is_not_skewed_gets_no_scale_notice(m
     assert "skewed_target" not in kinds
 
 
+def test_rmsle_on_a_mildly_skewed_target_learned_as_it_is_says_to_use_log1p_and_smape_does_not():
+    mild = pd.DataFrame({"a": np.random.default_rng(0).normal(size=1_500)})
+    mild["y"] = np.random.default_rng(1).gamma(10, 10, 1_500)  # skewness about 0.6
+    for metric, noticed in (("rmsle", True), ("smape", False)):
+        events = []
+        _fit(mild, events, families=["LightGBM"], target="y", max_models=1, sort_metric=metric)
+        kinds = [e.data.get("kind") for e in events if e.type == "notice"]
+        assert ("skewed_target" in kinds) is noticed
+
+
 def _codes(n=2_000, kind="codes", seed=0):
     """A whole-number target on many rows per value: codes with uneven counts, or counts of
     something (a Poisson), whose counts rise and fall smoothly with the value."""

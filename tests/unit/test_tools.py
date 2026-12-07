@@ -2096,6 +2096,20 @@ def test_propose_learns_a_very_skewed_target_as_log1p_and_says_how_to_undo_it(en
         assert "skewed_target" in codes(kept) and "log1p_metric" not in codes(kept)
 
 
+def test_propose_learns_a_mildly_skewed_target_as_log1p_only_for_rmsle(env):
+    rng = np.random.default_rng(0)
+    frame = pd.DataFrame({"x": rng.normal(size=3000), "y": rng.gamma(10, 10, 3000)})  # skew ~0.6
+    ds = ingest.ingest_batches(
+        env.storage, env.conn, env.project.id, "mild", DatasetType.TRAIN, [frame]
+    )
+    for metric, log1p in (("rmsle", True), ("smape", False), ("rmse", False), (None, False)):
+        args = {"dataset_id": ds.id, "target": "y", **({"sort_metric": metric} if metric else {})}
+        found = call(env, "propose_training_config", args)
+        assert (found["config"]["target_transform"] == "log1p") is log1p
+        assert ("log1p_metric" in codes(found)) is log1p
+        assert "skewed_target" not in codes(found)  # too mild for the hint, except for RMSLE
+
+
 def test_a_class_is_rare_against_an_even_share_of_the_classes():
     share = builtin.rare_class_share
     balanced = pd.Series(np.repeat(np.arange(99), 10))  # 1% each: no class is rare
