@@ -740,7 +740,11 @@ SECS_PER_TEXT_CHAR = 2.8e-5
 SECS_PER_LIST_NUMBER = 6e-5
 CLASS_COST_FROM = 10
 MAX_CLASS_FACTOR = 30  # the 30 measured at 355 classes; more classes are not measured
-MAX_RUNTIME_SECS = 1800
+# The longest run time the proposal sets (2 hours). Of three tables of 600,000 rows or more that
+# need 1 to 1.7 hours, one scored 0.0087 higher (MAP@3) from a run of the time the data needs than
+# from one cut at 30 minutes; the other two did not (0.0001 of R2, none). Four smaller tables moved
+# by at most 0.0003 from a longer run.
+MAX_RUNTIME_SECS = 7200
 MIN_RUNTIME_SECS = 120
 # The proposal warns when the run time it proposes is capped at MAX_RUNTIME_SECS and the data
 # needs more than this many times that: the models are then cut by time and searched little.
@@ -886,7 +890,7 @@ def runtime_need_secs(
 
 
 def _runtime_secs(dataset: Dataset, profile: DatasetProfile | None = None, classes: int = 2) -> int:
-    """The proposed run time: ``runtime_need_secs`` in whole minutes, from 2 to 30 minutes."""
+    """The proposed run time: ``runtime_need_secs`` in whole minutes, from 2 to 120 minutes."""
     minutes = math.ceil(runtime_need_secs(dataset, profile, classes) / 60)
     return min(MAX_RUNTIME_SECS, max(MIN_RUNTIME_SECS, minutes * 60))
 

@@ -1310,7 +1310,7 @@ def test_the_proposed_run_time_and_its_warning_follow_the_classes_of_a_target():
     assert builtin._runtime_secs(dataset, None, 2) == builtin._runtime_secs(dataset, None, 10)
     assert builtin._runtime_secs(dataset, None, 2) == 9 * 60
     assert builtin._runtime_secs(dataset, None, 20) == 18 * 60
-    assert builtin._runtime_secs(dataset, None, 50) == 30 * 60  # 45 minutes, cut at the most
+    assert builtin._runtime_secs(dataset, None, 50) == 45 * 60
     assert builtin.runtime_need_secs(dataset, None, 355) > 1.5 * builtin.MAX_RUNTIME_SECS
 
 
@@ -1373,12 +1373,12 @@ def test_a_short_table_gets_the_time_of_sixty_columns_up_to_a_cap():
 
 
 def test_a_table_of_few_columns_needs_the_time_of_the_least_columns_a_trial_costs(monkeypatch):
-    narrow = SimpleNamespace(n_rows=867_000, n_cols=4)
-    wide = SimpleNamespace(n_rows=867_000, n_cols=200)
-    per_column = 867_000 * builtin.SECS_PER_CELL * builtin.TRIALS_WANTED
+    narrow = SimpleNamespace(n_rows=3_000_000, n_cols=4)
+    wide = SimpleNamespace(n_rows=3_000_000, n_cols=200)
+    per_column = 3_000_000 * builtin.SECS_PER_CELL * builtin.TRIALS_WANTED
     assert runtime_need_secs(narrow) == pytest.approx(per_column * builtin.MIN_EFFECTIVE_COLUMNS)
     assert runtime_need_secs(wide) == pytest.approx(per_column * 199)  # its own columns
-    just = SimpleNamespace(n_rows=867_000, n_cols=builtin.MIN_EFFECTIVE_COLUMNS + 1)
+    just = SimpleNamespace(n_rows=3_000_000, n_cols=builtin.MIN_EFFECTIVE_COLUMNS + 1)
     assert runtime_need_secs(just) == runtime_need_secs(narrow)  # where the two meet
     assert builtin._runtime_secs(narrow) == builtin.MAX_RUNTIME_SECS
     assert runtime_need_secs(narrow) > builtin.MAX_RUNTIME_SECS * builtin.RUNTIME_SHORT_FACTOR
@@ -1389,13 +1389,13 @@ def test_a_table_of_few_columns_needs_the_time_of_the_least_columns_a_trial_cost
     # a short text column does not take the floor away; a long one is taken over it; a table of
     # nothing but text has no columns the floor counts
     short = ColumnProfile("t", "text", 0.0, 9, None, None, None, None, mean_length=6.0)
-    titles = SimpleNamespace(n_rows=867_000, n_cols=4)
+    titles = SimpleNamespace(n_rows=3_000_000, n_cols=4)
     assert runtime_need_secs(titles, SimpleNamespace(columns=[short])) == pytest.approx(
         runtime_need_secs(narrow)
     )
     long = ColumnProfile("t", "text", 0.0, 9, None, None, None, None, mean_length=4_000.0)
     assert runtime_need_secs(titles, SimpleNamespace(columns=[long])) == pytest.approx(
-        867_000 * 4_000 * builtin.SECS_PER_TEXT_CHAR
+        3_000_000 * 4_000 * builtin.SECS_PER_TEXT_CHAR
     )
     ident = ColumnProfile("i", "id", 0.0, 100_000, None, None, None, None)
     with_id = SimpleNamespace(n_rows=100_000, n_cols=3)  # an identifier, the text and the target
