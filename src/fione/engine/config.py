@@ -34,7 +34,7 @@ class DeadlineExceeded(Exception):
 
 _TASKS = ("auto", "classification", "regression")
 _DECISIONS = ("argmax", "balanced", "tuned", "cost")
-_TRANSFORMS = ("none", "log1p")
+_TRANSFORMS = ("none", "log1p", "auto")
 # The metrics that adding the same number to a target and its prediction does not change, so that
 # the scores of the learned difference are the scores of the target (see ``base_column``).
 BASE_METRICS = ("rmse", "mae", "mse", "medae", "pinball")
@@ -124,7 +124,10 @@ class TrainConfig:
     # the second (a false alarm) cost, for decision "cost": the threshold with the lowest cost.
     cost_miss: float | None = None
     cost_false_alarm: float | None = None
-    target_transform: Literal["none", "log1p"] = "none"
+    # "auto": a regression's target is learned as it is or as log(1 + value), whichever a small
+    # reference model predicts better in the target's units over the folds the search uses
+    # (``fione.engine.transform``); the trained model's config holds the one chosen.
+    target_transform: Literal["none", "log1p", "auto"] = "none"
     # A regression whose target stays near a numeric column (a price near the last price): the
     # models learn the target minus this column, which every prediction adds back. The column
     # stays a feature. Ranked by an error in the target's units. None: the target as it is.
@@ -346,7 +349,7 @@ class TrainConfig:
             raise ConfigError("event_column needs a regression: the target is the time")
         if q is not None:
             raise ConfigError("event_column and quantile cannot be used together")
-        if self.target_transform != "none":
+        if self.target_transform == "log1p":
             raise ConfigError("event_column cannot be used with a target_transform")
         for name in ("stopping_metric", "sort_metric"):
             if getattr(self, name).lower() not in ("auto", "concordance"):
@@ -365,7 +368,7 @@ class TrainConfig:
             raise ConfigError("base_column cannot be in ignored_columns: predictions add it back")
         if self.task == "classification":
             raise ConfigError("base_column needs a regression, not a classification")
-        if self.target_transform != "none":
+        if self.target_transform == "log1p":
             raise ConfigError("base_column cannot be used with a target_transform")
         if self.event_column is not None:
             raise ConfigError("base_column cannot be used with an event_column")
