@@ -653,8 +653,9 @@ logarithm is far more accurate for the many small values and for the absolute an
 errors (`mae`, `rmsle`), but the squared error (`rmse`) can be larger than with the values as they
 are. Set "Learning the target" to *As it is* (`target_transform: "none"`) to learn the values
 as they are, which is the choice when RMSE is the score. It also sets *Logarithm* for a skewed
-target of 0 or more when the request names `smape` or `rmsle` as the ranking metric, which
-measure the error relative to the value. For a target skewed less, with no ranking metric named
+target of 0 or more when the request names `smape` or `rmsle` as the ranking metric, which measure
+the error relative to the value: for `smape` from a skewness of 1, for `rmsle` from 0.5.
+For a target skewed less, with no ranking metric named
 or one in the target's own units, the proposal
 sets "Learning the target" to *Choose automatically*
 (`target_transform: "auto"`), and says so. The training then runs its whole search twice over

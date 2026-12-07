@@ -747,7 +747,8 @@ MIN_RUNTIME_SECS = 120
 RUNTIME_SHORT_FACTOR = 1.5
 # Skew above which a target of 0 or more is suggested for target_transform="log1p". On every
 # regression set measured with RMSLE that skewed 0.5 or more, the logarithm helped or held; 1.0
-# keeps the tip off targets that are nearly symmetric.
+# keeps the tip off targets that are nearly symmetric, except when the ranking metric is RMSLE
+# (``metrics.RMSLE_TARGET_SKEW``).
 TARGET_SKEW = metrics.TARGET_SKEW
 # Skew above which the proposal itself sets target_transform="log1p" (a target of 0 or more that
 # the logarithm evens out). On the regression targets measured, every one skewed above 10 lost
@@ -913,12 +914,13 @@ def _stays_near(sample: pd.DataFrame, target: str, columns: list[str]) -> str | 
     return min(near, key=near.get) if near else None
 
 
-def target_skewness(y: pd.Series, task: str) -> float | None:
-    """The skewness of a regression target that ``is_skewed_target``, else None."""
+def target_skewness(y: pd.Series, task: str, sort_metric: str = "auto") -> float | None:
+    """The skewness of a regression target that ``is_skewed_target`` (for this ranking metric),
+    else None."""
     y = y.dropna()
     if task != "regression" or len(y) == 0 or not pd.api.types.is_numeric_dtype(y):
         return None
-    return metrics.log1p_skew(y.to_numpy(dtype=float))
+    return metrics.log1p_skew(y.to_numpy(dtype=float), metrics.skew_limit(sort_metric))
 
 
 def ordered_classes(y: pd.Series, task: str) -> tuple[int, int] | None:
@@ -2695,10 +2697,10 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
                 )
             )
             ignored.append(suspect.column)
-    skewness = target_skewness(found.y, task) if event is None and base is None else None
     # a target_transform named in the call is theirs; a sort_metric says how the user is scored,
     # and of those, smape and rmsle measure the error relative to the value, as the logarithm does
     named = str(args.get("sort_metric", "")).lower()
+    skewness = target_skewness(found.y, task, named) if event is None and base is None else None
     relative = (
         skewness is not None and named in ("smape", "rmsle") and "target_transform" not in args
     )

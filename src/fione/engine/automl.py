@@ -1386,7 +1386,7 @@ class AutoML:
                     f"sort_metric to 'rmsle'{squared}",
                     kind="log_target_metric",
                 )
-        elif (skew := metrics.log1p_skew(y)) is not None:
+        elif (skew := metrics.log1p_skew(y, metrics.skew_limit(sort_metric))) is not None:
             advice = (
                 "if the score you care about is a relative or logarithmic error (such as "
                 "RMSLE), set target_transform to 'log1p' and sort_metric to 'rmsle'"
