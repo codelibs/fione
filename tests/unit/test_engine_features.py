@@ -1280,7 +1280,7 @@ def test_value_frequency_stores_only_repeated_values_up_to_the_cap(monkeypatch):
 
 @pytest.mark.parametrize(
     ("left", "secs"),
-    [(60.0, 18.0), (120.0, 30.0), (180.0, 30.0), (600.0, 60.0), (3600.0, 360.0)],
+    [(60.0, 18.0), (120.0, 30.0), (180.0, 30.0), (600.0, 90.0), (3600.0, 540.0)],
 )
 def test_a_short_run_gives_the_feature_choice_a_minimum_of_time(left, secs):
     assert AutoML._feature_secs(left) == pytest.approx(secs)

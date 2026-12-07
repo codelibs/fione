@@ -242,7 +242,7 @@ AUTO_METRICS = frozenset({"rmse", "mse", "mae", "medae"})
 AUTO_MARGIN = 0.03
 AUTO_MIN_SECS = 30
 AUTO_ROWS = 20_000  # of the rows that are read for dates
-FEATURE_SHARE = 0.10  # of the time, at most, goes to choosing derived features
+FEATURE_SHARE = 0.15  # of the time, at most, goes to choosing derived features
 PROSE_SAMPLE_ROWS = 5_000  # rows the prose columns compared by a language model are judged on
 # A short run gets more: the choice needs about this long on a few thousand rows, and without it
 # the most useful candidates run out of time unconfirmed. Never over FEATURE_MAX_SHARE.
