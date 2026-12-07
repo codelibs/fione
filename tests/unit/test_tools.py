@@ -3110,7 +3110,10 @@ def test_propose_sets_the_dated_column_as_time_column_when_the_test_dates_are_al
     found = [w["code"] for w in result["warnings"]]
     assert "time_hint" not in found  # said once
     warning = next(w for w in result["warnings"] if w["code"] == "time_test_later")
-    assert warning["params"] == {"column": "when"} and "turns the search" in warning["message"]
+    assert (
+        warning["params"] == {"column": "when"}
+        and "later rows after earlier ones" in warning["message"]
+    )
     assert result["config"]["time_column"] == "when"
 
 
@@ -3261,7 +3264,10 @@ def test_propose_says_when_a_number_of_the_test_data_is_above_the_training_ones(
     assert result["config"]["time_column"] is None
     if said:
         warning = next(w for w in result["warnings"] if w["code"] == "time_test_larger")
-        assert warning["params"] == {"column": "step"} and "turns the search" in warning["message"]
+        assert (
+            warning["params"] == {"column": "step"}
+            and "later rows after earlier ones" in warning["message"]
+        )
         given = _propose_with_datasets(env, train, [test], time_column="step")
         assert "time_test_larger" not in codes(given)
 

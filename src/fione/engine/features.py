@@ -66,7 +66,7 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics import log_loss
 
 from fione.data.frames import _spread, is_day_first
-from fione.engine.config import Deadline
+from fione.engine.config import ConfigError, Deadline
 from fione.engine.families import n_threads
 from fione.engine.prep import (
     Prep,
@@ -77,12 +77,15 @@ from fione.engine.prep import (
     is_prose,
     number_list_shape,
 )
-from fione.engine.search import make_folds
+from fione.engine.search import make_folds, make_time_folds
 
 GATE_ROWS = 20_000  # rows the gate samples
 GATE_MIN_ROWS = 4_000  # fewest rows a short gate is cut down to
 GATE_AFFORDED_REPEATS = 40  # fold repeats the time should cover: six judgments and a last check
 GATE_FOLDS = 5
+GATE_MIN_MOMENTS = (
+    20  # different times a time order needs: fewer cut the same parts in every repeat
+)
 GATE_Z = 3.0  # standard errors of the paired fold-wise loss difference a group must clear
 GATE_MIN_GAIN = 0.001  # and this share of the loss
 GATE_SHARE = 0.7  # of the folds must improve
@@ -1653,6 +1656,7 @@ def candidates(
     embedding_columns: tuple[str, ...] = (),
     more: pd.DataFrame | None = None,
     classes: tuple[int, ...] = (),
+    trend: str | None = None,
 ) -> list[Group]:
     """The groups worth judging for these columns, in the order the gate tries them.
     ``ranked`` lists the input columns, the most useful first, to pick the few that pairwise
@@ -1661,7 +1665,11 @@ def candidates(
     shows too few repeats of a value. With ``embedding`` (an ``EmbeddingSpec``), the texts of
     ``embedding_columns`` (two or more, their vectors in the cache) are also compared by what
     that language model reads in them. ``classes`` are those whose rates the encoding of numbers'
-    values gives, for a target of more than two."""
+    values gives, for a target of more than two. ``trend`` is the time column of a run that has
+    one: it and what moves with it (``Prep.trend_carriers``) are left out of the groups that
+    combine numbers or dates, which would bring back the trend that the models do not read."""
+    timed = {trend, *prep.trend_carriers}
+    numeric = [c for c in prep.numeric_columns if c not in timed]
     order = {column: i for i, column in enumerate(ranked)}
     columns = prep.columns
 
@@ -1679,7 +1687,7 @@ def candidates(
     text = [c for c in strings if _structured(X[c])]
     categories = by_rank(c for c in columns if kinds[c] == "category" and c not in durations)
     small = [c for c in categories if X[c].nunique() <= MAX_GROUP_CATEGORIES]
-    numbers = by_rank(prep.numeric_columns)[:MAX_PAIR_COLUMNS]
+    numbers = by_rank(numeric)[:MAX_PAIR_COLUMNS]
     dates = by_rank(c for c in columns if kinds[c] == "datetime")
     # The topics of prose come first: they are worth the most, and the gate may run out of time.
     found: list[Group] = [TextTopics(c) for c in by_rank(text)[:MAX_TEXT_COLUMNS] if is_prose(X[c])]
@@ -1699,8 +1707,9 @@ def candidates(
         found.append(EmbeddingPairs(list(embedding_columns), embedding))
     # Before the texts' own groups, which take long on long texts: the time between two dates is
     # quick to judge and often what the outcome follows.
-    if len(dates) > 1:
-        found.append(DateDifferences(dates[:MAX_PAIR_COLUMNS]))
+    differing = [c for c in dates if c not in timed]
+    if len(differing) > 1:
+        found.append(DateDifferences(differing[:MAX_PAIR_COLUMNS]))
     for column in by_rank(text)[:MAX_TEXT_COLUMNS]:
         found += [TextTokens(column), TextShape(column)]
     # Codes of one length that are nearly unique are frequency encoded and nothing else: their
@@ -1714,10 +1723,10 @@ def candidates(
         found.append(CodeParts(codes[:MAX_CODE_COLUMNS]))
     if categories:
         found.append(CategoryFrequency(categories))
-    found.append(RowCounts(columns, prep.numeric_columns))
-    if len(prep.numeric_columns) >= MIN_STATISTIC_COLUMNS:  # early: the gate may run out of time
-        found.append(RowStatistics(prep.numeric_columns))
-        found.append(RowMean(prep.numeric_columns))
+    found.append(RowCounts(columns, numeric))
+    if len(numeric) >= MIN_STATISTIC_COLUMNS:  # early: the gate may run out of time
+        found.append(RowStatistics(numeric))
+        found.append(RowMean(numeric))
     if dates:
         found.append(DateParts(dates, prep.timed, prep.calendar))
     if small and numbers:
@@ -1734,7 +1743,7 @@ def candidates(
     # rows that repeat together (see ``repeated_blocks``) has a size that the outcome of its rows
     # may set (the games a team played): in training it tells the label, on a new group it
     # says nothing.
-    grouped = repeated_blocks(seen, prep.numeric_columns) is not None
+    grouped = repeated_blocks(seen, numeric) is not None
     entities = (
         []
         if grouped
@@ -1744,6 +1753,7 @@ def candidates(
                 for c in columns
                 if kinds[c] in ("category", "frequency", "numeric")
                 and c not in durations
+                and c not in timed
                 and X[c].nunique() > MAX_GROUP_CATEGORIES
                 and _entity_key(seen[c])
             ),
@@ -1752,15 +1762,15 @@ def candidates(
     )
     if len(entities) > 1:
         found.append(CategoryPairs(entities[:MAX_ENTITY_COLUMNS], "frequencies of repeated pairs"))
-    repeated = [] if grouped else [c for c in by_rank(prep.numeric_columns) if _repeats(X[c])]
+    repeated = [] if grouped else [c for c in by_rank(numeric) if _repeats(X[c])]
     if repeated:
         found.append(ValueFrequency(repeated[:MAX_PAIR_COLUMNS]))
-    encoded = encoding_keys(by_rank(prep.numeric_columns)[:MAX_ENCODED_COLUMNS], seen, more)
+    encoded = encoding_keys(by_rank(numeric)[:MAX_ENCODED_COLUMNS], seen, more)
     if classes:
         encoded = _rated_keys(encoded, len(classes), seen, more)
     if encoded:  # judged apart from the others, on more rows (see ``select_groups``)
         found.append(ValueEncoding(encoded, classes))
-    cluster_columns = by_rank(prep.numeric_columns)[:MAX_CLUSTER_COLUMNS]
+    cluster_columns = by_rank(numeric)[:MAX_CLUSTER_COLUMNS]
     if len(cluster_columns) > 1:
         found.append(ClusterDistances(cluster_columns))
     if pairs:  # other texts (names, codes): after the rest, which it can then only delay
@@ -1812,8 +1822,12 @@ class _Gate:
         all_rows=None,
         all_groups=None,
         extra=None,
+        order=None,
+        trend=None,
     ):
         self.extra = extra  # (rows, targets) the models learn from too, which the rates read
+        self.order = order  # a time code per row: the folds then validate later rows (``folds``)
+        self.trend = trend  # the time column, whose trend the models do not read
         self.X, self.y, self.task, self.seed, self.groups = X, y, task, seed, groups
         self.all_rows = X if all_rows is None else all_rows  # what groups that count rows read
         self.all_groups = all_groups  # the group of each of ``all_rows`` (with ``groups``)
@@ -1852,9 +1866,14 @@ class _Gate:
 
     def folds(self, repeat: int):
         if repeat not in self._folds:
-            self._folds[repeat] = make_folds(
-                self.y, self.task, self.nfolds, self.seed + repeat, self.groups
-            )
+            if self.order is None:
+                self._folds[repeat] = make_folds(
+                    self.y, self.task, self.nfolds, self.seed + repeat, self.groups
+                )
+            else:  # later parts after earlier ones; a repeat cuts the rows into more parts
+                self._folds[repeat] = make_time_folds(
+                    self.order, self.y, self.task, self.nfolds + repeat, self.groups
+                )
         return self._folds[repeat]
 
     def _model(self):
@@ -1940,7 +1959,9 @@ class _Gate:
                 if view is None:
                     if self.out_of_time():
                         raise _OutOfTime
-                    prep = Prep().fit(self.X, [_Fitted(self, g) for g in groups], self.y)
+                    prep = Prep().fit(
+                        self.X, [_Fitted(self, g) for g in groups], self.y, trend=self.trend
+                    )
                     view = prep.tree(self.X)
                     if self.top is not None:  # a wide table: its top columns, every group feature
                         base = len(prep.feature_names) - sum(len(g.names) for g in prep.groups)
@@ -1984,7 +2005,7 @@ class _Gate:
 
     def ranked(self) -> list[str]:
         """Input columns by the gain of one reference fit on all sampled rows."""
-        prep = Prep().fit(self.X)
+        prep = Prep().fit(self.X, trend=self.trend)
         model = self._model().fit(prep.tree(self.X), self.y)
         gain = model.booster_.feature_importance(importance_type="gain")
         by_column = dict.fromkeys(prep.columns, 0.0)
@@ -2039,16 +2060,32 @@ def select_groups(
     embedding=None,
     embedding_columns: tuple[str, ...] = (),
     extra: tuple[pd.DataFrame, np.ndarray] | None = None,
+    order: np.ndarray | None = None,
+    trend: str | None = None,
 ) -> tuple[list[Group], list[Verdict]]:
     """The candidate groups worth keeping, and a verdict for every candidate tried. With
     ``row_groups`` (a group label per row) the gate's folds keep the rows of a group together,
     as the search's do; with ``embedding`` (an ``EmbeddingSpec``) the texts of
     ``embedding_columns`` are compared by a language model too (``EmbeddingPairs``). ``extra``:
     rows and targets the models learn from besides ``X``, never validated: the rates of values,
-    of numbers (``ValueEncoding``) and of texts (``TextValueEncoding``), are read from them too."""
+    of numbers (``ValueEncoding``) and of texts (``TextValueEncoding``), are read from them too.
+    With ``order`` (a whole-number time code per row of ``X``, equal for rows of the same moment)
+    the gate's folds validate later rows after earlier ones, as a run with a time column does,
+    and ``trend`` names that column. The groups that read the target are not offered then: their
+    rates would be read from the rows of the future."""
+
+    if order is not None and len(np.unique(order)) < GATE_MIN_MOMENTS:
+        # a repeat cuts one more part, which only differs from the others with enough moments
+        raise ConfigError(
+            f"the time order has fewer than {GATE_MIN_MOMENTS} different times: the derived "
+            "features cannot be judged on later parts"
+        )
+    ordered = [order]  # the time code of each row of the sample the gate holds
 
     def sampled(X, y, row_groups, size):
         rows = _sample(y, task, seed, size)
+        if ordered[0] is not None:
+            ordered[0] = ordered[0][rows]
         return (
             X.iloc[rows].reset_index(drop=True),
             y[rows],
@@ -2058,10 +2095,15 @@ def select_groups(
     from fione.engine.level_models import judged_early, level_models  # it imports this module
 
     all_rows, all_y, all_groups = X, y, row_groups
-    encodes = row_groups is None and (task == "regression" or int(y.max()) <= 1)
+    encodes = order is None and row_groups is None and (task == "regression" or int(y.max()) <= 1)
     # for a few classes more, the values of numbers get the rate of each class but the commonest
     rated: tuple[int, ...] = ()
-    if row_groups is None and task == "classification" and 1 < y.max() < MAX_RATED_CLASSES:
+    if (
+        order is None
+        and row_groups is None
+        and task == "classification"
+        and 1 < y.max() < MAX_RATED_CLASSES
+    ):
         counts = np.bincount(y.astype(int))
         rated = tuple(c for c in range(len(counts)) if c != counts.argmax())
 
@@ -2079,6 +2121,8 @@ def select_groups(
             all_rows,
             all_groups,
             extra,
+            ordered[0],
+            trend,
         )
         gate.top = narrow[0]
         return gate
@@ -2091,7 +2135,7 @@ def select_groups(
     verdicts: list[Verdict] = []
     pool: list[Group] = []
     try:
-        prep, ranked = Prep().fit(X), gate.ranked()
+        prep, ranked = Prep().fit(X, trend=trend), gate.ranked()
         narrow[0] = gate.top = gate.narrowed(ranked)
         pool = [
             g
@@ -2104,6 +2148,7 @@ def select_groups(
                 embedding_columns,
                 None if extra is None else extra[0],
                 rated,
+                trend,
             )
             if encodes or rated or not g.uses_target
         ]

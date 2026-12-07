@@ -1721,19 +1721,15 @@ class AutoML:
         rating_cuts = 3 <= len(ratings) <= metrics.MAX_ORDINAL_CLASSES and bool(
             (ratings == np.round(ratings)).all()
         )
-        if c.time_column is None and c.quantile is None:
+        if c.quantile is None:
             more = None if extra is None else (X.iloc[own:].reset_index(drop=True), y[own:])
             groups, tried = self._engineer(
-                X_own, y[:own], task, nfolds, deadline, row_groups, X, more
+                X_own, y[:own], task, nfolds, deadline, row_groups, X, more, own_df
             )
-        else:  # the gate judges a feature on shuffled folds (the future) and on squared error
+        else:  # the gate judges a feature on squared error
             groups, tried = [], None
             if c.feature_engineering:
-                self._notice(
-                    "derived features are not tried with a time column"
-                    if c.time_column
-                    else "derived features are not tried with a quantile"
-                )
+                self._notice("derived features are not tried with a quantile")
         try:
             prep = Prep().fit(X, groups, y, trend=c.time_column, deadline=deadline)
         except DeadlineExceeded:  # the search would have no time for a first trial
@@ -2088,7 +2084,7 @@ class AutoML:
         return max(FEATURE_SHARE * left, min(FEATURE_MIN_SECS, FEATURE_MAX_SHARE * left))
 
     def _engineer(
-        self, X, y, task, nfolds, deadline, row_groups=None, rows=None, extra=None
+        self, X, y, task, nfolds, deadline, row_groups=None, rows=None, extra=None, df=None
     ) -> tuple[list, list[dict] | None]:
         """The derived-feature groups to add and the verdict on every candidate (None when
         switched off). The choice gets at most ``FEATURE_SHARE`` of the time, or of a short run
@@ -2114,6 +2110,9 @@ class AutoML:
         if self.should_stop():
             return [], None
         secs = self._feature_secs(deadline.remaining())  # what the vectors took is spent
+        order = None
+        if self.config.time_column is not None:  # the gate validates later rows after earlier ones
+            order = pd.factorize(_time_values(df, self.config.time_column), sort=True)[0]
         try:
             kept, verdicts = select_groups(
                 X,
@@ -2127,6 +2126,8 @@ class AutoML:
                 embedding=self.config.embedding,
                 embedding_columns=compared,
                 extra=extra,
+                order=None if order is None else order.astype(np.int64),
+                trend=self.config.time_column,
             )
         except Exception as e:  # the base features still train
             self.emit(error_notice("features_error", "features", e))
