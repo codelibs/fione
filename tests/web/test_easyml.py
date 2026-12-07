@@ -231,7 +231,7 @@ def test_a_regression_flow(runner_owner):
         (b'{"a": 1}\n{"a": "\xff"}\n', "the JSON is not valid UTF-8"),  # JSON, not a CSV
         (b'{"7": [1, 2], "12": [3]}', "one row with a column per ID"),
         (b"\x1f\x8bbroken", "could not unpack this .gz file"),
-        (gzip.compress(bytes(257) + b"ustar" + bytes(250)), "holds a tar archive"),
+        (gzip.compress(bytes(257) + b"ustar" + bytes(250), mtime=0), "holds a tar archive"),
     ],
 )
 def test_a_bad_csv_is_refused_in_plain_words(owner, content, message):

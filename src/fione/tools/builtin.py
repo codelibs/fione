@@ -2812,6 +2812,26 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
     overrides = {"sort_metric": recommended_metric(found.y, task)}
     if log1p:
         overrides["target_transform"] = "log1p"
+    elif (  # the training learns it both ways and keeps the log where it clearly helps
+        task == "regression"
+        and event is None
+        and base is None
+        and "target_transform" not in args
+        and str(args.get("sort_metric", "auto")).lower() in {"auto", *metrics.ORIGINAL_UNITS}
+        and pd.api.types.is_numeric_dtype(found.y)
+        and found.y.notna().any()
+        and found.y.min() > -1
+    ):
+        overrides["target_transform"] = "auto"
+        warnings.append(
+            _warning(
+                "target_transform_auto",
+                "target_transform is 'auto': training runs its search twice, with the target as it "
+                "is and as log(1 + value), each with half of the time, and keeps the model that "
+                "scores clearly better in the target's own units (a gain of 3% or more). To "
+                "learn the values as they are, set target_transform to 'none'",
+            )
+        )
     if event is not None:
         overrides["event_column"] = event
     if base is not None:  # the difference is ranked by an error in the target's units
@@ -3046,14 +3066,15 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
         raw = ingest.read_dataset(ctx.storage, dataset, [date[0]])[date[0]]
         first = None if pd.api.types.is_datetime64_any_dtype(raw) else is_day_first(raw)
         if test_dates_later(ctx.storage, ctx.conn, dataset, date[0], date[1].max(), first, rows):
+            overrides["time_column"] = date[0]
             warnings.append(
                 _warning(
                     "time_test_later",
                     f"the dates in column '{column}' of the test data are all later than those of "
                     "the training rows, so the rows to predict follow the ones the model learns "
-                    "from: time_column set to it validates later rows after earlier ones, so the "
-                    "score is not too good; it turns the search for derived features off. Leave "
-                    "time_column empty to validate on shuffled rows",
+                    "from: it is proposed as time_column, which validates later rows after "
+                    "earlier ones, so the score is not too good; it turns the search for derived "
+                    "features off. Leave time_column empty to validate on shuffled rows",
                     column=column,
                 )
             )
@@ -3093,7 +3114,7 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
         )
     # dates are left to the time checks, and a group column of other values in the test data to
     # its own warning
-    elsewhere = {time_arg, time_index.name if time_index else None}
+    elsewhere = {time_arg, time_index.name if time_index else None, overrides.get("time_column")}
     if any(
         w["code"]
         in ("group_column_for_test", "group_column_new_values", "group_column_dates_for_test")
@@ -3106,6 +3127,14 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
     )
     group = overrides.get("cv_group_column") if new_groups else None
     shift = shift_from_training(ctx.storage, ctx.conn, dataset, profile, kept, group)
+    if (  # shuffled folds would not show how a log does on rows that differ from the training rows
+        overrides.get("target_transform") == "auto"
+        and "time_column" not in overrides
+        and shift is not None
+        and shift[0] >= SHIFT_AUC
+    ):
+        overrides["target_transform"] = "none"
+        warnings = [w for w in warnings if w["code"] != "target_transform_auto"]
     if warning := _shift_warning(shift):
         warnings.append(warning)
         # unless a time column is set or offered already
@@ -4315,7 +4344,7 @@ for _tool in (
                 "decision": {"type": "string", "enum": ["argmax", "balanced", "tuned", "cost"]},
                 "cost_miss": {"type": "number"},
                 "cost_false_alarm": {"type": "number"},
-                "target_transform": {"type": "string", "enum": ["none", "log1p"]},
+                "target_transform": {"type": "string", "enum": ["none", "log1p", "auto"]},
                 "sort_metric": {"type": "string"},
                 "group_column": _COLUMN,
                 "event_column": _COLUMN,

@@ -234,6 +234,14 @@ LATE_SHARE = 0.15  # of the search time is kept for the late families, when any 
 # a boosting family needs minutes for one trial, and a trial cut short by a small share scores
 # worse. Where every family already fits a trial in its share, it changes nothing.
 FIRST_TRIAL_SHARE = 0.5
+# target_transform "auto": the metrics that rank the two searches (errors in the target's own
+# units, lower is better), the least gain of the second search that is taken (two runs of the same
+# configuration can differ by that much), and the least time, in seconds, that each of the two
+# searches gets.
+AUTO_METRICS = frozenset({"rmse", "mse", "mae", "medae"})
+AUTO_MARGIN = 0.03
+AUTO_MIN_SECS = 30
+AUTO_ROWS = 20_000  # of the rows that are read for dates
 FEATURE_SHARE = 0.15  # of the time, at most, goes to choosing derived features
 PROSE_SAMPLE_ROWS = 5_000  # rows the prose columns compared by a language model are judged on
 # A short run gets more: the choice needs about this long on a few thousand rows, and without it
@@ -450,6 +458,7 @@ class AutoML:
         self.config = config.validate()
         self.emit = emit
         self.should_stop = should_stop
+        self._families_arg = families
         known = [*FAMILY_ORDER, *LATE_ORDER, *OPT_IN_ORDER]
         unknown = sorted(set(families or ()) - set(known))
         if unknown or families == []:
@@ -1391,6 +1400,122 @@ class AutoML:
         self._event("notice", message=message, **data)
 
     def fit(self, df: pd.DataFrame, extra: pd.DataFrame | None = None) -> TrainedModel:
+        """Train on ``df``, which holds the target column and the features (see ``_fit_once``).
+        With ``target_transform="auto"`` the whole search runs twice, with the target as it is and
+        as log(1 + value), each with half of the time, and the model with the clearly better
+        score in the target's own units is kept."""
+        c = self.config
+        ranked = self._auto_score(df) if c.target_transform == "auto" else None
+        if ranked is None:
+            if c.target_transform == "auto":
+                self.config = dataclasses.replace(c, target_transform="none")
+            return self._fit_once(df, extra)
+        half = c.max_runtime_secs // 2
+        if half < AUTO_MIN_SECS:
+            self.config = dataclasses.replace(c, target_transform="none")
+            self._notice(
+                "target_transform auto: none, as there is too little time to try both ways",
+                kind="target_transform",
+                chosen="none",
+            )
+            return self._fit_once(df, extra)
+        dated = self._dated_columns(df)
+        if dated:
+            self.config = dataclasses.replace(c, target_transform="none")
+            self._notice(
+                f"target_transform auto: none, as '{dated[0]}' holds dates and no time_column is "
+                "given: shuffled folds would not show how the logarithm does on later rows",
+                kind="target_transform",
+                chosen="none",
+            )
+            return self._fit_once(df, extra)
+
+        def run(transform: str, emit: EventSink) -> TrainedModel:
+            config = dataclasses.replace(c, target_transform=transform, max_runtime_secs=half)
+            return AutoML(config, emit, self.should_stop, self._families_arg).fit(df, extra)
+
+        start = time.monotonic()
+
+        def delivered(model: TrainedModel, second: bool = False) -> TrainedModel:
+            model.config = dataclasses.replace(model.config, max_runtime_secs=c.max_runtime_secs)
+            if second:  # the events end with the model that is delivered
+                self._event(
+                    "finished",
+                    stop_reason=model.stop_reason,
+                    elapsed=time.monotonic() - start,
+                    leaderboard_top=model.leaderboard.head(3).to_dict("records"),
+                    metrics=model.metrics,
+                )
+            return model
+
+        first = run("none", self.emit)
+        if first.stop_reason == "cancelled" or self.should_stop():
+            return delivered(first)
+        self._notice(
+            f"target_transform auto: now learning log(1 + {c.target}), to keep it if it scores "
+            "clearly better",
+            kind="target_transform_try",
+        )
+        try:
+            second = run("log1p", _ignore)
+        except Exception as e:  # the first search's model stands
+            self._notice(
+                "target_transform auto: none, as learning the logarithm failed "
+                f"({type(e).__name__}: {str(e)[:200]})",
+                kind="target_transform_error",
+                chosen="none",
+            )
+            return delivered(first)
+        better = second.metrics[ranked] < first.metrics[ranked] * (1 - AUTO_MARGIN)
+        chosen = second if better and second.stop_reason != "cancelled" else first
+        name = "log1p" if chosen is second else "none"
+        scores = {"none": first.metrics[ranked], "log1p": second.metrics[ranked]}
+        self._notice(
+            f"target_transform auto: {name} ({ranked} {scores['none']:.4g} as it is, "
+            f"{scores['log1p']:.4g} as log(1 + value))"
+            + ("" if name == "log1p" else f"; a gain under {AUTO_MARGIN:.0%} is not taken"),
+            kind="target_transform",
+            chosen=name,
+            scores=scores,
+        )
+        return delivered(chosen, second=chosen is second)
+
+    def _dated_columns(self, df: pd.DataFrame) -> list[str]:
+        """The date columns of ``df`` when no time_column is given (see ``_date_columns``), read
+        from a sample of its rows."""
+        c = self.config
+        if c.time_column is not None:
+            return []
+        rows = df.sample(min(len(df), AUTO_ROWS), random_state=c.seed)
+        features = rows.drop(columns=[c.target, *c.ignored_columns])
+        target = pd.to_numeric(rows[c.target], errors="coerce").fillna(0.0).to_numpy()
+        try:
+            prep = Prep().fit(features, [], target)
+        except Exception:  # the search reports what is wrong with the data
+            return []
+        return _date_columns(prep, c.cv_group_column)
+
+    def _auto_score(self, df: pd.DataFrame) -> str | None:
+        """The metric that ranks the two searches of ``target_transform="auto"``, or None where
+        the target cannot be learned as a log or the score cannot say which is better: not a
+        regression, with an event column, a base column or a quantile, a score that is not an
+        error to lower in the target's own units, a value of -1 or less."""
+        c = self.config
+        if c.event_column or c.base_column or c.quantile is not None or c.target not in df.columns:
+            return None
+        target = df[c.target]
+        if (infer_task(target) if c.task == "auto" else c.task) != "regression":
+            return None
+        try:
+            name = metrics.resolve(c.sort_metric, "regression", "sort_metric")
+        except ConfigError:  # the search says what is wrong
+            return None
+        values = pd.to_numeric(target, errors="coerce").dropna()
+        if name not in AUTO_METRICS or values.empty or values.min() <= -1:
+            return None
+        return name
+
+    def _fit_once(self, df: pd.DataFrame, extra: pd.DataFrame | None = None) -> TrainedModel:
         """Train on ``df``, which holds the target column and the features.
 
         ``extra``: more rows of the same kind (the target and the input columns), which are only
@@ -1620,11 +1745,7 @@ class AutoML:
         )
         dates: list[str] = []
         if c.time_column is None:
-            dates = [column for column in prep.columns if prep.kind_of(column) == "datetime"]
-            # whole numbers that are dates (20141021, 14102100) or Unix times order the rows too
-            dates += [column for column in prep.columns if column in prep.integer_dates]
-            # a date that is the group column already holds out whole dates
-            dates = [column for column in dates if column != c.cv_group_column]
+            dates = _date_columns(prep, c.cv_group_column)
             if dates:
                 self._notice(
                     f"{', '.join(repr(d) for d in dates[:3])} holds dates, and no time_column is "
@@ -2699,6 +2820,15 @@ def _refit(
         return None, "cancelled" if clock.should_stop() else "time"
     except Exception as e:
         return None, e
+
+
+def _date_columns(prep: Prep, group_column: str | None) -> list[str]:
+    """The columns that hold dates and so may order the rows in time: dates, whole numbers that
+    are dates (20141021, 14102100) and Unix times, but not a group column, which already holds
+    out whole dates."""
+    dates = [column for column in prep.columns if prep.kind_of(column) == "datetime"]
+    dates += [column for column in prep.columns if column in prep.integer_dates]
+    return [column for column in dates if column != group_column]
 
 
 def _time_numbers(times: pd.Series, column: str) -> np.ndarray:

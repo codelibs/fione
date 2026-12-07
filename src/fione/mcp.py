@@ -219,6 +219,13 @@ def _writes(request: Request) -> bool:
     return request.state.mcp_writes
 
 
+# Claude Code defers the schemas of MCP tools and spends a turn on a search before the first call;
+# a tool whose listing carries this flag is loaded up front. Only the tool that does the whole job
+# in two calls has it: the others are found by the search when they are needed.
+_LOAD_UP_FRONT = frozenset({"train_and_predict"})
+_LOADED_UP_FRONT = {"anthropic/alwaysLoad": True}
+
+
 def _tools(writes: bool) -> list[dict]:
     listing = [
         {
@@ -236,6 +243,7 @@ def _tools(writes: bool) -> list[dict]:
                 "description": tool.description,
                 "inputSchema": tool.parameters,
                 "annotations": _ANNOTATIONS if tool.read_only else _ACTION_ANNOTATIONS,
+                **({"_meta": _LOADED_UP_FRONT} if tool.name in _LOAD_UP_FRONT else {}),
             }
             for tool in list_actions()
         ]
