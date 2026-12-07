@@ -7,7 +7,7 @@ from sklearn.tree import DecisionTreeClassifier
 
 from fione.engine import features, level_models
 from fione.engine.automl import AutoML
-from fione.engine.config import Deadline, TrainConfig
+from fione.engine.config import ConfigError, Deadline, TrainConfig
 from fione.engine.features import (
     CategoryFrequency,
     CategoryPairs,
@@ -2752,3 +2752,142 @@ def test_honest_counts_of_values_past_the_cut_are_those_of_a_plain_refit(monkeyp
     fresh = ValueFrequency(["price"])
     fresh._fit(X.iloc[np.flatnonzero(~np.isin(entity, [3, 4, 5]))])
     assert np.allclose(gate.honest(group, 0, 0, valid), fresh._compute(X)[group.names])
+
+
+def _sparse_rows(n=1200, width=40):
+    rng = np.random.default_rng(0)
+    X = pd.DataFrame(
+        rng.exponential(1000, (n, width)) * (rng.random((n, width)) < 0.2),
+        columns=[f"n{i}" for i in range(width)],
+    )
+    X = X * np.exp(rng.normal(size=n))[:, None]
+    return X, np.log1p(X.where(X > 0)).mean(axis=1).fillna(0).to_numpy()
+
+
+def test_the_gate_judges_on_later_parts_when_the_rows_have_a_time_order(monkeypatch):
+    X, y = _sparse_rows()
+    seen = []
+    folds = features._Gate.folds
+
+    def watched(self, repeat):
+        found = folds(self, repeat)
+        seen.extend(found)
+        return found
+
+    monkeypatch.setattr(features._Gate, "folds", watched)
+    monkeypatch.setattr(features, "make_folds", lambda *a, **k: pytest.fail("shuffled folds"))
+    kept, _ = select_groups(
+        X, y, "regression", 5, 0, Deadline(120), order=np.arange(len(X), dtype=np.int64)
+    )
+    assert "statistics of numbers per row" in {g.label for g in kept}
+    assert seen and all(train.max() < valid.min() for train, valid in seen)
+
+
+def test_the_gate_does_not_offer_what_reads_the_target_with_a_time_order():
+    rng = np.random.default_rng(0)
+    n = 1500
+    X = pd.DataFrame({"key": rng.integers(0, 60, n).astype(float), "noise": rng.normal(size=n)})
+    y = (X["key"] % 3 == 0).astype(int).to_numpy()
+    order = np.arange(n, dtype=np.int64)
+    _, shuffled = select_groups(X, y, "classification", 5, 0, Deadline(120))
+    _, ordered = select_groups(X, y, "classification", 5, 0, Deadline(120), order=order)
+    named = {g.label for g in features.candidates(Prep().fit(X), X, []) if g.uses_target}
+    assert named and named & {v.group for v in shuffled}
+    assert not named & {v.group for v in ordered}
+
+
+def test_a_run_with_a_time_column_judges_derived_features_on_later_parts(monkeypatch):
+    from fione.engine import automl
+    from fione.engine.automl import AutoML
+    from fione.engine.config import TrainConfig
+
+    seen = {}
+    real = automl.select_groups
+
+    def watched(*args, **kwargs):
+        seen.update(kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(automl, "select_groups", watched)
+    rng = np.random.default_rng(0)
+    n = 1500
+    frame = pd.DataFrame(
+        {
+            "when": pd.date_range("2020-01-01", periods=n, freq="h"),
+            "a": rng.normal(size=n),
+            "b": rng.normal(size=n),
+        }
+    )
+    frame["y"] = frame["a"] + rng.normal(0, 0.1, n)
+    events = []
+    config = TrainConfig(
+        target="y", time_column="when", max_runtime_secs=60, max_models=1, nfolds=3
+    )
+    AutoML(config, events.append).fit(frame)
+    assert seen["trend"] == "when" and list(seen["order"]) == sorted(seen["order"])
+    messages = [e.data["message"] for e in events if e.type == "notice"]
+    assert not any("not tried with a time column" in m for m in messages)
+    assert any(m.startswith("derived features:") for m in messages)
+
+
+def test_the_groups_that_combine_numbers_leave_out_the_time_column_and_what_moves_with_it():
+    rng = np.random.default_rng(0)
+    n = 600
+    X = pd.DataFrame(
+        {
+            "tick": np.arange(n, dtype=float),
+            "tick2": np.arange(n, dtype=float) * 2 + 5,
+            **{f"n{i}": rng.normal(size=n) for i in range(12)},
+        }
+    )
+    prep = Prep().fit(X, trend="tick")
+    groups = features.candidates(prep, X, [], trend="tick")
+    combined = [
+        g
+        for g in groups
+        if isinstance(g, NumberPairs | RowStatistics | RowMean | features.ClusterDistances)
+    ]
+    assert combined and all("tick" not in g.columns for g in combined)
+    assert all("tick2" not in g.columns for g in combined)
+    plain = features.candidates(Prep().fit(X), X, [])
+    assert any("tick" in g.columns for g in plain if isinstance(g, NumberPairs | RowStatistics))
+
+
+def test_the_gate_adopts_nothing_for_noise_with_a_time_order():
+    rng = np.random.default_rng(1)
+    n = 2000
+    X = pd.DataFrame({f"n{i}": rng.normal(size=n) for i in range(12)})
+    y = rng.normal(size=n)
+    order = np.arange(n, dtype=np.int64)
+    kept, verdicts = select_groups(X, y, "regression", 5, 0, Deadline(120), order=order)
+    assert not kept and not any(v.adopted for v in verdicts)
+
+
+def test_a_time_order_of_few_moments_is_refused_since_every_repeat_cuts_the_same_parts():
+    rng = np.random.default_rng(2)
+    n = 1500
+    X = pd.DataFrame({f"n{i}": rng.normal(size=n) for i in range(12)})
+    y = rng.normal(size=n)
+    order = (np.arange(n) >= n // 2).astype(np.int64)  # two moments: one fold, repeated
+    with pytest.raises(ConfigError, match="different times"):
+        select_groups(X, y, "regression", 5, 0, Deadline(120), order=order)
+
+
+def test_a_gate_that_cannot_cut_later_parts_leaves_the_run_with_the_base_features(monkeypatch):
+    from fione.engine import automl
+    from fione.engine.automl import AutoML
+    from fione.engine.config import TrainConfig
+
+    def refused(*args, **kwargs):
+        raise ConfigError("too few later parts")
+
+    monkeypatch.setattr(automl, "select_groups", refused)
+    rng = np.random.default_rng(0)
+    n = 800
+    frame = pd.DataFrame({"t": np.arange(n), "a": rng.normal(size=n)})
+    frame["y"] = frame["a"] + rng.normal(0, 0.1, n)
+    events = []
+    config = TrainConfig(target="y", time_column="t", max_runtime_secs=60, max_models=1, nfolds=3)
+    model = AutoML(config, events.append).fit(frame)
+    assert model is not None
+    assert any(e.data.get("kind") == "features_error" for e in events if e.type == "notice")

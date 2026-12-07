@@ -885,8 +885,8 @@ leaves such a column out as an id; one that is given it as `time_column` keeps i
 The assistant's proposal sets it only when the rows to predict are later: when a column of dates
 exists and a test dataset of the project holds it with at least 99% of its dates after the last
 training date, the proposal sets that column as the time column, says so (the rows to predict are
-later) instead of giving the general hint about dates, and says that the time order turns the
-search for derived features off. Without that evidence the proposal leaves it to you (a column
+later) instead of giving the general hint about dates, and says that the time order validates later rows
+after earlier ones. Without that evidence the proposal leaves it to you (a column
 other than the target with a value on every row).
 With a group column too ("Keep related rows together by"), each group is ordered by its
 last row and all its rows are in one part, so no group has rows on both sides of a fold, and a
@@ -922,8 +922,7 @@ time" instead of leaving it out as an ID, unless the classes could not all be va
 order. When values repeat, it only warns and sets nothing. It also only warns about a column of
 dates (20 or more different dates over 30 days to 50 years, or 2 or more dates each on at least
 1% of the rows, such as the week of each row; no missing value, in 300 rows or more, not a birth
-date) when it proposes no time column, since the date may order the rows in time. A time column turns the search for
-derived features off, so a run with the proposed column does not try them.
+date) when it proposes no time column, since the date may order the rows in time. With a time column the derived features are judged on later parts (see Derived features).
 When that column of dates sits next to a key of one or two columns (of 2 to 5,000 values, not a part of the
 calendar) such that each combination has one row per date on all but 1% of the rows, with 20 rows or
 more for each series on average, at least 5 series and series that cover at least half of the dates
@@ -953,8 +952,7 @@ time" instead of leaving it out as an ID, unless the classes could not all be va
 order. When values repeat, it only warns and sets nothing. It also only warns about a column of
 dates (20 or more different dates over 30 days to 50 years, or 2 or more dates each on at least
 1% of the rows, such as the week of each row; no missing value, in 300 rows or more, not a birth
-date) when it proposes no time column, since the date may order the rows in time. A time column turns the search for
-derived features off, so a run with the proposed column does not try them.
+date) when it proposes no time column, since the date may order the rows in time. With a time column the derived features are judged on later parts (see Derived features).
 With a time column, the model does not read what only grows with time: a time column that is a
 plain number (a day counter) is left out of the inputs, and a date time column loses its year and
 its seconds since 1970, while its month, day, day of the week, day of the year and week stay (and the hour, when it has one).
@@ -1109,7 +1107,13 @@ out-of-fold predictions and the leaderboard count the rows of the main dataset a
 ## Derived features
 
 Fione builds *derived features*, most of which never read the target, and chooses among them by
-validation (the "Add derived features" option, `feature_engineering` in the API, on by default):
+validation (the "Add derived features" option, `feature_engineering` in the API, on by default).
+With a time column the choice validates later rows after earlier ones (the part count of the
+search, not its `time_window`), with the time column's trend left out of the models. The groups
+that read the target (the rates of values of a column, of numbers and of texts, and the models per
+value) are not tried then, since they would read the rates from rows of the future; the groups
+that combine numbers or dates leave out the time column and what moves with it. With fewer than 20
+different times the choice is not made, and a notice says so. The groups are:
 
 - text columns: the common words (letter runs, so `C85` gives `c`) as 0/1 flags, plus length,
   word count, share of digits and capitals and the first number; for running text (a median

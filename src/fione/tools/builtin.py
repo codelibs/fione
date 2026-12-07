@@ -3077,8 +3077,8 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
                     f"the dates in column '{column}' of the test data are all later than those of "
                     "the training rows, so the rows to predict follow the ones the model learns "
                     "from: it is proposed as time_column, which validates later rows after "
-                    "earlier ones, so the score is not too good; it turns the search for derived "
-                    "features off. Leave time_column empty to validate on shuffled rows",
+                    "earlier ones, so the score is not too good. Leave time_column empty to "
+                    "validate on shuffled rows",
                     column=column,
                 )
             )
@@ -3088,8 +3088,7 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
                     "time_hint",
                     f"column '{column}' holds dates, so it may order the rows in time. If you will "
                     "predict later dates, time_column set to it validates later rows after earlier "
-                    "ones, so the score is not too good; it turns the search for derived features "
-                    "off",
+                    "ones, so the score is not too good",
                     column=column,
                 )
             )
@@ -3159,9 +3158,8 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
                             "than those of the training rows. If it counts time (the hour or the "
                             "step of each row, say), the rows to predict follow the ones the "
                             "model learns from: time_column set to it validates later rows after "
-                            "earlier ones, so the score is not too good; it turns the search for "
-                            "derived features off. If it does not count time, leave time_column "
-                            "empty",
+                            "earlier ones, so the score is not too good. If it does not count "
+                            "time, leave time_column empty",
                             column=column,
                         )
                     )
