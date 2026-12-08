@@ -26,7 +26,7 @@ from fione.projects import service as projects
 from fione.projects.ingest import IngestError, export_csv, ingest_error_message
 from fione.projects.service import DatasetType
 from fione.switches import mcp_switches
-from fione.tools.builtin import EMPTY_TEST_MIN_ROWS, _empty_columns
+from fione.tools.builtin import EMPTY_TEST_MIN_ROWS, SHIFT_ADVICE, _empty_columns
 from fione.tools.registry import ToolContext, ToolError, call_tool, clean_text
 
 router = APIRouter(prefix="/runs", tags=["runs"])
@@ -34,7 +34,6 @@ router = APIRouter(prefix="/runs", tags=["runs"])
 MAX_ID_COLUMNS = 10
 # The notices of a batch prediction that name only columns and numbers; others may quote values.
 KNOWN_NOTICES = ("columns_emptier", "inputs_outside")
-_SHIFT_CODES = ("test_shift", "test_shift_without", "test_shift_without_more")
 _SHOWN_COLUMNS = 40
 _SHOWN_WARNINGS = 10
 _WARNING_CHARS = 400
@@ -122,23 +121,18 @@ def _start(ctx: ToolContext, run, train, test) -> None:
         ctx,
         actions=True,
     )
-    time_column = config.get("time_column")
-    warnings = [
-        w
-        for w in proposal.get("warnings", [])
-        # later rows are validated after earlier ones: the rows to predict being unlike the
-        # training rows is what that validation tests, and no column needs to go for it
-        if not (time_column and w["code"] in _SHIFT_CODES)
-    ]
     report = {
         "notes": notes,
-        "time_column": time_column,
+        "time_column": config.get("time_column"),
         "max_runtime_secs": runtime,
         "predict_dataset_id": test.id,
         "id_columns": ids[:MAX_ID_COLUMNS],
         "used": [n for n in inputs if n not in ignored],
         "left_out": left_out,
-        "warnings": [w["message"] for w in warnings],
+        # the client is not asked to run again with columns left out: that is its choice to make
+        "warnings": [
+            w["message"].replace(f" {SHIFT_ADVICE}", "") for w in proposal.get("warnings", [])
+        ],
     }
     run_tokens.started(ctx.conn, run.id, job["job_id"], report)
 

@@ -406,11 +406,18 @@ def test_columns_that_do_not_exist_are_noted_and_the_run_goes_on(writes):  # noq
     assert "note: ignored_columns 'nope'" in said and "note: id_columns 'nope2'" in said
 
 
-def test_a_time_ordered_run_says_so_and_does_not_ask_to_leave_columns_out(writes):  # noqa: F811
+def test_a_time_ordered_run_says_how_it_was_validated(writes):  # noqa: F811
     client, user = writes
     train, test = frames()
     train["t"] = np.arange(len(train), dtype=float)
     test["t"] = 1000.0 + np.arange(len(test), dtype=float)
     said = run_to_summary(client, user, SPEC | {"time_column": "t"}, train, test)
     assert "validation: later rows after earlier ones (time column 't')" in said
+
+
+def test_a_shift_between_the_files_is_told_without_asking_to_leave_columns_out(writes):  # noqa: F811
+    client, user = writes
+    train, test = frames()
+    said = run_to_summary(client, user, SPEC, train, test.assign(a=test["a"] + 20.0))
+    assert "can be told from the training rows" in said
     assert "leave out one that differs" not in said
