@@ -26,7 +26,7 @@ from fione.projects import service as projects
 from fione.projects.ingest import IngestError, export_csv, ingest_error_message
 from fione.projects.service import DatasetType
 from fione.switches import mcp_switches
-from fione.tools.builtin import EMPTY_TEST_MIN_ROWS, _empty_columns
+from fione.tools.builtin import EMPTY_TEST_MIN_ROWS, SHIFT_ADVICE, _empty_columns
 from fione.tools.registry import ToolContext, ToolError, call_tool, clean_text
 
 router = APIRouter(prefix="/runs", tags=["runs"])
@@ -69,11 +69,20 @@ def _start(ctx: ToolContext, run, train, test) -> None:
     spec = run.spec
     asked = {k: spec[k] for k in ("sort_metric", "time_column") if k in spec}
     runtime = spec.get("max_runtime_secs", run_tokens.DEFAULT_RUNTIME_SECS)
-    proposal = call_tool(
-        "propose_training_config",
-        {"dataset_id": train.id, "target": spec["target"], "max_runtime_secs": runtime, **asked},
-        ctx,
-    )
+    notes: list[str] = []
+    args = {"dataset_id": train.id, "target": spec["target"], "max_runtime_secs": runtime}
+    try:
+        proposal = call_tool("propose_training_config", {**args, **asked}, ctx)
+    except ToolError as e:
+        if "time_column" not in asked:
+            raise
+        # a time column that cannot order the rows is the client's slip: the run goes on with
+        # the one the proposal finds, and says so
+        asked.pop("time_column")
+        proposal = call_tool("propose_training_config", {**args, **asked}, ctx)
+        notes.append(
+            f"time_column '{clean_text(spec['time_column'])}' was not used: {clean_text(e, 200)}"
+        )
     config = dict(proposal["config"])
     config["max_runtime_secs"] = runtime
     suggested = proposal["ignored_suggestions"]
@@ -87,20 +96,28 @@ def _start(ctx: ToolContext, run, train, test) -> None:
         empty = {}
     own = {n: "not in the file to predict" for n in inputs if n not in held}
     own |= {n: "empty in the test data" for n, is_empty in empty.items() if is_empty}
-    for name in spec.get("ignored_columns", []):
-        own[name] = "asked for"
+    asked_out = spec.get("ignored_columns", [])
+    columns = {name for name, _ in train.schema}
+    if missing := [n for n in asked_out if n not in columns]:
+        notes.append(f"ignored_columns {_quoted(missing)} are not in the training file")
+    if config["target"] in asked_out:
+        notes.append("ignored_columns names the target, which is learned and not left out")
+    for name in asked_out:
+        if name in inputs:
+            own[name] = "asked for"
     for name, reason in own.items():
         if name not in ignored:
             ignored.append(name)
         left_out.setdefault(name, reason)
     config["ignored_columns"] = ignored
     ids = spec.get("id_columns")
+    if ids is not None and (unknown := [n for n in ids if n not in held]):
+        notes.append(f"id_columns {_quoted(unknown)} are not in the file to predict")
+        ids = [n for n in ids if n in held] or None  # none of them: the ids Fione finds
     if ids is None:
         named = [s["column"] for s in suggested if s["code"] == "id"]
         ids = [n for n in held if n not in inputs and n != config["target"]]
         ids += [n for n in held if n in named and n not in ids]
-    elif unknown := [n for n in ids if n not in held]:
-        raise ToolError(f"id_columns are not in the file to predict: {unknown}")
     job = call_tool(
         "start_training",
         {"project_id": run.project_id, "dataset_id": train.id, "config": config},
@@ -108,12 +125,15 @@ def _start(ctx: ToolContext, run, train, test) -> None:
         actions=True,
     )
     report = {
+        "notes": notes,
+        "time_column": config.get("time_column"),
         "max_runtime_secs": runtime,
         "predict_dataset_id": test.id,
         "id_columns": ids[:MAX_ID_COLUMNS],
         "used": [n for n in inputs if n not in ignored],
         "left_out": left_out,
-        "warnings": [w["message"] for w in proposal.get("warnings", [])],
+        # the client is not asked to run again with columns left out: that is its choice to make
+        "warnings": [_without_advice(w["message"]) for w in proposal.get("warnings", [])],
     }
     run_tokens.started(ctx.conn, run.id, job["job_id"], report)
 
@@ -204,6 +224,15 @@ def _named(names: list[str]) -> str:
     return f"{shown} and {more} more" if more > 0 else shown
 
 
+def _without_advice(message: str) -> str:
+    """``message`` without the shift warning's advice to leave a column out."""
+    return message.replace(f" {SHIFT_ADVICE}. ", " ").replace(f" {SHIFT_ADVICE}", "")
+
+
+def _quoted(names: list[str]) -> str:
+    return ", ".join(f"'{clean_text(n)}'" for n in names[:_SHOWN_COLUMNS])
+
+
 def _summary(conn, run, training, prediction) -> str:
     result, report = training.result, run.report
     dataset = projects.get_dataset(conn, prediction.result["dataset_id"])
@@ -225,6 +254,12 @@ def _summary(conn, run, training, prediction) -> str:
     if report["left_out"]:
         left = [f"{clean_text(n)} ({r})" for n, r in report["left_out"].items()]
         lines.append("left out: " + "; ".join(left[:_SHOWN_COLUMNS]))
+    if report.get("time_column"):
+        lines.append(
+            "validation: later rows after earlier ones "
+            f"(time column '{clean_text(report['time_column'])}')"
+        )
+    lines += [f"note: {clean_text(n, _WARNING_CHARS)}" for n in report.get("notes", [])]
     notices = [
         event.data.get("message")
         for _, event in store.events_since(conn, prediction.id)
@@ -234,6 +269,10 @@ def _summary(conn, run, training, prediction) -> str:
     lines += [f"warning: {clean_text(w, _WARNING_CHARS)}" for w in warnings[:_SHOWN_WARNINGS]]
     columns = ", ".join(clean_text(n) for n, _ in dataset.schema)
     lines.append(f"predictions: {dataset.n_rows} rows, columns {columns}")
+    lines.append(
+        "this run is complete: its warnings say how far the scores hold, and no other run is "
+        "needed unless the files, the goal or the training time change"
+    )
     return "\n".join(lines) + "\n"
 
 

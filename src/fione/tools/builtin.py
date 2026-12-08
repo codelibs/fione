@@ -2092,6 +2092,12 @@ SHIFT_MAX_COLUMNS = 600  # columns read: a wider table is checked over this many
 SHIFT_MAX_LEVELS = 200  # a text column of more values is not read by the check
 SHIFT_TREES = 50
 SHIFT_AUC = 0.60  # from this AUC the warning is given
+# What the warning asks of a reader who can decide by looking (a client that trains and predicts in
+# one command leaves it out and keeps the rest).
+SHIFT_ADVICE = (
+    "Check how those columns differ, and leave out one that differs for a reason that will not "
+    "hold when predicting"
+)
 _SHIFT_SHOWN = 3  # columns named
 
 
@@ -2199,18 +2205,15 @@ def _shift_warning(found: tuple[float, list[str], list[str]] | None) -> dict | N
         return _warning(
             "test_shift",
             f"the rows of the test or predict data can be told from the training rows (AUC "
-            f"{auc:.2f}), most by {shown}: the validation score may not hold on them. Check how "
-            "those columns differ, and leave out one that differs for a reason that will not "
-            "hold when predicting",
+            f"{auc:.2f}), most by {shown}: the validation score may not hold on them. "
+            f"{SHIFT_ADVICE}",
             auc=f"{auc:.2f}",
             columns=shown,
         )
     named = ", ".join(f"'{clean_text(n)}'" for n in absent[:_MAX_ABSENT_SHOWN])
     told = (
         f"the rows of the test or predict data can be told from the training rows (AUC "
-        f"{auc:.2f}), most by {shown}: the validation score may not hold on them. Check how "
-        "those columns differ, and leave out one that differs for a reason that will not hold "
-        "when predicting"
+        f"{auc:.2f}), most by {shown}: the validation score may not hold on them. {SHIFT_ADVICE}"
     )
     if len(absent) <= _MAX_ABSENT_SHOWN:
         return _warning(
