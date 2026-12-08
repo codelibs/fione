@@ -395,7 +395,7 @@ for _tool in (
         "(the ids, `predict` and `p_<class>`) and prints the validation scores and the columns "
         "used and left out. Columns the file to predict lacks or holds no value in are left "
         "out. No other tool is needed. Send the files as they are: a date column gives its "
-        "hour, weekday and month and, when the rows to predict are later, the time order, and "
+        "weekday and month (and its hour, when it has a time of day) and, when the rows to predict are later, the time order, and "
         "ids, empty and constant columns are left out, so preparing columns first is not needed. "
         "One run is enough: its warnings say how far the scores hold and are no reason to run "
         "again. "

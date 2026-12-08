@@ -96,10 +96,13 @@ def _start(ctx: ToolContext, run, train, test) -> None:
         empty = {}
     own = {n: "not in the file to predict" for n in inputs if n not in held}
     own |= {n: "empty in the test data" for n, is_empty in empty.items() if is_empty}
-    missing = [n for n in spec.get("ignored_columns", []) if n not in inputs]
-    if missing:
+    asked_out = spec.get("ignored_columns", [])
+    columns = {name for name, _ in train.schema}
+    if missing := [n for n in asked_out if n not in columns]:
         notes.append(f"ignored_columns {_quoted(missing)} are not in the training file")
-    for name in spec.get("ignored_columns", []):
+    if config["target"] in asked_out:
+        notes.append("ignored_columns names the target, which is learned and not left out")
+    for name in asked_out:
         if name in inputs:
             own[name] = "asked for"
     for name, reason in own.items():
@@ -268,7 +271,7 @@ def _summary(conn, run, training, prediction) -> str:
     lines.append(f"predictions: {dataset.n_rows} rows, columns {columns}")
     lines.append(
         "this run is complete: its warnings say how far the scores hold, and no other run is "
-        "needed unless the files or the goal change"
+        "needed unless the files, the goal or the training time change"
     )
     return "\n".join(lines) + "\n"
 

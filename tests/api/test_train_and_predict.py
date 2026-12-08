@@ -4,6 +4,7 @@ file to predict to a one-time URL, and gets the predictions back as a file."""
 import contextlib
 import http.server
 import io
+import json
 import os
 import shlex
 import shutil
@@ -450,3 +451,41 @@ def test_the_advice_is_taken_out_of_every_form_of_the_shift_warning():
         assert "leave out one that differs" not in said and ".." not in said
         assert "may not hold on them." in said
         assert said.endswith(("them.", "compared"))
+
+
+def test_a_wrong_target_with_a_time_column_gives_the_real_error_and_no_note(writes):  # noqa: F811
+    client, user = writes
+    train, test = frames()
+    token, _ = new_run(client, user, {**SPEC, "target": "nope", "time_column": "after"})
+    r = send(client, token, as_csv(train), as_csv(test))
+    assert r.status_code == 422 and "time_column" not in r.text.replace("time column", "")
+
+
+def test_the_target_in_ignored_columns_is_said_not_called_missing(writes):  # noqa: F811
+    client, user = writes
+    train, test = frames()
+    said = run_to_summary(client, user, SPEC | {"ignored_columns": ["label"]}, train, test)
+    assert "ignored_columns names the target" in said and "not in the training file" not in said
+
+
+def test_an_empty_list_of_ids_is_taken_as_it_is(writes):  # noqa: F811
+    client, user = writes
+    train, test = frames()
+    said = run_to_summary(client, user, SPEC | {"id_columns": []}, train, test)
+    assert "note:" not in said and "this run is complete" in said
+
+
+def test_a_report_stored_before_the_notes_still_reads(writes):  # noqa: F811
+    client, user = writes
+    token, _ = new_run(client, user)
+    assert send(client, token).status_code == 202
+    work(client)
+    client.get(f"/api/v1/runs/{token}/predictions.csv")
+    work(client)
+    with closing(connect(client)) as conn:
+        (stored,) = conn.execute("SELECT report FROM run_tokens").fetchone()
+        report = {k: v for k, v in json.loads(stored).items() if k not in ("notes", "time_column")}
+        conn.execute("UPDATE run_tokens SET report = ?", (json.dumps(report),))
+        conn.commit()
+    said = client.get(f"/api/v1/runs/{token}").text
+    assert "this run is complete" in said and "note:" not in said
