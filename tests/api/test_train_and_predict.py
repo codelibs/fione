@@ -21,12 +21,14 @@ from test_mcp import bearer, call, post, rpc
 from test_mcp_actions import tool_list, writes  # noqa: F401  (writes is a fixture)
 
 from api_helpers import connect
+from fione.api.routes_runs import _without_advice
 from fione.api.security import redact_upload_token
 from fione.engine.events import Event
 from fione.jobs import builtin, store, worker  # noqa: F401  (builtin registers the handlers)
 from fione.projects import run_tokens
 from fione.projects import service as projects
 from fione.switches import set_switch
+from fione.tools.builtin import SHIFT_ADVICE, _shift_warning
 from fione.tools.workflow import _run_command
 
 SPEC = {"target": "label", "max_runtime_secs": 10}
@@ -132,6 +134,7 @@ def test_the_instructions_lead_with_it(writes):  # noqa: F811
     r = post(client, rpc("initialize", params), bearer(client, user))
     said = r.json()["result"]["instructions"]
     assert said.index("train_and_predict") < said.index("create_project")
+    assert "as they are" in said
 
 
 def test_a_run_trains_predicts_and_gives_the_file(writes):  # noqa: F811
@@ -394,8 +397,16 @@ def run_to_summary(client, user, spec, train, test) -> str:
 def test_a_time_column_that_cannot_order_the_rows_is_set_aside_with_a_note(writes):  # noqa: F811
     client, user = writes
     train, test = frames()
-    said = run_to_summary(client, user, SPEC | {"time_column": "label"}, train, test)
-    assert "note: time_column 'label' was not used" in said
+    kinds_ = np.where(np.arange(len(train)) % 2 == 0, "x", "y")
+    said = run_to_summary(
+        client,
+        user,
+        SPEC | {"time_column": "kind"},
+        train.assign(kind=kinds_),
+        test.assign(kind="x"),
+    )
+    assert "note: time_column 'kind' was not used" in said
+    assert "must hold numbers or dates" in said
 
 
 def test_columns_that_do_not_exist_are_noted_and_the_run_goes_on(writes):  # noqa: F811
@@ -404,6 +415,14 @@ def test_columns_that_do_not_exist_are_noted_and_the_run_goes_on(writes):  # noq
     spec = SPEC | {"ignored_columns": ["nope"], "id_columns": ["row_id", "nope2"]}
     said = run_to_summary(client, user, spec, train, test)
     assert "note: ignored_columns 'nope'" in said and "note: id_columns 'nope2'" in said
+    assert "predictions: 60 rows, columns predict" in said and "row_id" in said
+
+
+def test_ids_that_are_all_missing_leave_the_ids_fione_finds(writes):  # noqa: F811
+    client, user = writes
+    train, test = frames()
+    said = run_to_summary(client, user, SPEC | {"id_columns": ["nope"]}, train, test)
+    assert "note: id_columns 'nope'" in said and "row_id" in said.split("predictions:")[1]
 
 
 def test_a_time_ordered_run_says_how_it_was_validated(writes):  # noqa: F811
@@ -421,3 +440,13 @@ def test_a_shift_between_the_files_is_told_without_asking_to_leave_columns_out(w
     said = run_to_summary(client, user, SPEC, train, test.assign(a=test["a"] + 20.0))
     assert "can be told from the training rows" in said
     assert "leave out one that differs" not in said
+
+
+def test_the_advice_is_taken_out_of_every_form_of_the_shift_warning():
+    for found in ((0.9, ["a"], []), (0.9, ["a"], ["b"]), (0.9, ["a"], list("bcdefgh"))):
+        message = _shift_warning(found)["message"]
+        assert SHIFT_ADVICE in message
+        said = _without_advice(message)
+        assert "leave out one that differs" not in said and ".." not in said
+        assert "may not hold on them." in said
+        assert said.endswith(("them.", "compared"))

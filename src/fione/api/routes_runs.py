@@ -108,13 +108,13 @@ def _start(ctx: ToolContext, run, train, test) -> None:
         left_out.setdefault(name, reason)
     config["ignored_columns"] = ignored
     ids = spec.get("id_columns")
+    if ids is not None and (unknown := [n for n in ids if n not in held]):
+        notes.append(f"id_columns {_quoted(unknown)} are not in the file to predict")
+        ids = [n for n in ids if n in held] or None  # none of them: the ids Fione finds
     if ids is None:
         named = [s["column"] for s in suggested if s["code"] == "id"]
         ids = [n for n in held if n not in inputs and n != config["target"]]
         ids += [n for n in held if n in named and n not in ids]
-    elif unknown := [n for n in ids if n not in held]:
-        notes.append(f"id_columns {_quoted(unknown)} are not in the file to predict")
-        ids = [n for n in ids if n in held]
     job = call_tool(
         "start_training",
         {"project_id": run.project_id, "dataset_id": train.id, "config": config},
@@ -130,9 +130,7 @@ def _start(ctx: ToolContext, run, train, test) -> None:
         "used": [n for n in inputs if n not in ignored],
         "left_out": left_out,
         # the client is not asked to run again with columns left out: that is its choice to make
-        "warnings": [
-            w["message"].replace(f" {SHIFT_ADVICE}", "") for w in proposal.get("warnings", [])
-        ],
+        "warnings": [_without_advice(w["message"]) for w in proposal.get("warnings", [])],
     }
     run_tokens.started(ctx.conn, run.id, job["job_id"], report)
 
@@ -221,6 +219,11 @@ def _named(names: list[str]) -> str:
     shown = ", ".join(clean_text(n) for n in names[:_SHOWN_COLUMNS])
     more = len(names) - _SHOWN_COLUMNS
     return f"{shown} and {more} more" if more > 0 else shown
+
+
+def _without_advice(message: str) -> str:
+    """``message`` without the shift warning's advice to leave a column out."""
+    return message.replace(f" {SHIFT_ADVICE}. ", " ").replace(f" {SHIFT_ADVICE}", "")
 
 
 def _quoted(names: list[str]) -> str:
