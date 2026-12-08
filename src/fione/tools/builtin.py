@@ -2824,6 +2824,7 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
         task == "regression"
         and event is None
         and base is None
+        and skewness is not None  # the log search halves the time: only where the log evens out
         and "target_transform" not in args
         and str(args.get("sort_metric", "auto")).lower() in {"auto", *metrics.ORIGINAL_UNITS}
         and pd.api.types.is_numeric_dtype(found.y)

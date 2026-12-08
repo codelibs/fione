@@ -2139,6 +2139,13 @@ def test_propose_leaves_the_log_of_a_regression_target_to_the_training(env):
     classes = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "c"})
     assert classes["config"]["target_transform"] == "none"
     assert "target_transform_auto" not in codes(classes)
+    even = frame.assign(y=rng.normal(100, 10, len(frame)))  # nearly symmetric: the log cannot pay
+    flat = ingest.ingest_batches(
+        env.storage, env.conn, env.project.id, "even", DatasetType.TRAIN, [even]
+    )
+    level = call(env, "propose_training_config", {"dataset_id": flat.id, "target": "y"})
+    assert level["config"]["target_transform"] == "none"
+    assert "target_transform_auto" not in codes(level)
     signed = frame.assign(y=frame["y"] - 40)
     low = ingest.ingest_batches(
         env.storage, env.conn, env.project.id, "signed", DatasetType.TRAIN, [signed]
@@ -2151,7 +2158,7 @@ def test_propose_leaves_the_log_to_the_training_only_where_the_folds_mimic_the_t
     rng = np.random.default_rng(0)
     n = 600
     train = pd.DataFrame({"x": rng.normal(size=n), "z": rng.normal(size=n)})
-    train["label"] = 5 + train["x"] + rng.gamma(2.0, 1.0, n)
+    train["label"] = 5 + train["x"] + rng.gamma(2.0, 5.0, n)
     like = pd.DataFrame({"x": rng.normal(size=n), "z": rng.normal(size=n)})
     far = pd.DataFrame({"x": rng.normal(size=n), "z": rng.normal(10, 1, n)})
     same = _propose_with_datasets(env, train, [like])

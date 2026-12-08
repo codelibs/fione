@@ -655,8 +655,9 @@ are. Set "Learning the target" to *As it is* (`target_transform: "none"`) to lea
 as they are, which is the choice when RMSE is the score. It also sets *Logarithm* for a skewed
 target of 0 or more when the request names `smape` or `rmsle` as the ranking metric, which measure
 the error relative to the value: for `smape` from a skewness of 1, for `rmsle` from 0.5.
-For a target skewed less, with no ranking metric named
-or one in the target's own units, the proposal
+For a target of 0 or more skewed above 1 that the logarithm evens out (when no ranking metric is
+named, up to 10; above that it sets *Logarithm*), with
+no ranking metric named or one in the target's own units, the proposal
 sets "Learning the target" to *Choose automatically*
 (`target_transform: "auto"`), and says so. The training then runs its whole search twice over
 the same validation, with the target as it is and as log(1 + value), each with half of the
@@ -667,7 +668,9 @@ while the second runs. The target also stays as it is, with a notice, when the d
 no time column is given (shuffled folds would not show how the logarithm does on later rows), when
 each search would get under 30 seconds, or when the second search fails. It applies to a
 regression ranked by `rmse`, `mse`, `mae` or `medae` (the default is `rmse`) whose target has no
-value of -1 or less, with no base column, event column or quantile. The proposal does not set it
+value of -1 or less, with no base column, event column or quantile. The proposal sets it only for
+a target skewed as above, since the second search takes half of the time and rarely pays on a
+nearly symmetric target, and does not set it
 when the test rows differ from the training rows (the test shift warning) and no time column is
 set, since shuffled folds would not show how the logarithm does on rows like those. A ranking
 metric named in the request is not changed.
