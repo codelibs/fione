@@ -34,6 +34,7 @@ router = APIRouter(prefix="/runs", tags=["runs"])
 MAX_ID_COLUMNS = 10
 # The notices of a batch prediction that name only columns and numbers; others may quote values.
 KNOWN_NOTICES = ("columns_emptier", "inputs_outside")
+_SHIFT_CODES = ("test_shift", "test_shift_without", "test_shift_without_more")
 _SHOWN_COLUMNS = 40
 _SHOWN_WARNINGS = 10
 _WARNING_CHARS = 400
@@ -69,11 +70,20 @@ def _start(ctx: ToolContext, run, train, test) -> None:
     spec = run.spec
     asked = {k: spec[k] for k in ("sort_metric", "time_column") if k in spec}
     runtime = spec.get("max_runtime_secs", run_tokens.DEFAULT_RUNTIME_SECS)
-    proposal = call_tool(
-        "propose_training_config",
-        {"dataset_id": train.id, "target": spec["target"], "max_runtime_secs": runtime, **asked},
-        ctx,
-    )
+    notes: list[str] = []
+    args = {"dataset_id": train.id, "target": spec["target"], "max_runtime_secs": runtime}
+    try:
+        proposal = call_tool("propose_training_config", {**args, **asked}, ctx)
+    except ToolError as e:
+        if "time_column" not in asked:
+            raise
+        # a time column that cannot order the rows is the client's slip: the run goes on with
+        # the one the proposal finds, and says so
+        asked.pop("time_column")
+        proposal = call_tool("propose_training_config", {**args, **asked}, ctx)
+        notes.append(
+            f"time_column '{clean_text(spec['time_column'])}' was not used: {clean_text(e, 200)}"
+        )
     config = dict(proposal["config"])
     config["max_runtime_secs"] = runtime
     suggested = proposal["ignored_suggestions"]
@@ -87,8 +97,12 @@ def _start(ctx: ToolContext, run, train, test) -> None:
         empty = {}
     own = {n: "not in the file to predict" for n in inputs if n not in held}
     own |= {n: "empty in the test data" for n, is_empty in empty.items() if is_empty}
+    missing = [n for n in spec.get("ignored_columns", []) if n not in inputs]
+    if missing:
+        notes.append(f"ignored_columns {_quoted(missing)} are not in the training file")
     for name in spec.get("ignored_columns", []):
-        own[name] = "asked for"
+        if name in inputs:
+            own[name] = "asked for"
     for name, reason in own.items():
         if name not in ignored:
             ignored.append(name)
@@ -100,20 +114,31 @@ def _start(ctx: ToolContext, run, train, test) -> None:
         ids = [n for n in held if n not in inputs and n != config["target"]]
         ids += [n for n in held if n in named and n not in ids]
     elif unknown := [n for n in ids if n not in held]:
-        raise ToolError(f"id_columns are not in the file to predict: {unknown}")
+        notes.append(f"id_columns {_quoted(unknown)} are not in the file to predict")
+        ids = [n for n in ids if n in held]
     job = call_tool(
         "start_training",
         {"project_id": run.project_id, "dataset_id": train.id, "config": config},
         ctx,
         actions=True,
     )
+    time_column = config.get("time_column")
+    warnings = [
+        w
+        for w in proposal.get("warnings", [])
+        # later rows are validated after earlier ones: the rows to predict being unlike the
+        # training rows is what that validation tests, and no column needs to go for it
+        if not (time_column and w["code"] in _SHIFT_CODES)
+    ]
     report = {
+        "notes": notes,
+        "time_column": time_column,
         "max_runtime_secs": runtime,
         "predict_dataset_id": test.id,
         "id_columns": ids[:MAX_ID_COLUMNS],
         "used": [n for n in inputs if n not in ignored],
         "left_out": left_out,
-        "warnings": [w["message"] for w in proposal.get("warnings", [])],
+        "warnings": [w["message"] for w in warnings],
     }
     run_tokens.started(ctx.conn, run.id, job["job_id"], report)
 
@@ -204,6 +229,10 @@ def _named(names: list[str]) -> str:
     return f"{shown} and {more} more" if more > 0 else shown
 
 
+def _quoted(names: list[str]) -> str:
+    return ", ".join(f"'{clean_text(n)}'" for n in names[:_SHOWN_COLUMNS])
+
+
 def _summary(conn, run, training, prediction) -> str:
     result, report = training.result, run.report
     dataset = projects.get_dataset(conn, prediction.result["dataset_id"])
@@ -225,6 +254,12 @@ def _summary(conn, run, training, prediction) -> str:
     if report["left_out"]:
         left = [f"{clean_text(n)} ({r})" for n, r in report["left_out"].items()]
         lines.append("left out: " + "; ".join(left[:_SHOWN_COLUMNS]))
+    if report.get("time_column"):
+        lines.append(
+            "validation: later rows after earlier ones "
+            f"(time column '{clean_text(report['time_column'])}')"
+        )
+    lines += [f"note: {clean_text(n, _WARNING_CHARS)}" for n in report.get("notes", [])]
     notices = [
         event.data.get("message")
         for _, event in store.events_since(conn, prediction.id)
@@ -234,6 +269,10 @@ def _summary(conn, run, training, prediction) -> str:
     lines += [f"warning: {clean_text(w, _WARNING_CHARS)}" for w in warnings[:_SHOWN_WARNINGS]]
     columns = ", ".join(clean_text(n) for n, _ in dataset.schema)
     lines.append(f"predictions: {dataset.n_rows} rows, columns {columns}")
+    lines.append(
+        "this run is complete: its warnings say how far the scores hold, and no other run is "
+        "needed unless the files or the goal change"
+    )
     return "\n".join(lines) + "\n"
 
 

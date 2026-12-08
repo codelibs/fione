@@ -268,7 +268,8 @@ def _train_and_predict(ctx: ToolContext, args: dict) -> dict:
             "run command as it is in a POSIX shell with curl, where the files are, with a time "
             f"limit of at least {limit} seconds; it saves the predictions to the output file and "
             "prints the validation scores and the columns used and left out. If it is cut off, "
-            "run it again. The URL in it is private"
+            "run it again. When it prints the scores, the run is complete: report them, and the "
+            "warnings, as they are. The URL in it is private"
         ),
     }
 
@@ -393,7 +394,12 @@ for _tool in (
         "command that sends both files to a one-time URL, waits, saves the predictions as CSV "
         "(the ids, `predict` and `p_<class>`) and prints the validation scores and the columns "
         "used and left out. Columns the file to predict lacks or holds no value in are left "
-        "out. No other tool is needed. Makes a new project unless project_id is given. The URL "
+        "out. No other tool is needed. Send the files as they are: dates and times in any common "
+        "layout give their hour, weekday and month, the time order is found, and ids, empty and "
+        "constant columns are left out, so preparing columns first is not needed. One run is "
+        "enough: its warnings say how far the scores hold and are no reason to run again. "
+        "ignored_columns is for a column that will not exist when predicting for real. "
+        "Makes a new project unless project_id is given. The URL "
         f"takes the files for {run_tokens.START_TTL_SECS // 60} minutes.",
         _schema(
             {

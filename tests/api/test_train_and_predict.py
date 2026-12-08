@@ -108,6 +108,13 @@ def test_the_training_time_says_what_a_longer_one_costs(writes):  # noqa: F811
     assert "5 minutes" in time_limit["description"] and time_limit["default"] == 120
 
 
+def test_the_tool_says_to_send_the_files_as_they_are_and_run_once(writes):  # noqa: F811
+    client, user = writes
+    tools = tool_list(client, bearer(client, user))
+    said = tools["train_and_predict"]["description"]
+    assert "as they are" in said and "One run is enough" in said
+
+
 @pytest.mark.parametrize("name", ['a"b.csv', "a;b.csv", "a,b.csv", "a\nb.csv", "", "-x.csv"])
 def test_a_file_name_the_command_cannot_hold_is_refused(writes, name):  # noqa: F811
     client, user = writes
@@ -361,3 +368,49 @@ def test_the_summary_shows_only_the_notices_it_knows(writes):  # noqa: F811
     work(client)
     said = client.get(f"/api/v1/runs/{token}").text
     assert "known notice" in said and "secret" not in said
+
+
+def test_a_finished_run_says_that_no_other_run_is_needed(writes):  # noqa: F811
+    client, user = writes
+    token, _ = new_run(client, user)
+    assert send(client, token).status_code == 202
+    work(client)
+    client.get(f"/api/v1/runs/{token}/predictions.csv")
+    work(client)
+    assert "this run is complete" in client.get(f"/api/v1/runs/{token}").text
+
+
+def run_to_summary(client, user, spec, train, test) -> str:
+    token, _ = new_run(client, user, spec)
+    response = send(client, token, as_csv(train), as_csv(test))
+    assert response.status_code == 202, response.text
+    work(client)
+    client.get(f"/api/v1/runs/{token}/predictions.csv")  # queues the prediction
+    work(client)
+    assert client.get(f"/api/v1/runs/{token}/predictions.csv").status_code == 200
+    return client.get(f"/api/v1/runs/{token}").text
+
+
+def test_a_time_column_that_cannot_order_the_rows_is_set_aside_with_a_note(writes):  # noqa: F811
+    client, user = writes
+    train, test = frames()
+    said = run_to_summary(client, user, SPEC | {"time_column": "label"}, train, test)
+    assert "note: time_column 'label' was not used" in said
+
+
+def test_columns_that_do_not_exist_are_noted_and_the_run_goes_on(writes):  # noqa: F811
+    client, user = writes
+    train, test = frames()
+    spec = SPEC | {"ignored_columns": ["nope"], "id_columns": ["row_id", "nope2"]}
+    said = run_to_summary(client, user, spec, train, test)
+    assert "note: ignored_columns 'nope'" in said and "note: id_columns 'nope2'" in said
+
+
+def test_a_time_ordered_run_says_so_and_does_not_ask_to_leave_columns_out(writes):  # noqa: F811
+    client, user = writes
+    train, test = frames()
+    train["t"] = np.arange(len(train), dtype=float)
+    test["t"] = 1000.0 + np.arange(len(test), dtype=float)
+    said = run_to_summary(client, user, SPEC | {"time_column": "t"}, train, test)
+    assert "validation: later rows after earlier ones (time column 't')" in said
+    assert "leave out one that differs" not in said
