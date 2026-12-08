@@ -397,7 +397,8 @@ for _tool in (
         "out. No other tool is needed. Send the files as they are: a date column gives its "
         "hour, weekday and month and, when the rows to predict are later, the time order, and "
         "ids, empty and constant columns are left out, so preparing columns first is not needed. "
-        "One run is enough: its warnings say how far the scores hold and are no reason to run again. "
+        "One run is enough: its warnings say how far the scores hold and are no reason to run "
+        "again. "
         "ignored_columns is for a column that will not exist when predicting for real. "
         "Makes a new project unless project_id is given. The URL "
         f"takes the files for {run_tokens.START_TTL_SECS // 60} minutes.",
