@@ -40,7 +40,7 @@ _SHOWN_COLUMNS = 40
 _SHOWN_WARNINGS = 10
 _WARNING_CHARS = 400
 _SHOWN_METRICS = 4
-_CLASS_AUC = re.compile(r"auc\[.*\]", re.DOTALL)  # the AUC of one class (``metrics.summary``)
+_CLASS_AUC = re.compile(r"auc_class\[(\d+)\]")  # the AUC of the class at that position
 
 
 def _access(request: Request, conn, token: str):
@@ -236,15 +236,27 @@ def _quoted(names: list[str]) -> str:
     return ", ".join(f"'{clean_text(n)}'" for n in names[:_SHOWN_COLUMNS])
 
 
-def _positive_class(positive: str, columns: list[str], metrics: dict, by_class: dict) -> str | None:
+def _class_columns(columns: list[str]) -> list[str]:
+    """The probability columns of the classes: ``p_<class>`` right after ``predict``."""
+    found = []
+    for name in columns[1:]:
+        if not name.startswith("p_"):
+            break
+        found.append(name)
+    return found
+
+
+def _positive_class(positive: str, classes: list[str], metrics: dict, by_class: dict) -> str | None:
     """The line about the class the goal asks for: its AUC against the others and the column of
     its probability (None when the target has no such value)."""
-    name = clean_text(positive)
-    if f"p_{name}" not in columns:
+    column = clean_text(f"p_{positive}")
+    if column not in classes:
         return None
-    auc = by_class.get(f"auc[{positive}]", metrics.get("auc"))  # of two values: the same either way
+    auc = by_class.get(classes.index(column))
+    if auc is None and len(classes) == 2:
+        auc = metrics.get("auc")  # of two classes: the same either way
     said = "" if auc is None else f": AUC {auc:.4f} against the others,"
-    return f"positive class '{name}'{said} probability in column p_{name}"
+    return f"positive class '{column[2:]}'{said} probability in column {column}"
 
 
 def _summary(conn, run, training, prediction) -> str:
@@ -256,8 +268,8 @@ def _summary(conn, run, training, prediction) -> str:
         for k, v in (result.get("metrics") or {}).items()
         if isinstance(v, int | float) and not isinstance(v, bool)
     }
-    by_class = {k: v for k, v in metrics.items() if _CLASS_AUC.fullmatch(k)}
-    metrics = {k: v for k, v in metrics.items() if k not in by_class}
+    by_class = {int(m.group(1)): v for k, v in metrics.items() if (m := _CLASS_AUC.fullmatch(k))}
+    metrics = {k: v for k, v in metrics.items() if not _CLASS_AUC.fullmatch(k)}
     ordered = sorted(metrics, key=lambda k: k.lower() != metric)[:_SHOWN_METRICS]
     lines = [
         "done",
@@ -267,16 +279,18 @@ def _summary(conn, run, training, prediction) -> str:
         + ", ".join(f"{name} {metrics[name]:.4f}" for name in ordered),
         f"columns used ({len(report['used'])}): {_named(report['used'])}",
     ]
+    columns = [clean_text(n) for n, _ in dataset.schema]
+    classes = _class_columns(columns)
     if by_class:  # a target of several values: the AUC of each class against the others
         each = ", ".join(
-            f"'{clean_text(k[4:-1])}' (p_{clean_text(k[4:-1])}) {v:.4f}"
+            f"'{classes[k][2:]}' ({classes[k]}) {v:.4f}"
             for k, v in by_class.items()
+            if k < len(classes)
         )
         lines.insert(3, f"auc of each class against the others: {each}")
-    columns = [clean_text(n) for n, _ in dataset.schema]
-    positive = run.spec.get("positive_class")
+    positive = run.spec.get("positive_class") or None  # an empty one is none
     asked_class = (
-        None if positive is None else _positive_class(positive, columns, metrics, by_class)
+        None if positive is None else _positive_class(positive, classes, metrics, by_class)
     )
     if asked_class is not None:
         lines.insert(3, asked_class)
@@ -290,11 +304,12 @@ def _summary(conn, run, training, prediction) -> str:
         )
     lines += [f"note: {clean_text(n, _WARNING_CHARS)}" for n in report.get("notes", [])]
     if positive is not None and asked_class is None:
-        found = ", ".join(c for c in columns if c.startswith("p_"))
-        lines.append(
-            f"note: positive_class '{clean_text(positive)}' is not a value of the target; "
-            f"the probabilities are in {found}"
-        )
+        said = f"positive_class '{clean_text(positive)}' is not a value of the target"
+        if classes:
+            said += f"; the probabilities are in {', '.join(classes)}"
+        else:
+            said = f"positive_class '{clean_text(positive)}' does not apply: the target is a number"
+        lines.append(f"note: {said}")
     notices = [
         event.data.get("message")
         for _, event in store.events_since(conn, prediction.id)

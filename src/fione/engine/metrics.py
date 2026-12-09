@@ -760,12 +760,12 @@ def summary(
     pred: np.ndarray,
     prior: np.ndarray | None = None,
     quantile: float | None = None,
-    labels=None,
 ) -> dict[str, float]:
     """Every metric of the task that is defined for the data, in the target's own units.
     The ranking measures (AUC, ...) only for two classes; for up to ``CLASS_AUC_LIMIT`` classes
-    named by ``labels``, each also gets its AUC against the other classes (``auc[<label>]``, for
-    a class with a row in ``y`` and a row of another class). Besides the core metrics, a value
+    each also gets its AUC against the other classes, as ``auc_class[<code>]`` (the class's
+    position, never its label; for a class with a row in ``y`` and a row of another class).
+    Besides the core metrics, a value
     that is not a number is left out. The pinball loss is reported only for a ``quantile``, and the
     concordance, which alone is, only for ``y`` of a time and an event flag."""
     classes = pred.shape[1] if task == "classification" else 0
@@ -786,9 +786,9 @@ def summary(
             continue
         if name in CORE or np.isfinite(v):
             out[name] = v
-    if labels is not None and 2 < classes <= CLASS_AUC_LIMIT and y.ndim == 1:
-        for code, label in enumerate(labels):
+    if 2 < classes <= CLASS_AUC_LIMIT and y.ndim == 1:
+        for code in range(classes):
             is_class = y == code
             if is_class.any() and not is_class.all():
-                out[f"auc[{label}]"] = float(roc_auc_score(is_class, pred[:, code]))
+                out[f"auc_class[{code}]"] = float(roc_auc_score(is_class, pred[:, code]))
     return out

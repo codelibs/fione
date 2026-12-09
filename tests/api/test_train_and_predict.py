@@ -557,3 +557,38 @@ def test_the_tool_takes_the_positive_class_instead_of_a_recoded_target(writes): 
     tool = tool_list(client, bearer(client, user))["train_and_predict"]
     assert "positive_class" in tool["inputSchema"]["properties"]
     assert "positive_class" in tool["description"]
+
+
+def test_a_positive_class_of_a_number_target_says_it_does_not_apply(writes):  # noqa: F811
+    client, user = writes
+    train, test = frames()
+    said = run_to_summary(
+        client,
+        user,
+        {"target": "a", "max_runtime_secs": 10, "positive_class": "yes"},
+        train.drop(columns="label"),
+        test.drop(columns="a", errors="ignore"),
+    )
+    assert "note: positive_class 'yes' does not apply: the target is a number" in said
+
+
+def test_an_empty_positive_class_is_the_same_as_none(writes):  # noqa: F811
+    client, user = writes
+    said = run_to_summary(client, user, SPEC, *several_values())
+    empty = run_to_summary(client, user, SPEC | {"positive_class": ""}, *several_values())
+    assert "positive" not in empty and "positive" not in said
+
+
+def test_the_class_labels_stay_out_of_what_an_mcp_client_reads_of_the_model(writes):  # noqa: F811
+    client, user = writes
+    train, test = several_values()
+    train["label"] = train["label"].map({"<30": "Alice Smith", ">30": "Bob Jones", "NO": "Carol"})
+    said = run_to_summary(client, user, SPEC, train, test)
+    project_id, model_id = re.search(r"project (\S+), model (\d+)", said).groups()
+    headers = bearer(client, user)
+    leaderboard = call(client, headers, "get_leaderboard", {"model_id": int(model_id)})
+    jobs_ = call(client, headers, "list_jobs", {"project_id": project_id})
+    seen = json.dumps([leaderboard, jobs_])
+    assert "auc_class[" in seen or "metrics" in seen
+    for label in ("Alice", "Bob", "Carol"):
+        assert label not in seen

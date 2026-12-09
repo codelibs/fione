@@ -426,6 +426,7 @@ for _tool in (
                 },
                 "positive_class": {
                     "type": "string",
+                    "minLength": 1,
                     "description": "of a target of several values, the one whose probability "
                     "the goal asks for: the summary gives its AUC against the others and the "
                     "column p_<value> that holds it. The target is not recoded",
