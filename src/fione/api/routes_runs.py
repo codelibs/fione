@@ -236,6 +236,17 @@ def _quoted(names: list[str]) -> str:
     return ", ".join(f"'{clean_text(n)}'" for n in names[:_SHOWN_COLUMNS])
 
 
+def _positive_class(positive: str, columns: list[str], metrics: dict, by_class: dict) -> str | None:
+    """The line about the class the goal asks for: its AUC against the others and the column of
+    its probability (None when the target has no such value)."""
+    name = clean_text(positive)
+    if f"p_{name}" not in columns:
+        return None
+    auc = by_class.get(f"auc[{positive}]", metrics.get("auc"))  # of two values: the same either way
+    said = "" if auc is None else f": AUC {auc:.4f} against the others,"
+    return f"positive class '{name}'{said} probability in column p_{name}"
+
+
 def _summary(conn, run, training, prediction) -> str:
     result, report = training.result, run.report
     dataset = projects.get_dataset(conn, prediction.result["dataset_id"])
@@ -262,6 +273,13 @@ def _summary(conn, run, training, prediction) -> str:
             for k, v in by_class.items()
         )
         lines.insert(3, f"auc of each class against the others: {each}")
+    columns = [clean_text(n) for n, _ in dataset.schema]
+    positive = run.spec.get("positive_class")
+    asked_class = (
+        None if positive is None else _positive_class(positive, columns, metrics, by_class)
+    )
+    if asked_class is not None:
+        lines.insert(3, asked_class)
     if report["left_out"]:
         left = [f"{clean_text(n)} ({r})" for n, r in report["left_out"].items()]
         lines.append("left out: " + "; ".join(left[:_SHOWN_COLUMNS]))
@@ -271,6 +289,12 @@ def _summary(conn, run, training, prediction) -> str:
             f"(time column '{clean_text(report['time_column'])}')"
         )
     lines += [f"note: {clean_text(n, _WARNING_CHARS)}" for n in report.get("notes", [])]
+    if positive is not None and asked_class is None:
+        found = ", ".join(c for c in columns if c.startswith("p_"))
+        lines.append(
+            f"note: positive_class '{clean_text(positive)}' is not a value of the target; "
+            f"the probabilities are in {found}"
+        )
     notices = [
         event.data.get("message")
         for _, event in store.events_since(conn, prediction.id)
@@ -278,8 +302,7 @@ def _summary(conn, run, training, prediction) -> str:
     ]
     warnings = [*report["warnings"], *filter(None, notices)]
     lines += [f"warning: {clean_text(w, _WARNING_CHARS)}" for w in warnings[:_SHOWN_WARNINGS]]
-    columns = ", ".join(clean_text(n) for n, _ in dataset.schema)
-    lines.append(f"predictions: {dataset.n_rows} rows, columns {columns}")
+    lines.append(f"predictions: {dataset.n_rows} rows, columns {', '.join(columns)}")
     lines.append(
         "this run is complete: its warnings say how far the scores hold, and no other run is "
         "needed unless the files, the goal or the training time change"

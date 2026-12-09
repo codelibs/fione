@@ -518,4 +518,42 @@ def test_a_target_of_two_values_has_no_auc_of_each_class_line(writes):  # noqa: 
 def test_the_tool_says_a_target_of_several_values_is_not_to_be_recoded(writes):  # noqa: F811
     client, user = writes
     said = tool_list(client, bearer(client, user))["train_and_predict"]["description"]
-    assert "several values" in said and "p_<class>" in said and "AUC of each class" in said
+    assert "several values" in said and "p_<class>" in said and "positive_class" in said
+
+
+def several_values(rows=300):
+    train, test = frames(rows)
+    rng = np.random.default_rng(1)
+    z = train.a + 0.5 * rng.normal(size=len(train))
+    return train.assign(label=np.where(z > 0.8, "<30", np.where(z > -0.3, ">30", "NO"))), test
+
+
+def test_the_positive_class_of_several_values_is_the_first_thing_the_summary_says(writes):  # noqa: F811
+    client, user = writes
+    said = run_to_summary(client, user, SPEC | {"positive_class": "<30"}, *several_values())
+    line = next(x for x in said.splitlines() if x.startswith("positive class '<30'"))
+    assert "column p_<30" in line and re.search(r"AUC 0\.\d{4}", line)
+    each = next(x for x in said.splitlines() if x.startswith("auc of each class"))
+    assert re.search(r"'<30' \(p_<30\) (0\.\d{4})", each).group(1) in line
+
+
+def test_the_positive_class_of_two_values_has_the_auc_of_the_scores(writes):  # noqa: F811
+    client, user = writes
+    said = run_to_summary(client, user, SPEC | {"positive_class": "no"}, *frames())
+    line = next(x for x in said.splitlines() if x.startswith("positive class 'no'"))
+    auc = re.search(r"auc (0\.\d{4})", said).group(1)
+    assert f"AUC {auc}" in line and "column p_no" in line
+
+
+def test_a_positive_class_that_is_no_value_of_the_target_is_noted(writes):  # noqa: F811
+    client, user = writes
+    said = run_to_summary(client, user, SPEC | {"positive_class": "maybe"}, *several_values())
+    assert "note: positive_class 'maybe' is not a value of the target" in said
+    assert "p_<30" in said.split("note: positive_class")[1].split("\n")[0]
+
+
+def test_the_tool_takes_the_positive_class_instead_of_a_recoded_target(writes):  # noqa: F811
+    client, user = writes
+    tool = tool_list(client, bearer(client, user))["train_and_predict"]
+    assert "positive_class" in tool["inputSchema"]["properties"]
+    assert "positive_class" in tool["description"]
