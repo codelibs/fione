@@ -5021,6 +5021,32 @@ def test_a_column_named_like_an_identifier_comes_before_one_named_for_the_entity
     )
 
 
+def test_a_number_named_for_the_plural_of_the_entity_is_a_count_not_a_repeated_id():
+    rng = np.random.default_rng(0)
+    n = 600
+    keys = rng.integers(0, 40, n)
+    frame = pd.DataFrame(
+        {
+            "households_2": keys,
+            "customer": keys,
+            "x": rng.normal(size=n),
+            "label": rng.integers(0, 2, n),
+        }
+    )
+    found = [
+        col.name for col in builtin.repeated_id_columns(profile_dataset(frame, "label"), "label")
+    ]
+    assert found == ["customer"]
+    assert (
+        builtin.repeated_id_column(
+            profile_dataset(frame.assign(Users=keys).drop(columns="customer"), "label"), "label"
+        )
+        is None
+    )
+    labels = frame.assign(users=[f"u{k}" for k in keys]).drop(columns=["customer", "households_2"])
+    assert builtin.repeated_id_column(profile_dataset(labels, "label"), "label").name == "users"
+
+
 @pytest.mark.parametrize(
     ("name", "named"),
     [
