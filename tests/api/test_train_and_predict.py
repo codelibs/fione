@@ -6,6 +6,7 @@ import http.server
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -503,6 +504,9 @@ def test_a_target_of_several_values_goes_as_it_is_and_the_summary_gives_the_auc_
     assert "'<30' " in line and "'>30' " in line and "'NO' " in line
     assert "auc[" not in said.splitlines()[2]  # the line of the scores keeps to the overall ones
     assert "p_<30" in line  # it says which column each AUC is of
+    auc = {k: float(v) for k, v in re.findall(r"'([^']+)' \(p_[^)]*\) ([0-9.]+)", line)}
+    assert auc.keys() == {"<30", ">30", "NO"}
+    assert auc[">30"] < min(auc["<30"], auc["NO"])  # the middle class of the data is the hardest
 
 
 def test_a_target_of_two_values_has_no_auc_of_each_class_line(writes):  # noqa: F811
