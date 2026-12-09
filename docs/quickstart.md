@@ -210,7 +210,7 @@ settings, in the API, or to an MCP client or the assistant, which set it in the 
 Metrics that count right answers (accuracy, F1, kappa, ...) use the predicted class described
 below; with more than two classes precision, recall and F1 are the mean over the classes, and with
 two classes they describe the class listed last. The ranking measures (AUC, average precision,
-Gini, lift) are reported for two classes only; with three to twenty classes the scores have the AUC of each class against the others, in the model's run summary. Kappa and `qwk` take the classes in their sorted
+Gini, lift) are reported for two classes only; with three to twenty classes the summary of `train_and_predict` (see [MCP](mcp.md)) gives the AUC of each class against the others. Kappa and `qwk` take the classes in their sorted
 order, so `qwk` suits ratings. RMSLE, Poisson deviance and normalized Gini need target values of
 0 or more, MAPE and RMSPE need values other than 0, `rounded_qwk` needs whole numbers, and top-3 accuracy
 needs more than three classes and MAP@3 three or more; training stops with an error when the target does not fit.
