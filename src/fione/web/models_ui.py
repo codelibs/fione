@@ -1152,6 +1152,7 @@ def _model_view(
     metric_rows = [
         (str(name), _number(value))
         for name, value in (record.metrics if isinstance(record.metrics, dict) else {}).items()
+        if not str(name).startswith("auc_class[")  # of each class by position: no name to show
     ]
     return _view(
         request,

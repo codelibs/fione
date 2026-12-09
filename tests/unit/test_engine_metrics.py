@@ -613,3 +613,29 @@ def test_log1p_skew_spares_a_target_that_is_already_a_logarithm():
     logged = np.log1p(revenue)  # skewed above 1 by its zeros, and log1p leaves that as it is
     assert pd.Series(logged).skew() > metrics.TARGET_SKEW
     assert metrics.log1p_skew(logged) is None
+
+
+def test_several_classes_get_the_auc_of_each_against_the_rest_by_position():
+    out = metrics.summary("classification", MULTI_Y, MULTI)
+    for code in range(5):
+        assert out[f"auc_class[{code}]"] == pytest.approx(
+            sk.roc_auc_score(MULTI_Y == code, MULTI[:, code])
+        )
+    assert "auc" not in out  # the mean of them is not reported, as before
+
+
+def test_two_classes_have_no_auc_by_class():
+    assert not [k for k in metrics.summary("classification", BINARY_Y, BINARY) if "[" in k]
+
+
+def test_a_class_without_a_row_has_no_auc():
+    y = np.where(MULTI_Y == 4, 0, MULTI_Y)  # the last class never occurs
+    out = metrics.summary("classification", y, MULTI)
+    assert "auc_class[4]" not in out and "auc_class[0]" in out
+
+
+def test_over_many_classes_the_auc_of_each_is_left_out():
+    k = metrics.CLASS_AUC_LIMIT + 1
+    pred = _probabilities(2000, k)
+    out = metrics.summary("classification", _labels(pred), pred)
+    assert not [name for name in out if name.startswith("auc_class[")]

@@ -9,6 +9,8 @@ for a job. No ``Authorization`` header or cookie is needed: the token is the cre
 every token that will not be used gets the same 404.
 """
 
+import re
+
 from fastapi import APIRouter, Request
 from fastapi.responses import PlainTextResponse
 from starlette.concurrency import run_in_threadpool
@@ -38,6 +40,7 @@ _SHOWN_COLUMNS = 40
 _SHOWN_WARNINGS = 10
 _WARNING_CHARS = 400
 _SHOWN_METRICS = 4
+_CLASS_AUC = re.compile(r"auc_class\[(\d+)\]")  # the AUC of the class at that position
 
 
 def _access(request: Request, conn, token: str):
@@ -233,6 +236,29 @@ def _quoted(names: list[str]) -> str:
     return ", ".join(f"'{clean_text(n)}'" for n in names[:_SHOWN_COLUMNS])
 
 
+def _class_columns(columns: list[str]) -> list[str]:
+    """The probability columns of the classes: ``p_<class>`` right after ``predict``."""
+    found = []
+    for name in columns[1:]:
+        if not name.startswith("p_"):
+            break
+        found.append(name)
+    return found
+
+
+def _positive_class(positive: str, classes: list[str], metrics: dict, by_class: dict) -> str | None:
+    """The line about the class the goal asks for: its AUC against the others and the column of
+    its probability (None when the target has no such value)."""
+    column = clean_text(f"p_{positive}")
+    if column not in classes:
+        return None
+    auc = by_class.get(classes.index(column))
+    if auc is None and len(classes) == 2:
+        auc = metrics.get("auc")  # of two classes: the same either way
+    said = "" if auc is None else f": AUC {auc:.4f} against the others,"
+    return f"positive class '{column[2:]}'{said} probability in column {column}"
+
+
 def _summary(conn, run, training, prediction) -> str:
     result, report = training.result, run.report
     dataset = projects.get_dataset(conn, prediction.result["dataset_id"])
@@ -242,6 +268,8 @@ def _summary(conn, run, training, prediction) -> str:
         for k, v in (result.get("metrics") or {}).items()
         if isinstance(v, int | float) and not isinstance(v, bool)
     }
+    by_class = {int(m.group(1)): v for k, v in metrics.items() if (m := _CLASS_AUC.fullmatch(k))}
+    metrics = {k: v for k, v in metrics.items() if not _CLASS_AUC.fullmatch(k)}
     ordered = sorted(metrics, key=lambda k: k.lower() != metric)[:_SHOWN_METRICS]
     lines = [
         "done",
@@ -251,6 +279,21 @@ def _summary(conn, run, training, prediction) -> str:
         + ", ".join(f"{name} {metrics[name]:.4f}" for name in ordered),
         f"columns used ({len(report['used'])}): {_named(report['used'])}",
     ]
+    columns = [clean_text(n) for n, _ in dataset.schema]
+    classes = _class_columns(columns)
+    if by_class:  # a target of several values: the AUC of each class against the others
+        each = ", ".join(
+            f"'{classes[k][2:]}' ({classes[k]}) {v:.4f}"
+            for k, v in by_class.items()
+            if k < len(classes)
+        )
+        lines.insert(3, f"auc of each class against the others: {each}")
+    positive = run.spec.get("positive_class") or None  # an empty one is none
+    asked_class = (
+        None if positive is None else _positive_class(positive, classes, metrics, by_class)
+    )
+    if asked_class is not None:
+        lines.insert(3, asked_class)
     if report["left_out"]:
         left = [f"{clean_text(n)} ({r})" for n, r in report["left_out"].items()]
         lines.append("left out: " + "; ".join(left[:_SHOWN_COLUMNS]))
@@ -260,6 +303,13 @@ def _summary(conn, run, training, prediction) -> str:
             f"(time column '{clean_text(report['time_column'])}')"
         )
     lines += [f"note: {clean_text(n, _WARNING_CHARS)}" for n in report.get("notes", [])]
+    if positive is not None and asked_class is None:
+        said = f"positive_class '{clean_text(positive)}' is not a value of the target"
+        if classes:
+            said += f"; the probabilities are in {', '.join(classes)}"
+        else:
+            said = f"positive_class '{clean_text(positive)}' does not apply: the target is a number"
+        lines.append(f"note: {said}")
     notices = [
         event.data.get("message")
         for _, event in store.events_since(conn, prediction.id)
@@ -267,8 +317,7 @@ def _summary(conn, run, training, prediction) -> str:
     ]
     warnings = [*report["warnings"], *filter(None, notices)]
     lines += [f"warning: {clean_text(w, _WARNING_CHARS)}" for w in warnings[:_SHOWN_WARNINGS]]
-    columns = ", ".join(clean_text(n) for n, _ in dataset.schema)
-    lines.append(f"predictions: {dataset.n_rows} rows, columns {columns}")
+    lines.append(f"predictions: {dataset.n_rows} rows, columns {', '.join(columns)}")
     lines.append(
         "this run is complete: its warnings say how far the scores hold, and no other run is "
         "needed unless the files, the goal or the training time change"

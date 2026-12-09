@@ -6,6 +6,7 @@ import http.server
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -489,3 +490,105 @@ def test_a_report_stored_before_the_notes_still_reads(writes):  # noqa: F811
         conn.commit()
     said = client.get(f"/api/v1/runs/{token}").text
     assert "this run is complete" in said and "note:" not in said
+
+
+def test_a_target_of_several_values_goes_as_it_is_and_the_summary_gives_the_auc_of_each(writes):  # noqa: F811
+    client, user = writes
+    train, test = frames(300)
+    rng = np.random.default_rng(1)
+    z = train.a + 0.5 * rng.normal(size=len(train))
+    train["label"] = np.where(z > 0.8, "<30", np.where(z > -0.3, ">30", "NO"))
+    said = run_to_summary(client, user, SPEC | {"sort_metric": "auc"}, train, test)
+    assert "predictions: 60 rows, columns predict, p_<30, p_>30, p_NO" in said
+    line = next(x for x in said.splitlines() if x.startswith("auc of each class"))
+    assert "'<30' " in line and "'>30' " in line and "'NO' " in line
+    assert "auc[" not in said.splitlines()[2]  # the line of the scores keeps to the overall ones
+    assert "p_<30" in line  # it says which column each AUC is of
+    auc = {k: float(v) for k, v in re.findall(r"'([^']+)' \(p_[^)]*\) ([0-9.]+)", line)}
+    assert auc.keys() == {"<30", ">30", "NO"}
+    assert auc[">30"] < min(auc["<30"], auc["NO"])  # the middle class of the data is the hardest
+
+
+def test_a_target_of_two_values_has_no_auc_of_each_class_line(writes):  # noqa: F811
+    client, user = writes
+    said = run_to_summary(client, user, SPEC, *frames())
+    assert "auc of each class" not in said
+
+
+def test_the_tool_says_a_target_of_several_values_is_not_to_be_recoded(writes):  # noqa: F811
+    client, user = writes
+    said = tool_list(client, bearer(client, user))["train_and_predict"]["description"]
+    assert "several values" in said and "p_<class>" in said and "positive_class" in said
+
+
+def several_values(rows=300):
+    train, test = frames(rows)
+    rng = np.random.default_rng(1)
+    z = train.a + 0.5 * rng.normal(size=len(train))
+    return train.assign(label=np.where(z > 0.8, "<30", np.where(z > -0.3, ">30", "NO"))), test
+
+
+def test_the_positive_class_of_several_values_is_the_first_thing_the_summary_says(writes):  # noqa: F811
+    client, user = writes
+    said = run_to_summary(client, user, SPEC | {"positive_class": "<30"}, *several_values())
+    line = next(x for x in said.splitlines() if x.startswith("positive class '<30'"))
+    assert "column p_<30" in line and re.search(r"AUC 0\.\d{4}", line)
+    each = next(x for x in said.splitlines() if x.startswith("auc of each class"))
+    assert re.search(r"'<30' \(p_<30\) (0\.\d{4})", each).group(1) in line
+
+
+def test_the_positive_class_of_two_values_has_the_auc_of_the_scores(writes):  # noqa: F811
+    client, user = writes
+    said = run_to_summary(client, user, SPEC | {"positive_class": "no"}, *frames())
+    line = next(x for x in said.splitlines() if x.startswith("positive class 'no'"))
+    auc = re.search(r"auc (0\.\d{4})", said).group(1)
+    assert f"AUC {auc}" in line and "column p_no" in line
+
+
+def test_a_positive_class_that_is_no_value_of_the_target_is_noted(writes):  # noqa: F811
+    client, user = writes
+    said = run_to_summary(client, user, SPEC | {"positive_class": "maybe"}, *several_values())
+    assert "note: positive_class 'maybe' is not a value of the target" in said
+    assert "p_<30" in said.split("note: positive_class")[1].split("\n")[0]
+
+
+def test_the_tool_takes_the_positive_class_instead_of_a_recoded_target(writes):  # noqa: F811
+    client, user = writes
+    tool = tool_list(client, bearer(client, user))["train_and_predict"]
+    assert "positive_class" in tool["inputSchema"]["properties"]
+    assert "positive_class" in tool["description"]
+
+
+def test_a_positive_class_of_a_number_target_says_it_does_not_apply(writes):  # noqa: F811
+    client, user = writes
+    train, test = frames()
+    said = run_to_summary(
+        client,
+        user,
+        {"target": "a", "max_runtime_secs": 10, "positive_class": "yes"},
+        train.drop(columns="label"),
+        test.drop(columns="a", errors="ignore"),
+    )
+    assert "note: positive_class 'yes' does not apply: the target is a number" in said
+
+
+def test_an_empty_positive_class_is_the_same_as_none(writes):  # noqa: F811
+    client, user = writes
+    said = run_to_summary(client, user, SPEC, *several_values())
+    empty = run_to_summary(client, user, SPEC | {"positive_class": ""}, *several_values())
+    assert "positive" not in empty and "positive" not in said
+
+
+def test_the_class_labels_stay_out_of_what_an_mcp_client_reads_of_the_model(writes):  # noqa: F811
+    client, user = writes
+    train, test = several_values()
+    train["label"] = train["label"].map({"<30": "Alice Smith", ">30": "Bob Jones", "NO": "Carol"})
+    said = run_to_summary(client, user, SPEC, train, test)
+    project_id, model_id = re.search(r"project (\S+), model (\d+)", said).groups()
+    headers = bearer(client, user)
+    leaderboard = call(client, headers, "get_leaderboard", {"model_id": int(model_id)})
+    jobs_ = call(client, headers, "list_jobs", {"project_id": project_id})
+    seen = json.dumps([leaderboard, jobs_])
+    assert "auc_class[" in seen or "metrics" in seen
+    for label in ("Alice", "Bob", "Carol"):
+        assert label not in seen

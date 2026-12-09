@@ -256,7 +256,14 @@ def _train_and_predict(ctx: ToolContext, args: dict) -> dict:
         name = f"Predict {args['target']}"[:_NAME_CHARS]
         project_id = _create_project(ctx, {"name": name})["project_id"]
     runtime = args.get("max_runtime_secs", run_tokens.DEFAULT_RUNTIME_SECS)
-    keys = ("target", "sort_metric", "time_column", "ignored_columns", "id_columns")
+    keys = (
+        "target",
+        "sort_metric",
+        "positive_class",
+        "time_column",
+        "ignored_columns",
+        "id_columns",
+    )
     spec = {k: args[k] for k in keys if k in args} | {"max_runtime_secs": runtime}
     token = run_tokens.create(ctx.conn, ctx.user.id, project_id, spec)
     limit = runtime + _RUN_MARGIN_SECS
@@ -400,6 +407,10 @@ for _tool in (
         "preparing columns first is not needed. One run is enough: its warnings say how far the "
         "scores hold and are no reason to run again. "
         "ignored_columns is for a column that will not exist when predicting for real. "
+        "A target of several values is sent as it is, not recoded to two: the predictions have "
+        "the probability `p_<class>` of each class, and when the goal asks for one of the "
+        "values, give it as positive_class: the summary gives its AUC against the others and "
+        "its column. "
         "Makes a new project unless project_id is given. The URL "
         f"takes the files for {run_tokens.START_TTL_SECS // 60} minutes.",
         _schema(
@@ -412,6 +423,13 @@ for _tool in (
                 "sort_metric": {
                     "type": "string",
                     "description": "the score the goal names (auc, rmse, f1, ...)",
+                },
+                "positive_class": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "of a target of several values, the one whose probability "
+                    "the goal asks for: the summary gives its AUC against the others and the "
+                    "column p_<value> that holds it. The target is not recoded",
                 },
                 "time_column": {
                     **_COLUMN,
