@@ -808,6 +808,20 @@ _ENTITY = re.compile(
     r"|player|device|session|household|account|query|qid|group)s?[\W\d_]*$)"
 )
 _ID_NAME = re.compile(f"{_IDENTIFIER.pattern}|{_ENTITY.pattern}")
+# A number named for the plural of the one the rows concern is how many of them there are
+# (households in a block, customers in a store), not who the row is about.
+_ENTITY_COUNT = re.compile(r"(?i:s[\W\d_]*$)")
+
+
+def _counts_the_entity(col: ColumnProfile) -> bool:
+    """Whether ``col`` is a number named for the plural of the entity (a count, not an id)."""
+    return (
+        col.kind == "numeric"
+        and _ENTITY.search(col.name) is not None
+        and _ENTITY_COUNT.search(col.name) is not None
+    )
+
+
 # The number of different values of a column per key, as a join's summary names it
 # (order_id_nunique): a count, not the identifier it counts
 _DIFFERENT_VALUES = re.compile(r"(.+)_nunique(?:_\d+)?")
@@ -1280,6 +1294,7 @@ def repeated_id_columns(profile: DatasetProfile, target: str) -> list[ColumnProf
         if col.name != target
         and col.kind in ("categorical", "numeric", "text")
         and _ID_NAME.search(col.name)
+        and not _counts_the_entity(col)
         and col.name not in counts
         and col.n_unique >= REPEATED_ID_GROUPS
         and profile.n_rows >= REPEATED_ID_MIN_ROWS * col.n_unique
