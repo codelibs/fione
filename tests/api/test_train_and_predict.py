@@ -166,6 +166,20 @@ def test_a_run_trains_predicts_and_gives_the_file(writes):  # noqa: F811
     assert "columns used (2): a, b" in said
 
 
+def test_the_predictions_file_has_predict_then_the_classes_then_the_ids(writes):  # noqa: F811
+    client, user = writes
+    token, _ = new_run(client, user)
+    send(client, token)
+    work(client)
+    client.get(f"/api/v1/runs/{token}/predictions.csv")
+    work(client)
+    got = pd.read_csv(io.BytesIO(client.get(f"/api/v1/runs/{token}/predictions.csv").content))
+    assert list(got.columns) == ["predict", "p_no", "p_yes", "row_id"]
+    said = tool_list(client, bearer(client, user))["train_and_predict"]["description"]
+    assert "`predict`, then `p_<class>`" in said and "then the id columns" in said
+    assert "the ids, `predict`" not in said  # the ids come last, as in the file
+
+
 def test_a_file_that_cannot_be_read_can_be_sent_again(writes):  # noqa: F811
     client, user = writes
     token, project_id = new_run(client, user)
@@ -474,6 +488,8 @@ def test_an_empty_list_of_ids_is_taken_as_it_is(writes):  # noqa: F811
     train, test = frames()
     said = run_to_summary(client, user, SPEC | {"id_columns": []}, train, test)
     assert "note:" not in said and "this run is complete" in said
+    columns = said.split("columns ")[-1].split("\n")[0].split(", ")
+    assert columns == ["predict", "p_no", "p_yes", *test.columns]  # no ids: the whole file
 
 
 def test_a_report_stored_before_the_notes_still_reads(writes):  # noqa: F811
