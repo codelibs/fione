@@ -5045,6 +5045,9 @@ def test_a_number_named_for_the_plural_of_the_entity_is_a_count_not_a_repeated_i
     )
     labels = frame.assign(users=[f"u{k}" for k in keys]).drop(columns=["customer", "households_2"])
     assert builtin.repeated_id_column(profile_dataset(labels, "label"), "label").name == "users"
+    for name in ("customers_id", "customer_id"):
+        ids = frame.assign(**{name: keys}).drop(columns=["customer", "households_2"])
+        assert builtin.repeated_id_column(profile_dataset(ids, "label"), "label").name == name
 
 
 @pytest.mark.parametrize(
