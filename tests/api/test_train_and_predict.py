@@ -489,3 +489,29 @@ def test_a_report_stored_before_the_notes_still_reads(writes):  # noqa: F811
         conn.commit()
     said = client.get(f"/api/v1/runs/{token}").text
     assert "this run is complete" in said and "note:" not in said
+
+
+def test_a_target_of_several_values_goes_as_it_is_and_the_summary_gives_the_auc_of_each(writes):  # noqa: F811
+    client, user = writes
+    train, test = frames(300)
+    rng = np.random.default_rng(1)
+    z = train.a + 0.5 * rng.normal(size=len(train))
+    train["label"] = np.where(z > 0.8, "<30", np.where(z > -0.3, ">30", "NO"))
+    said = run_to_summary(client, user, SPEC | {"sort_metric": "auc"}, train, test)
+    assert "predictions: 60 rows, columns predict, p_<30, p_>30, p_NO" in said
+    line = next(x for x in said.splitlines() if x.startswith("auc of each class"))
+    assert "'<30' " in line and "'>30' " in line and "'NO' " in line
+    assert "auc[" not in said.splitlines()[2]  # the line of the scores keeps to the overall ones
+    assert "p_<30" in line  # it says which column each AUC is of
+
+
+def test_a_target_of_two_values_has_no_auc_of_each_class_line(writes):  # noqa: F811
+    client, user = writes
+    said = run_to_summary(client, user, SPEC, *frames())
+    assert "auc of each class" not in said
+
+
+def test_the_tool_says_a_target_of_several_values_is_not_to_be_recoded(writes):  # noqa: F811
+    client, user = writes
+    said = tool_list(client, bearer(client, user))["train_and_predict"]["description"]
+    assert "several values" in said and "p_<class>" in said and "AUC of each class" in said

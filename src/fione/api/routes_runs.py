@@ -9,6 +9,8 @@ for a job. No ``Authorization`` header or cookie is needed: the token is the cre
 every token that will not be used gets the same 404.
 """
 
+import re
+
 from fastapi import APIRouter, Request
 from fastapi.responses import PlainTextResponse
 from starlette.concurrency import run_in_threadpool
@@ -38,6 +40,7 @@ _SHOWN_COLUMNS = 40
 _SHOWN_WARNINGS = 10
 _WARNING_CHARS = 400
 _SHOWN_METRICS = 4
+_CLASS_AUC = re.compile(r"auc\[.*\]", re.DOTALL)  # the AUC of one class (``metrics.summary``)
 
 
 def _access(request: Request, conn, token: str):
@@ -242,6 +245,8 @@ def _summary(conn, run, training, prediction) -> str:
         for k, v in (result.get("metrics") or {}).items()
         if isinstance(v, int | float) and not isinstance(v, bool)
     }
+    by_class = {k: v for k, v in metrics.items() if _CLASS_AUC.fullmatch(k)}
+    metrics = {k: v for k, v in metrics.items() if k not in by_class}
     ordered = sorted(metrics, key=lambda k: k.lower() != metric)[:_SHOWN_METRICS]
     lines = [
         "done",
@@ -251,6 +256,12 @@ def _summary(conn, run, training, prediction) -> str:
         + ", ".join(f"{name} {metrics[name]:.4f}" for name in ordered),
         f"columns used ({len(report['used'])}): {_named(report['used'])}",
     ]
+    if by_class:  # a target of several values: the AUC of each class against the others
+        each = ", ".join(
+            f"'{clean_text(k[4:-1])}' (p_{clean_text(k[4:-1])}) {v:.4f}"
+            for k, v in by_class.items()
+        )
+        lines.insert(3, f"auc of each class against the others: {each}")
     if report["left_out"]:
         left = [f"{clean_text(n)} ({r})" for n, r in report["left_out"].items()]
         lines.append("left out: " + "; ".join(left[:_SHOWN_COLUMNS]))

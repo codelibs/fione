@@ -43,7 +43,7 @@ WRITE_INSTRUCTIONS = (
     "have a shell: call train_and_predict and run the command it returns. It trains, predicts, "
     "saves the predictions as a file and prints the validation scores and the columns used and "
     "left out; no other tool is needed. Send the files as they are (dates, ids and empty "
-    "columns are handled) and run it once. "
+    "columns are handled, and a target of several values is not recoded) and run it once. "
     "Tools over the Fione projects the token's user can read. train_and_predict, "
     "create_project, upload_dataset, create_upload_url, start_training, start_batch_predict, "
     "run_module and cancel_job need write access; the others only read. Step by step: "

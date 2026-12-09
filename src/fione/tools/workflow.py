@@ -400,6 +400,9 @@ for _tool in (
         "preparing columns first is not needed. One run is enough: its warnings say how far the "
         "scores hold and are no reason to run again. "
         "ignored_columns is for a column that will not exist when predicting for real. "
+        "A target of several values is sent as it is, not recoded to two: the predictions have "
+        "the probability `p_<class>` of each class (for one class, take that column), and the "
+        "summary gives the AUC of each class against the others. "
         "Makes a new project unless project_id is given. The URL "
         f"takes the files for {run_tokens.START_TTL_SECS // 60} minutes.",
         _schema(

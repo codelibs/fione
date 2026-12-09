@@ -2028,7 +2028,14 @@ class AutoML:
             feature_importance=feature_importance(members, prep),
             stop_reason=stop_reason,
             config=c,
-            metrics=metrics.summary(task, y_seen[rows], blended, prior, c.quantile),
+            metrics=metrics.summary(
+                task,
+                y_seen[rows],
+                blended,
+                prior,
+                c.quantile,
+                classes if task == "classification" else None,
+            ),
             prep=prep,
             members=members,
             label_dtype=target.dtype,
@@ -2069,7 +2076,14 @@ class AutoML:
         if not too_good:  # a score that good is the news, whatever the rows
             self._notice_small_data(task, model, len(rows), finished)
         if level is not None:  # the notices above judged the difference the models learned
-            model.metrics = metrics.summary(task, given, delivered, prior, c.quantile)
+            model.metrics = metrics.summary(
+                task,
+                given,
+                delivered,
+                prior,
+                c.quantile,
+                classes if task == "classification" else None,
+            )
         self._event(
             "finished",
             stop_reason=stop_reason,
