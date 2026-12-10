@@ -1337,3 +1337,39 @@ def test_a_family_whose_fits_the_deadline_cut_short_says_so(monkeypatch):
 
 def test_a_family_that_stops_by_itself_gets_no_cut_notice(monkeypatch):
     assert _fit_cut_notices("Slow", _SlowFamily, monkeypatch, 30, max_trials=2) == []
+
+
+def _boosted_families_after_a_cut_one(monkeypatch, classes):
+    from fione.engine.automl import AutoML
+    from fione.engine.config import TrainConfig
+
+    names = ["LightGBM", "XGBoost"]
+    for name in names:
+        monkeypatch.setitem(FAMILIES, name, type(name, (_BoostingFamily,), {"name": name}))
+    X, y = make_classification(
+        400, 8, n_informative=5, n_classes=classes, n_clusters_per_class=1, random_state=0
+    )
+    X = pd.DataFrame(X, columns=[f"x{i}" for i in range(8)])
+    prep, y, folds = _setup(X, y, nfolds=2)
+    events = []
+    automl = AutoML(TrainConfig(target="y"), events.append, families=names)
+    results, _, reasons, _, _ = automl._search(
+        names, X, y, folds, "classification", prep, Deadline(1.0), None, None
+    )
+    skipped = [e.data for e in events if e.data.get("kind") == "family_skipped"]
+    return results, reasons, skipped
+
+
+def test_a_boosting_family_is_not_run_after_a_sibling_whose_fits_were_all_cut_on_many_classes(
+    monkeypatch,
+):
+    results, reasons, skipped = _boosted_families_after_a_cut_one(monkeypatch, 12)
+    assert list(results) == ["LightGBM"]
+    assert [n["family"] for n in skipped] == ["XGBoost"]
+    assert reasons["XGBoost"] == "time"
+
+
+def test_a_boosting_family_is_run_after_a_cut_sibling_on_few_classes(monkeypatch):
+    results, _, skipped = _boosted_families_after_a_cut_one(monkeypatch, 4)
+    assert list(results) == ["LightGBM", "XGBoost"]
+    assert skipped == []

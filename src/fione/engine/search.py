@@ -83,6 +83,8 @@ class FamilyResult:
     # mean of the repeats' scores. Empty when the folds are not repeated.
     oofs: list[np.ndarray] = field(default_factory=list)
     repeats: int = 1
+    # Every early-stopped fit of the family was stopped by its time limit.
+    all_fits_cut: bool = False
 
     def stacked(self, rows: np.ndarray) -> np.ndarray:
         """The predictions of ``rows`` in all repeats, one repeat below the other."""
@@ -576,6 +578,7 @@ def run_family(
             list(runners_up),
             outcome.oofs if repeats > 1 else [],
             repeats,
+            spec.fits > 0 and spec.cut_fits == spec.fits,
         )
 
     return result(*leaders[0][:4], [result(*leader) for leader in leaders[1:]])

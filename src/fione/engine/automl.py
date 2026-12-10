@@ -90,7 +90,10 @@ trial cut short by a small share scores worse), those after it getting what rema
 trials stay within the share. A family whose first trial does not fit even then (a text model
 fits all its data in one unit and cannot be cut short) has no model; a ``notice`` says that the
 trial did not finish and the least its folds need. The late families that are not run for lack
-of time are named in one ``notice``.
+of time are named in one ``notice``. On a table of more than ``CUT_SKIP_CLASSES`` classes, a
+boosting family (``BOOSTED_FAMILIES``) is not run after an earlier one whose fits were all cut
+by their time limit, when it would get no more time than that one had; a ``notice`` of kind
+``family_skipped`` says so.
 
 A family that raises (a library failure) is skipped with a ``notice`` of kind ``family_error``,
 keeping its best trial so far; a refit that raises falls back to the fold models with a
@@ -234,6 +237,12 @@ LATE_SHARE = 0.15  # of the search time is kept for the late families, when any 
 # a boosting family needs minutes for one trial, and a trial cut short by a small share scores
 # worse. Where every family already fits a trial in its share, it changes nothing.
 FIRST_TRIAL_SHARE = 0.5
+# The boosting families that cost the most per round on many classes. On a table of more than
+# ``CUT_SKIP_CLASSES`` classes the first of them may need more time for a trial than it is given
+# and have every fit stopped by its time limit; one after it that would get no more time than that
+# is not run, and the time goes to the families that finish.
+BOOSTED_FAMILIES = frozenset({"LightGBM", "LightGBM_Levels", "CatBoost", "XGBoost"})
+CUT_SKIP_CLASSES = 10
 # target_transform "auto": the metrics that rank the two searches (errors in the target's own
 # units, lower is better), the least gain of the second search that is taken (two runs of the same
 # configuration can differ by that much), and the least time, in seconds, that each of the two
@@ -2395,6 +2404,8 @@ class AutoML:
         errors: dict[str, Exception] = {}
         finished = 0
         skipped: list[str] = []  # late families not run for lack of time
+        # A boosting family on many classes whose fits were all cut, and the time it was given.
+        cut_sibling, cut_secs = None, 0.0
         # With late families to run, the base ones share the search time less ``LATE_SHARE``:
         # their shares are scaled by 1 - LATE_SHARE; what they leave unused is left over too.
         # The family a late one is a variant of keeps its share as without late families.
@@ -2434,6 +2445,16 @@ class AutoML:
             # the boosting ones by priority, each finishing a trial while those after it get
             # what remains.
             allowed = share if late else max(share, FIRST_TRIAL_SHARE * left)
+            if cut_sibling is not None and name in BOOSTED_FAMILIES and allowed <= cut_secs:
+                reasons[name] = "time"
+                self._notice(
+                    f"{name}: not run, {cut_sibling} was given {cut_secs:.0f} s and every one "
+                    "of its fits was stopped by the time limit before it would have stopped by "
+                    f"itself, and {name} would get {allowed:.0f} s",
+                    kind="family_skipped",
+                    family=name,
+                )
+                continue
             try:
                 result = run_family(
                     name,
@@ -2468,6 +2489,14 @@ class AutoML:
                 self.emit(error_notice("family_error", name, e))
                 reasons[name], errors[name] = "error", e
                 continue
+            if (
+                task == "classification"
+                and name in BOOSTED_FAMILIES
+                and cut_sibling is None
+                and result.all_fits_cut
+                and int(y.max()) + 1 > CUT_SKIP_CLASSES
+            ):
+                cut_sibling, cut_secs = name, allowed
             if result.error is not None:
                 errors[name] = result.error
             finished += result.trials
