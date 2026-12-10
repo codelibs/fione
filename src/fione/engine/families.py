@@ -1151,18 +1151,21 @@ class Levels:
 
 class TextModel:
     """TF-IDF of the text columns beside the dense columns of the text view, and a linear model
-    on both. ``baseline_`` is the training mean of every input of the linear model."""
+    on both. The dense columns enter multiplied by ``scale`` (see ``TextLinear.dense_pow``).
+    ``baseline_`` is the training mean of every input of the linear model."""
 
-    def __init__(self, dense, texts, vectorizers, model, baseline):
+    scale = 1.0  # of the dense columns beside the words (models saved without it read 1)
+
+    def __init__(self, dense, texts, vectorizers, model, baseline, scale=1.0):
         self.dense, self.texts, self.vectorizers = dense, texts, vectorizers
-        self.model, self.baseline_ = model, baseline
+        self.model, self.baseline_, self.scale = model, baseline, scale
 
     @property
     def classes_(self):
         return self.model.classes_
 
     def matrix(self, X: pd.DataFrame):
-        parts = [sparse.csr_matrix(X[self.dense].to_numpy(np.float64))]
+        parts = [sparse.csr_matrix(X[self.dense].to_numpy(np.float64) * self.scale)]
         parts += [
             v.transform(X[c]).astype(np.float64)
             for c, v in zip(self.texts, self.vectorizers, strict=True)
@@ -1196,7 +1199,9 @@ class TextLinear(FamilySpec):
     name = "TextLinear"
     view = "text"
     seeded = False
-    defaults = {"C": 4.0}
+    defaults = {"C": 4.0, "dense_pow": 1.0}
+    # A larger C, then the dense columns as they are
+    starts = ({"C": 30.0, "dense_pow": 1.0}, {"C": 4.0, "dense_pow": 0.0})
     max_iter = 300
     words = TEXT_WORDS  # words and word pairs kept per text column
     chars = 0  # character n-grams kept per text column
@@ -1204,6 +1209,12 @@ class TextLinear(FamilySpec):
     reference = "TextLinear"  # the family ``cost`` is relative to
     keeps_share = True  # the reference family has its time as without the late families
     probe_slack = TEXT_PROBE_SLACK
+    # The standardised dense columns enter multiplied by ``n ** (-dense_pow / 2)`` for ``n`` of
+    # them: with 1, a row of them has about the length of a row of words (TF-IDF rows have length
+    # 1) and C weighs the two alike; with 0, they enter as they are, which suits many columns that
+    # each tell something. The first two trials balance them, the third does not, then the
+    # search chooses.
+    dense_pow = 1.0  # when the parameters name none
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -1232,7 +1243,10 @@ class TextLinear(FamilySpec):
         return self._words[key]
 
     def space(self, trial):
-        return {"C": trial.suggest_float("C", 1e-2, 1e3, log=True)}
+        return {
+            "C": trial.suggest_float("C", 1e-2, 1e3, log=True),
+            "dense_pow": trial.suggest_float("dense_pow", 0.0, 1.0),
+        }
 
     def _vectorizers(self, texts: pd.Series) -> list[TfidfVectorizer]:
         found = [
@@ -1250,7 +1264,8 @@ class TextLinear(FamilySpec):
         # A column read in several ways appears once per way.
         read = [(c, v) for c in columns for v in self._read(X_tr[c])]
         texts, vectorizers = [c for c, _ in read], [v for _, v in read]
-        shell = TextModel(dense, texts, vectorizers, None, None)
+        scale = len(dense) ** (-params.get("dense_pow", self.dense_pow) / 2) if dense else 1.0
+        shell = TextModel(dense, texts, vectorizers, None, None, scale)
         M = shell.matrix(X_tr)
         if self.classification:
             model = LogisticRegression(C=params["C"], max_iter=self.max_iter)
@@ -1261,7 +1276,9 @@ class TextLinear(FamilySpec):
         with threadpool_limits(limits=SMALL_DATA_THREADS, user_api="blas"):
             model.fit(M, y_tr, sample_weight=sample_weight)
         deadline.remaining()  # consulted once, so that the unit time is measured (see ``fit``)
-        return TextModel(dense, texts, vectorizers, model, np.asarray(M.mean(axis=0)).ravel())
+        return TextModel(
+            dense, texts, vectorizers, model, np.asarray(M.mean(axis=0)).ravel(), scale
+        )
 
     def _full_rounds(self, rounds: int) -> int:
         return 1
@@ -1275,6 +1292,7 @@ class TextLinear(FamilySpec):
 
     def importance(self, model) -> np.ndarray:
         weight = np.abs(np.atleast_2d(model.model.coef_)).sum(axis=0)
+        weight[: len(model.dense)] *= model.scale  # in units of the standardised columns
         names = list(model.dense)
         for column, width in zip(model.texts, model.blocks()[1:], strict=True):
             names += [column] * width
@@ -1318,6 +1336,8 @@ class LinearWide(TextLinear):
 
     name = "LinearWide"
     view = "levels"
+    starts = ()
+    dense_pow = 0.0  # its levels are 0/1 columns of the same kind as the dense ones
     probe_slack = 1.0  # reads no text: the probe's estimate holds as for the other families
     defaults = {"C": 0.1}
     cost = 3.0

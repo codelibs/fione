@@ -331,7 +331,7 @@ def _text_linear_contributions(model, view: pd.DataFrame) -> tuple[np.ndarray, n
     names = [*model.dense, *model.texts]
     owner = owners(names)
     out = np.zeros((len(view), coef.shape[0], owner.max() + 1))
-    dense = view[model.dense].to_numpy(np.float64)
+    dense = view[model.dense].to_numpy(np.float64) * model.scale
     width = len(model.dense)
     phi = (dense - model.baseline_[:width])[:, None, :] * coef[None, :, :width]
     np.add.at(out, (slice(None), slice(None), owner[:width]), phi)
