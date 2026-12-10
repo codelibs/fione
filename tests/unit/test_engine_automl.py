@@ -1821,6 +1821,91 @@ def test_text_linear_separates_texts_that_differ_only_in_punctuation():
     assert (spec.predict(model, view).argmax(axis=1) == y).all()
 
 
+def _words_and_noise_numbers(n: int, seed: int) -> tuple[pd.DataFrame, np.ndarray]:
+    """A text whose first words tell the class, beside 60 numbers that tell nothing."""
+    rng = np.random.default_rng(seed)
+    words = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu".split()
+    y = rng.integers(0, 2, n)
+    texts = [
+        " ".join(
+            rng.choice(words[:6] if c else words[6:], 3).tolist() + rng.choice(words, 3).tolist()
+        )
+        for c in y
+    ]
+    numbers = {f"n{i}": rng.normal(size=n) for i in range(60)}
+    return pd.DataFrame({"post": texts, **numbers}), y
+
+
+def test_text_linear_weighs_many_dense_columns_as_one_block_beside_the_words(monkeypatch):
+    from fione.engine import families
+    from fione.engine.prep import Prep
+
+    train, y = _words_and_noise_numbers(150, seed=1)
+    test, y_test = _words_and_noise_numbers(600, seed=2)
+    prep = Prep().fit(train)
+    spec = families.TextLinear("classification", 2)
+
+    def accuracy() -> tuple[float, float]:
+        model = spec.fit({"C": 10.0}, prep.text(train), y, None, None, search.Deadline(60))
+        hits = spec.predict(model, prep.text(test)).argmax(axis=1) == y_test
+        return float(hits.mean()), model.scale
+
+    balanced, scale = accuracy()
+    assert scale == pytest.approx(1 / np.sqrt(60), rel=0.2)  # the number columns, a few more
+    assert families.TextLinear.defaults["dense_pow"] == 1.0
+    assert {"C": 4.0, "dense_pow": 0.0} in families.TextLinear.starts  # the old way is tried too
+    assert balanced > 0.85
+    monkeypatch.setattr(families.TextLinear, "dense_pow", 0.0)
+    unscaled, scale = accuracy()
+    assert scale == 1.0
+    assert unscaled < balanced - 0.1
+
+
+def test_text_linear_keeps_the_scale_of_its_dense_columns_for_prediction():
+    from fione.engine import families
+    from fione.engine.prep import Prep
+
+    train, y = _words_and_noise_numbers(150, seed=1)
+    prep = Prep().fit(train)
+    spec = families.TextLinear("classification", 2)
+    model = spec.fit({"C": 10.0}, prep.text(train), y, None, None, search.Deadline(60))
+    restored = pickle.loads(pickle.dumps(model))
+    view = prep.text(train)
+    assert restored.scale == model.scale < 1.0
+    assert np.allclose(spec.predict(restored, view), spec.predict(model, view))
+
+
+def test_text_linear_reports_the_importance_of_its_dense_columns_in_standardised_units():
+    from fione.engine import families
+    from fione.engine.prep import Prep
+
+    train, y = _words_and_noise_numbers(150, seed=1)
+    prep = Prep().fit(train)
+    spec = families.TextLinear("classification", 2)
+    model = spec.fit({"C": 10.0}, prep.text(train), y, None, None, search.Deadline(60))
+    assert model.scale < 1.0
+    weight = np.abs(np.atleast_2d(model.model.coef_)).sum(axis=0)
+    width = len(model.dense)
+    expected = weight[:width].sum() * model.scale + weight[width:].sum()
+    assert spec.importance(model).sum() == pytest.approx(expected)
+
+
+def test_a_text_model_saved_without_a_scale_reads_its_dense_columns_as_they_are():
+    from fione.engine import families
+    from fione.engine.prep import Prep
+
+    train, y = _words_and_noise_numbers(150, seed=1)
+    prep = Prep().fit(train)
+    view = prep.text(train)
+    spec = families.TextLinear("classification", 2)
+    model = spec.fit({"C": 10.0}, view, y, None, None, search.Deadline(60))
+    assert model.scale < 1.0
+    model.__dict__.pop("scale")  # as a model pickled before the scale existed
+    assert model.scale == 1.0
+    dense = model.matrix(view)[:, : len(model.dense)].toarray()
+    assert np.allclose(dense, view[model.dense].to_numpy(float))
+
+
 def test_text_linear_fits_with_few_blas_threads(monkeypatch):
     from contextlib import contextmanager
 
