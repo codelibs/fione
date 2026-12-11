@@ -159,12 +159,38 @@ def test_trials_table_lists_finished_trials(iris):
     assert isinstance(json.loads(trials["params"].iloc[0]), dict)
 
 
+def test_an_extra_family_runs_in_the_search_time_the_others_leave():
+    # Linear and LightGBM end by themselves long before the search time does; LightGBM_Extra
+    # then runs on what is left, as a family of its own, and is a candidate of the blend.
+    events = []
+    model = _fit(
+        _binary(),
+        events,
+        families=["Linear", "LightGBM", "LightGBM_Extra"],
+        target="y",
+        stopping_rounds=2,
+    )
+    assert {"Linear", "LightGBM", "LightGBM_Extra"} == set(model.trials["family"])
+    assert not [e for e in events if e.type == "notice" and "LightGBM_Extra" in e.data["message"]]
+    assert "LightGBM_Extra" in set(model.leaderboard["family"])
+
+
+def test_extra_families_wait_for_the_others_under_a_trial_limit():
+    # max_models counts the base families first: a limit of one trial each leaves none for them.
+    model = _fit(_binary(), target="y", max_models=len(FAMILY_ORDER))
+    assert "LightGBM_Extra" not in set(model.trials["family"])
+    assert AutoML(TrainConfig("y")).extra == list(automl_module.EXTRA_ORDER)
+
+
 def test_every_family_is_listed_once():
     # FAMILIES, FAMILY_ORDER and FAMILY_WEIGHTS must agree.
     core = {"LightGBM", "XGBoost", "RandomForest", "ExtraTrees", "Linear", "DeepLearning"}
     assert core <= set(FAMILY_ORDER)
     opt_in = set(automl_module.OPT_IN_ORDER)
-    assert set(FAMILY_ORDER) | set(LATE_ORDER) | opt_in == set(FAMILIES)
+    extra = set(automl_module.EXTRA_ORDER)
+    assert set(FAMILY_ORDER) | set(LATE_ORDER) | extra | opt_in == set(FAMILIES)
+    assert not extra & (set(FAMILY_ORDER) | set(LATE_ORDER) | opt_in)
+    assert extra == set(automl_module.EXTRA_WEIGHTS)
     assert {name for name in FAMILIES if FAMILIES[name].opt_in} == opt_in
     assert not set(FAMILY_ORDER) & set(LATE_ORDER) and not opt_in & set(FAMILY_ORDER)
     assert opt_in == set(automl_module.OPT_IN_WEIGHTS)

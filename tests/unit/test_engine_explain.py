@@ -11,7 +11,7 @@ from scipy.special import expit, softmax
 from sklearn.tree import ExtraTreeClassifier, ExtraTreeRegressor
 
 from fione.engine import explain
-from fione.engine.automl import FAMILY_ORDER, LATE_ORDER, AutoML
+from fione.engine.automl import EXTRA_ORDER, FAMILY_ORDER, LATE_ORDER, AutoML
 from fione.engine.config import ConfigError, Deadline, TrainConfig
 from fione.engine.explain import (
     ICE_ROWS,
@@ -108,7 +108,7 @@ def _fit(task: str) -> TrainedModel:
     )
     frame = _task_frame(task, _frame())
     model = AutoML(config).fit(frame)
-    for name in LATE_ORDER:
+    for name in (*LATE_ORDER, *EXTRA_ORDER):
         if name in FAMILY_NAMES:
             model.cv_models[name] = _late_models(model, frame, name)
     missing = sorted(set(FAMILY_NAMES) - set(model.cv_models))

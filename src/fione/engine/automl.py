@@ -31,6 +31,10 @@ spec 5.1/5.7) and spends it in phases:
    family it varies). When any applies, ``LATE_SHARE`` of the search
    time is kept for them, taken from
    the base families' shares (scaled to 0.85) except TextLinear's, which is as without them.
+   After the late families come the *extra* ones (``EXTRA_ORDER``, LightGBM_Extra: LightGBM with
+   randomly cut trees; more are added in the order of their priority), which take only the
+   search time still left and nothing that is kept for another phase: a run that used its search
+   time before them is as it was.
    The late families get what is left of the search time (that and what the base families
    leave), never the time of the later phases:
    each one the search time still left times its ``LATE_WEIGHTS`` share among the late families
@@ -230,6 +234,13 @@ LATE_WEIGHTS = {
     "LinearValues": 1 / 16,
     **{name: weight * 15 / 16 for name, weight in _WITHOUT_VALUES.items()},
 }
+# The extra families come after the late ones, last of all: patterns beyond what the base and late
+# families cover, in the order of their priority. They are given no time of their own: each takes
+# its ``EXTRA_WEIGHTS`` share of the search time that is still left when it comes, which is none
+# when the earlier families used the search time (a short run), so a fit that has no time to spare
+# is what it was without them. A first trial that would not fit its share is not started.
+EXTRA_ORDER = ("LightGBM_Extra",)
+EXTRA_WEIGHTS = {"LightGBM_Extra": 1.0}
 LATE_SHARE = 0.15  # of the search time is kept for the late families, when any applies
 # The first trial of a base family may take up to this share of the search time left, if that is
 # more than the family's share. Two cases need it: a text model fits all its data in one unit and
@@ -241,7 +252,9 @@ FIRST_TRIAL_SHARE = 0.5
 # ``CUT_SKIP_CLASSES`` classes the first of them may need more time for a trial than it is given
 # and have every fit stopped by its time limit; one after it that would get no more time than that
 # is not run, and the time goes to the families that finish.
-BOOSTED_FAMILIES = frozenset({"LightGBM", "LightGBM_Levels", "CatBoost", "XGBoost"})
+BOOSTED_FAMILIES = frozenset(
+    {"LightGBM", "LightGBM_Levels", "CatBoost", "XGBoost", "LightGBM_Extra"}
+)
 CUT_SKIP_CLASSES = 10
 # target_transform "auto": the metrics that rank the two searches (errors in the target's own
 # units, lower is better), the least gain of the second search that is taken (two runs of the same
@@ -468,7 +481,7 @@ class AutoML:
         self.emit = emit
         self.should_stop = should_stop
         self._families_arg = families
-        known = [*FAMILY_ORDER, *LATE_ORDER, *OPT_IN_ORDER]
+        known = [*FAMILY_ORDER, *LATE_ORDER, *EXTRA_ORDER, *OPT_IN_ORDER]
         unknown = sorted(set(families or ()) - set(known))
         if unknown or families == []:
             raise ConfigError(f"unknown families: {unknown}; choose from {known}")
@@ -495,6 +508,7 @@ class AutoML:
             f for f in LATE_ORDER if f not in MEDIAN_ORDER and (families is None or f in families)
         ]
         self.median = [f for f in MEDIAN_ORDER if families is None or f in families]
+        self.extra = [f for f in EXTRA_ORDER if families is None or f in families]
         self._leaked: set[str] = set()  # the columns ``_notice_leaks`` named in this fit
 
     def _event(self, type: str, **data) -> None:
@@ -1839,11 +1853,14 @@ class AutoML:
             )
         if median and (self.explicit or sort_metric in MEDIAN_METRICS):
             late = [*late, *self.median]
+        extra = [] if survival and not self.explicit else self.extra
         families = [*families, *late]
         if reading:
             self._embed_rows(prep, X, reading)
         if prep.reads_only_prose and not self.explicit:
             families = self._text_families_only(families)
+            extra = []  # no pattern of the extra tier reads the text: nothing to say about them
+        families = [*families, *extra]
 
         left = deadline.remaining()
         reserve = max(MIN_RESERVE_SECS, RESERVE_SHARE * left)
@@ -2410,7 +2427,14 @@ class AutoML:
         # their shares are scaled by 1 - LATE_SHARE; what they leave unused is left over too.
         # The family a late one is a variant of keeps its share as without late families.
         # With no base family (an explicit list of late ones) they have all of it.
-        keep = any(f in LATE_ORDER for f in families) and any(f not in LATE_ORDER for f in families)
+        extras = set(EXTRA_ORDER)
+
+        def tier(f: str) -> int:  # 0 base, 1 late, 2 extra
+            return 2 if f in extras else int(f in LATE_ORDER)
+
+        keep = any(f in LATE_ORDER for f in families) and any(
+            f not in LATE_ORDER and f not in extras for f in families
+        )
         base = search.child((1 - LATE_SHARE) * search.remaining()) if keep else search
         references = {
             FAMILIES[f].reference for f in families if f in LATE_ORDER and FAMILIES[f].keeps_share
@@ -2419,25 +2443,34 @@ class AutoML:
             if self.should_stop():
                 reasons[name] = "cancelled"
                 break
-            late = name in LATE_ORDER
+            extra = name in extras
+            late = name in LATE_ORDER or extra
             # The late families take no trials from the others: a family only counts those of
-            # its own kind after it.
-            rest = [f for f in families[i:] if (f in LATE_ORDER) == late]
+            # its own kind after it (an extra one is of its own kind, the last).
+            rest = [f for f in families[i:] if tier(f) == tier(name)]
             max_trials = None
             if c.max_models is not None:
                 if finished >= c.max_models:
                     break
                 # Leave one trial for each family after this one.
                 max_trials = max(1, c.max_models - finished - (len(rest) - 1))
-            weights = LATE_WEIGHTS if late else {**FAMILY_WEIGHTS, **OPT_IN_WEIGHTS}
+            weights = (
+                EXTRA_WEIGHTS
+                if extra
+                else LATE_WEIGHTS
+                if late
+                else {**FAMILY_WEIGHTS, **OPT_IN_WEIGHTS}
+            )
             if not late and "LightGBM_Levels" not in families:
                 weights["LightGBM"] += weights["LightGBM_Levels"]
             own = search if late or name in references else base
             left = own.remaining()
+            if extra and left <= 0:  # the search time is used: nothing to say about a pattern
+                continue
             share = left * weights[name] / sum(weights[f] for f in rest)
             if late and not _late_fits(FAMILIES[name], share, results, self.explicit):
                 # Without the reference result there was no estimate: not a matter of time.
-                if FAMILIES[name].reference in results:
+                if FAMILIES[name].reference in results and not extra:
                     skipped.append(name)
                 continue
             # A base family's first trial may take more than the family's share (up to
@@ -2447,6 +2480,8 @@ class AutoML:
             allowed = share if late else max(share, FIRST_TRIAL_SHARE * left)
             if cut_sibling is not None and name in BOOSTED_FAMILIES and allowed <= cut_secs:
                 reasons[name] = "time"
+                if extra:  # an extra pattern that is not run says nothing
+                    continue
                 self._notice(
                     f"{name}: not run, {cut_sibling} was given {cut_secs:.0f} s and every one "
                     "of its fits was stopped by the time limit before it would have stopped by "
@@ -2480,7 +2515,8 @@ class AutoML:
                 )
             except NoModelError as e:
                 if late:
-                    skipped.append(name)
+                    if not extra:  # an extra pattern that found no time is not worth a notice
+                        skipped.append(name)
                 else:
                     reasons[name] = "time"
                     self._notice(_no_time_message(name, allowed, e.needed_secs), family=name)
