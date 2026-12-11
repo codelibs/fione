@@ -52,6 +52,9 @@ def test_a_table_of_text_only_is_not_fitted_by_the_families_that_read_a_constant
     assert families and all(FAMILIES[name].view.startswith("text") for name in families)
     kinds = [e.data.get("kind") for e in events if e.type == "notice"]
     assert "families_left_out" in kinds and "family_error" not in kinds
+    # the extra families read no text either, and are left out without a word about them
+    assert not [e for e in events if e.type == "notice" and "LightGBM_Extra" in e.data["message"]]
+    assert "LightGBM_Extra" not in families
     assert model.predict(_texts(30, seed=3).drop(columns="y")).shape[0] == 30
 
 

@@ -9,7 +9,7 @@ import pytest
 
 from fione.engine import automl as automl_module
 from fione.engine import explain, search
-from fione.engine.automl import FAMILY_ORDER, LATE_ORDER, MEDIAN_ORDER, AutoML
+from fione.engine.automl import EXTRA_ORDER, FAMILY_ORDER, LATE_ORDER, MEDIAN_ORDER, AutoML
 from fione.engine.config import ConfigError, Deadline, NoModelError, TrainConfig
 from fione.engine.ensemble import caruana
 from fione.engine.families import FAMILIES, TextLinear
@@ -271,9 +271,10 @@ def test_without_prose_the_search_gets_exactly_the_base_families(monkeypatch):
 
     monkeypatch.setattr(AutoML, "_search", spy)
     _fit(df, target="y", max_models=len(FAMILY_ORDER), max_runtime_secs=30)
-    # LinearBoost and LinearSpline are the late families without prose; no TextLinear
+    # LinearBoost and LinearSpline are the late families without prose; no TextLinear; the extra
+    # families come last
     late = ["LinearBoost", "LinearSpline"]
-    assert seen == [[*(f for f in NO_COPIES if f != "TextLinear"), *late]]
+    assert seen == [[*(f for f in NO_COPIES if f != "TextLinear"), *late, *EXTRA_ORDER]]
 
 
 def test_without_prose_a_fit_has_the_base_families_and_no_late_one():
@@ -706,7 +707,7 @@ def test_the_l1_variants_are_late_candidates_of_a_regression_ranked_by_an_absolu
 ):
     names = _searched(monkeypatch, _heavy_tailed(), sort_metric=metric)
     base = [name for name in NO_COPIES if name != "TextLinear"]  # no prose here
-    assert names == [*base, "LinearBoost", "LinearSpline", *MEDIAN_ORDER]
+    assert names == [*base, "LinearBoost", "LinearSpline", *MEDIAN_ORDER, *EXTRA_ORDER]
 
 
 @pytest.mark.parametrize(
@@ -774,3 +775,32 @@ def test_a_model_with_l1_members_predicts_after_it_is_saved_and_loaded(tmp_path)
     loaded = joblib.load(tmp_path / "model.joblib")  # a file this test wrote itself
     assert np.allclose(loaded.predict(df), model.predict(df))
     assert abs(np.median(model.predict(df)) - np.median(df["y"])) < 1.5
+
+
+def test_an_extra_family_is_run_in_the_search_time_the_others_left(monkeypatch):
+    calls = _schedule(monkeypatch, reference_secs=0.1, late=(), base=[*FAMILY_ORDER, *EXTRA_ORDER])
+    assert [name for name, _, _ in calls] == [*FAMILY_ORDER, *EXTRA_ORDER]
+    (extra_share,) = [share for name, share, _ in calls if name in EXTRA_ORDER]
+    assert extra_share == pytest.approx(100, rel=0.01)  # nothing was used: all of it is left
+
+
+def test_an_extra_family_is_not_started_when_the_others_used_the_search_time(monkeypatch):
+    # every base family takes its whole share: the search time is used up before the extra one
+    notes = []
+    monkeypatch.setattr(AutoML, "_notice", lambda self, message, **kw: notes.append(message))
+    calls = _schedule(
+        monkeypatch, reference_secs=0.01, late=(), base=[*FAMILY_ORDER, *EXTRA_ORDER], spend=1.0
+    )
+    assert [name for name, _, _ in calls] == list(FAMILY_ORDER)
+    assert not [note for note in notes if "LightGBM_Extra" in note]
+
+
+def test_an_extra_family_whose_first_trial_would_not_fit_is_left_out_without_a_notice(monkeypatch):
+    notes = []
+    monkeypatch.setattr(AutoML, "_notice", lambda self, message, **kw: notes.append(message))
+    # LightGBM's first trial took 1,000 s, and 100 s are left: a late family says so, this one not
+    calls = _schedule(
+        monkeypatch, reference_secs=1000.0, late=(), base=[*FAMILY_ORDER, *EXTRA_ORDER]
+    )
+    assert [name for name, _, _ in calls] == list(FAMILY_ORDER)
+    assert not notes

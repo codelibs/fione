@@ -1546,6 +1546,22 @@ class LightGBML1(_MedianVariant, LightGBM):
     reference = "LightGBM"
 
 
+class LightGBMExtra(LightGBM):
+    """LightGBM whose trees cut at random thresholds (``extra_trees``): a different bias and
+    more variance across the blend than the greedy cuts. An extra candidate: it runs after every
+    other family, in search time they leave, and takes about as long as LightGBM."""
+
+    name = "LightGBM_Extra"
+    cost = 1.0
+    reference = "LightGBM"
+    keeps_share = False  # LightGBM runs in the base time, like the others
+
+    def _fit(self, params, X_tr, y_tr, X_va, y_va, deadline, sample_weight=None, rounds=None):
+        return super()._fit(
+            {**params, "extra_trees": True}, X_tr, y_tr, X_va, y_va, deadline, sample_weight, rounds
+        )
+
+
 class XGBoostL1(_MedianVariant, XGBoost):
     name = "XGBoost_L1"
     reference = "XGBoost"
@@ -1583,5 +1599,6 @@ FAMILIES: dict[str, type[FamilySpec]] = {
         LightGBML1,
         XGBoostL1,
         CatBoostL1,
+        LightGBMExtra,
     )
 }
