@@ -40,7 +40,15 @@ INSTRUCTIONS = (
 )
 WRITE_INSTRUCTIONS = (
     "To predict the rows of one CSV file from another whose rows have the answers, when you "
-    "have a shell: call train_and_predict and run the command it returns. It trains, predicts, "
+    "have a shell, follow these steps. 1. Before opening any file, call train_and_predict: "
+    "target is the column the request names; also pass sort_metric (the score the request "
+    "names), id_columns when the request names a column to carry into the predictions and, "
+    "when the request asks for the probability of one value of the target, positive_class. "
+    "2. Run the shell command it returns. In the same shell call, go on to create the files "
+    "the request asks for, but only when the output has the line `validation on the training "
+    "data:` (save the output, for example with tee, and take the scores from that line). "
+    "3. Finish with that one shell call: do not look at the output in a separate call first. "
+    "The command trains, predicts, "
     "saves the predictions as a file and prints the validation scores and the columns used and "
     "left out; no other tool is needed. Send the files as they are (dates, ids and empty "
     "columns are handled, and a target of several values is not recoded) and run it once. "

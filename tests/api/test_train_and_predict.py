@@ -139,6 +139,21 @@ def test_the_instructions_lead_with_it(writes):  # noqa: F811
     assert "as they are" in said
 
 
+def test_the_instructions_give_the_steps_as_commands(writes):  # noqa: F811
+    client, user = writes
+    params = {
+        "protocolVersion": "2025-06-18",
+        "capabilities": {},
+        "clientInfo": {"name": "t", "version": "1"},
+    }
+    r = post(client, rpc("initialize", params), bearer(client, user))
+    said = r.json()["result"]["instructions"]
+    assert "Before opening any file, call train_and_predict" in said
+    assert "In the same shell call, go on to create the files the request asks for" in said
+    assert "only when the output has the line `validation on the training data:`" in said
+    assert "do not look at the output in a separate call first" in said
+
+
 def test_a_run_trains_predicts_and_gives_the_file(writes):  # noqa: F811
     client, user = writes
     token, _ = new_run(client, user)
@@ -164,6 +179,7 @@ def test_a_run_trains_predicts_and_gives_the_file(writes):  # noqa: F811
     assert "auc" in said and "60 rows" in said
     assert "after (empty in the test data)" in said
     assert "columns used (2): a, b" in said
+    assert "validation on the training data:" in said  # the line the instructions point to
 
 
 def test_the_predictions_file_has_predict_then_the_classes_then_the_ids(writes):  # noqa: F811

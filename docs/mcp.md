@@ -88,6 +88,7 @@ files to a one-time URL, waits, saves the predictions as CSV (`predict`, `p_<cla
 classification, and the id columns) and prints the validation scores, the columns used and left
 out, and any warnings. It fails when the run does; running it again waits for the same run.
 The tool is listed with `_meta` `anthropic/alwaysLoad`, so a client that defers tool schemas, such as Claude Code, has it without a search first.
+The server's `instructions` give the steps as commands: call `train_and_predict` before opening any file; run the command and, in the same shell call, create the files the request asks for, only when its output has the line `validation on the training data:` (the scores are taken from it); finish with that one shell call.
 The file to predict is stored as `test` data, so the proposed configuration leaves out the
 columns it lacks or holds no value in. The id columns (at most 10, named or not) are, unless named, the columns only that
 file has and the ids it has. The files are read as an upload URL reads them (gzip included). Rows and predictions go between the files and Fione; they do not

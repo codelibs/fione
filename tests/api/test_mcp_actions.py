@@ -72,7 +72,8 @@ def test_instructions_name_the_workflow_tools(writes):
     text = init.json()["result"]["instructions"]
     assert not text.startswith("Read-only")
     listed = tool_list(client, bearer(client, user))
-    named = set(re.findall(r"\b[a-z]+(?:_[a-z]+)+\b", text))
+    arguments = set(listed["train_and_predict"]["inputSchema"]["properties"])  # not tools
+    named = set(re.findall(r"\b[a-z]+(?:_[a-z]+)+\b", text)) - arguments
     assert named <= set(listed)
     for name in ("create_project", "create_upload_url", "wait_for_job", "predict"):
         assert name in text
