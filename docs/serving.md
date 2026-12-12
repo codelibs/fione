@@ -108,7 +108,8 @@ key. Each entry names the input column and the problem, never a value:
 | `unseen_value` | A text value the training rows never held, in a column whose values repeat (names and free text are not checked). |
 | `outside_range` | A number below the least or above the greatest training value: the model extrapolates there. |
 
-The row is predicted all the same. The time column of a model validated by time is not checked.
+The row is predicted all the same. The time column of a model validated by time, the columns
+that move with it and dates written as whole numbers are not checked against the range.
 
 #### Contributions
 
