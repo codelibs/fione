@@ -239,6 +239,7 @@ MCP_WRITE = {
     "start_batch_predict",
     "run_module",
     "cancel_job",
+    "set_model_alias",
 }
 MCP_TRAIN = {"start_training"}
 MCP_WRITE_AND_TRAIN = {"train_and_predict"}

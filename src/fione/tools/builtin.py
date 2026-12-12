@@ -4249,6 +4249,9 @@ def _list_models(ctx: ToolContext, args: dict) -> dict:
             "dataset_id": m.dataset_id,
             "best_model": clean_text(m.best_model),
         }
+        # only when set: a chat's context is small
+        | ({"aliases": list(m.aliases)} if m.aliases else {})
+        | ({"description": clean_text(m.description, max_len=200)} if m.description else {})
         for m in result["models"]
     ]
     return result

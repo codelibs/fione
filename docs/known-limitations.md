@@ -64,6 +64,8 @@ What this release does not do, or does with a catch. Japanese summary at the end
   still read them by id.
 - **Deleting a project or a dataset removes its record first and its files second.** If the
   storage fails in between, files can be left behind in the bucket.
+- **A model's export carries neither its description nor the names (such as `production`)
+  that point at it**; set them again after an import.
 - **Only the latest export of all models is kept** per project; a new export replaces it.
   Anyone who can read the project can start an export.
 - **Datasets are loaded whole into memory** for training, batch prediction and Python modules

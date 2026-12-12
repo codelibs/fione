@@ -264,6 +264,8 @@ def model_out(record: ModelRecord, *, detail: bool = False) -> dict:
         "dataset_id": record.dataset_id,
         "job_id": record.job_id,
         "name": record.name,
+        "description": record.description,
+        "aliases": list(record.aliases),
         "task": record.task,
         "target": record.target,
         "best_model": record.best_model,
@@ -363,4 +365,22 @@ def module_out(info: ModuleInfo) -> dict:
         "kind": info.kind,
         "params": info.params,
         "builtin": info.builtin,
+    }
+
+
+class ModelUpdateIn(Body):
+    name: str | None = None
+    description: str | None = None
+
+
+class AliasIn(Body):
+    model_id: DbId
+
+
+def alias_out(alias) -> dict:
+    return {
+        "name": alias.name,
+        "model_id": alias.model_id,
+        "previous_model_id": alias.previous_model_id,
+        "updated_at": alias.updated_at,
     }

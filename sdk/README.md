@@ -76,6 +76,18 @@ predictions = fione.predict(project["id"], model_id, new_rows)  # a "predict" co
   batch-predict job and raises `TimeoutError` (or `JobFailed`). The result dataset stays in
   the project; `include_columns` copies those input columns into it.
 
+## Model names
+
+A name such as `production` points at one model of a project, saying which model to use:
+
+```python
+fione.set_model_alias(project["id"], "production", model_id)
+current = {a["name"]: a["model_id"] for a in fione.model_aliases(project["id"])}
+fione.predict(project["id"], current["production"], new_rows)
+fione.revert_model_alias(project["id"], "production")  # back to the model it left
+fione.update_model(model_id, description="Trained on the May data")
+```
+
 ## API tokens
 
 ```python

@@ -1,0 +1,49 @@
+<section class="card card-padded stack-tight" aria-labelledby="names-title">
+  <h2 class="section-header__title" id="names-title">{{ t('names.title') }}</h2>
+  <p class="text-muted text-sm">{{ t('names.lead') }}</p>
+  {% if record.description %}<p class="cell-value">{{ record.description }}</p>{% endif %}
+  {% for alias in names %}
+  <div class="cluster">
+    <span class="badge badge-info">{{ alias.name }}</span>
+    {% if ctx.can_write %}
+    {% if alias.previous_model_id %}
+    <form method="post" action="/projects/{{ pid }}/model-aliases/{{ alias.name }}/revert" data-busy-form>
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <input type="hidden" name="model" value="{{ record.id }}">
+      <button type="submit" class="btn btn-ghost btn-sm">{{ t('names.revert', id=alias.previous_model_id) }}</button>
+    </form>
+    {% endif %}
+    <form method="post" action="/projects/{{ pid }}/model-aliases/{{ alias.name }}/delete" data-busy-form>
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <input type="hidden" name="model" value="{{ record.id }}">
+      <button type="submit" class="btn btn-ghost btn-sm">{{ t('names.remove') }}<span class="visually-hidden">: {{ alias.name }}</span></button>
+    </form>
+    {% endif %}
+  </div>
+  {% endfor %}
+  {% if ctx.can_write %}
+  <form class="cluster" method="post" action="/projects/{{ pid }}/models/{{ record.id }}/alias" data-busy-form>
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <div class="field">
+      <label class="field__label" for="model-alias">{{ t('names.alias') }}</label>
+      <input class="input input-md" id="model-alias" name="alias" value="production" required maxlength="32" pattern="[a-z0-9][a-z0-9_\-]*">
+    </div>
+    <button type="submit" class="btn btn-secondary">{{ t('names.set') }}</button>
+  </form>
+  <details>
+    <summary class="btn btn-ghost btn-sm">{{ t('names.edit') }}</summary>
+    <form class="stack-tight" method="post" action="/projects/{{ pid }}/models/{{ record.id }}/details" data-busy-form>
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <div class="field">
+        <label class="field__label" for="model-name">{{ t('names.name') }}</label>
+        <input class="input" id="model-name" name="name" value="{{ record.name }}" required maxlength="{{ [100, record.name|length]|max }}">
+      </div>
+      <div class="field">
+        <label class="field__label" for="model-description">{{ t('names.description') }}</label>
+        <textarea class="input" id="model-description" name="description" rows="3" maxlength="2000">{{ record.description }}</textarea>
+      </div>
+      <button type="submit" class="btn btn-secondary">{{ t('names.save') }}</button>
+    </form>
+  </details>
+  {% endif %}
+</section>
