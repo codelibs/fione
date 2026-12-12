@@ -73,7 +73,9 @@ def paragraph(text: str) -> str:
     return f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>"
 
 
-def pdf_bytes(*pages: str, password: str | None = None, owner: str | None = None) -> bytes:
+def pdf_bytes(
+    *pages: str, password: str | None = None, owner: str | None = None, algorithm="RC4-128"
+) -> bytes:
     """A PDF with one line of text a page; a page of "" has none, as a scan."""
     writer = PdfWriter()
     font = writer._add_object(
@@ -95,7 +97,7 @@ def pdf_bytes(*pages: str, password: str | None = None, owner: str | None = None
             stream.set_data(f"BT /F1 12 Tf 10 100 Td ({text}) Tj ET".encode())
             page[NameObject("/Contents")] = writer._add_object(stream)
     if password is not None:
-        writer.encrypt(password, owner, algorithm="RC4-128")
+        writer.encrypt(password, owner, algorithm=algorithm)
     out = io.BytesIO()
     writer.write(out)
     return out.getvalue()
@@ -180,6 +182,14 @@ def test_what_is_not_read_is_counted_by_reason(load):
 def test_a_pdf_that_only_restricts_permissions_is_read(load):
     rows, skipped = load(zip_bytes({"a.pdf": pdf_bytes("open", password="", owner="o")}))
     assert rows == [("a.pdf", None, "open")] and skipped == {}
+
+
+@pytest.mark.parametrize("algorithm", ["AES-128", "AES-256"])
+def test_an_aes_encrypted_pdf_is_read_when_it_opens_without_a_password(load, algorithm):
+    restricted = pdf_bytes("open", password="", owner="o", algorithm=algorithm)
+    locked = pdf_bytes("secret", password="pw", algorithm=algorithm)
+    rows, skipped = load(zip_bytes({"a.pdf": restricted, "b.pdf": locked}))
+    assert rows == [("a.pdf", None, "open")] and skipped == {"encrypted": 1}
 
 
 def test_system_files_are_ignored(load):

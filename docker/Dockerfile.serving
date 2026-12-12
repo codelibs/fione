@@ -24,7 +24,8 @@ ENV UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1 UV_NO_CACH
 # (pytest, Playwright), and the project itself is used from src/ through PYTHONPATH. Without
 # pypdf, which only reads uploaded documents.
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-project --no-install-package pypdf
+RUN uv sync --frozen --no-dev --no-install-project --no-install-package pypdf \
+    --no-install-package cryptography --no-install-package cffi --no-install-package pycparser
 
 COPY src/ src/
 # COPY keeps the modes of the checkout: one made under a strict umask (077) would leave the

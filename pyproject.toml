@@ -28,6 +28,7 @@ dependencies = [
     "xgboost>=3.4.1",
     "openpyxl>=3.1.5",
     "pypdf>=7.3.1",
+    "cryptography>=51.0.1",
 ]
 
 [dependency-groups]
