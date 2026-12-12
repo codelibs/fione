@@ -70,7 +70,9 @@ def _matrix(df: pd.DataFrame, columns: list[str], categories: dict) -> np.ndarra
     for i, name in enumerate(columns):
         values = df[name]
         if name in categories:
-            if pd.api.types.is_float_dtype(values) and (values.dropna() % 1 == 0).all():
+            found = values.dropna()
+            whole = pd.api.types.is_float_dtype(values) and (found % 1 == 0).all()
+            if whole and (found.abs() <= 2**53).all():  # beyond, a float is no exact integer
                 values = values.astype("Int64")  # whole numbers read as 1, not 1.0
             text = values.astype(object).where(values.notna(), None).map(str, na_action="ignore")
             codes = pd.Index(categories[name]).get_indexer(text)

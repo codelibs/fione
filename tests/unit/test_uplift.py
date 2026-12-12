@@ -98,6 +98,9 @@ def test_numbers_learned_as_text_are_found_again():
     other = pd.DataFrame({"region": ["north", "north"], "code": [1.0, 2.0]})
     out, _ = run_op("uplift_predict", other, {"module_model_id": 1}, state=state)
     assert out["uplift"][0] > 0.2 > abs(out["uplift"][1])
+    huge = pd.DataFrame({"region": ["north"], "code": [1e20]})  # no integer holds it
+    out, _ = run_op("uplift_predict", huge, {"module_model_id": 1}, state=state)
+    assert np.isfinite(out["uplift"]).all()
 
 
 def test_a_damaged_state_is_refused():
