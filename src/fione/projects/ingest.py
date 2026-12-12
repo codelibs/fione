@@ -20,6 +20,13 @@ import pyarrow.compute as pc
 import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
 
+from fione.data.numbers import (
+    FLOAT_MARK,
+    MAX_EXACT_FLOAT_INT,
+    NULL_TEXTS,
+    PLAIN_NUMBER,
+    THOUSANDS_NUMBER,
+)
 from fione.projects import service
 from fione.projects.service import Dataset, DatasetType
 from fione.schema import clean_text
@@ -44,7 +51,6 @@ _EXPORT_BATCH_ROWS = 50_000
 _PAGE_BATCH_ROWS = 8192  # read_dataset_rows
 _DELIMITERS = ",;\t|"
 _SNIFF_ROWS = 20
-_MAX_EXACT_FLOAT_INT = 2**53  # integers up to this magnitude survive a float64 round trip
 # A JSON array is read whole: json.load held about 5.6 times the file (1 GB for a 179 MB array),
 # so a larger one is refused with a pointer to JSON Lines, which is read a line at a time.
 JSON_ARRAY_MAX_BYTES = 200 * 2**20
@@ -258,7 +264,7 @@ def _ints_fit_float64(text: pa.Array) -> bool:
         return False
     if bounds["min"] is None:
         return True
-    return -_MAX_EXACT_FLOAT_INT <= bounds["min"] and bounds["max"] <= _MAX_EXACT_FLOAT_INT
+    return -MAX_EXACT_FLOAT_INT <= bounds["min"] and bounds["max"] <= MAX_EXACT_FLOAT_INT
 
 
 def _widen_columns(
@@ -306,15 +312,7 @@ def _widen_columns(
     }
 
 
-# 1,234 and 1,234,567.8 (no leading zero), or plain digits without leading zeros
-THOUSANDS_NUMBER = r"^-?([1-9][0-9]{0,2}(,[0-9]{3})+|0|[1-9][0-9]*)(\.[0-9]+)?$"
-# a number the reader reads (a sign, a point at either end, an exponent), without a leading zero
-_PLAIN_NUMBER = r"^[+-]?((0|[1-9][0-9]*)(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$"
-_FLOAT_MARK = r"[.eE]"
 _SMALL_INTEGER = r"^(-?[1-9][0-9]{0,14}|0)$"  # at most 15 digits: a float64 holds it exactly
-# what the CSV reader reads as missing, and ?, which it reads as text; in a column of numbers a
-# cell like this, after trimming blanks, is missing
-_NULL_TEXTS = pa.array([*pacsv.ConvertOptions().null_values, "?"])
 
 
 def _group_rows(columns: int) -> int:
@@ -326,13 +324,13 @@ def _trimmed(values: pa.Array) -> tuple[pa.Array, pa.Array]:
     """``values`` (text, no nulls) without surrounding blanks, and which of them are then empty
     or a marker the reader reads as missing (``NA``, ``null``...)."""
     trimmed = pc.utf8_trim_whitespace(values)
-    return trimmed, pc.is_in(trimmed, value_set=_NULL_TEXTS)
+    return trimmed, pc.is_in(trimmed, value_set=NULL_TEXTS)
 
 
 def _is_number(numbers: pa.Array, thousands: bool) -> bool:
-    """Whether every one of ``numbers`` (trimmed text) is a number: ``_PLAIN_NUMBER``, or with
+    """Whether every one of ``numbers`` (trimmed text) is a number: ``PLAIN_NUMBER``, or with
     ``thousands`` also ``THOUSANDS_NUMBER``."""
-    found = pc.match_substring_regex(numbers, _PLAIN_NUMBER)
+    found = pc.match_substring_regex(numbers, PLAIN_NUMBER)
     if thousands:
         found = pc.or_(found, pc.match_substring_regex(numbers, THOUSANDS_NUMBER))
     return pc.all(found).as_py()
@@ -341,33 +339,8 @@ def _is_number(numbers: pa.Array, thousands: bool) -> bool:
 def _integers(numbers: pa.Array) -> pa.Array:
     """The whole numbers among ``numbers`` (trimmed text), as text without a plus sign or
     thousands separators."""
-    whole = pc.filter(numbers, pc.invert(pc.match_substring_regex(numbers, _FLOAT_MARK)))
+    whole = pc.filter(numbers, pc.invert(pc.match_substring_regex(numbers, FLOAT_MARK)))
     return pc.replace_substring_regex(pc.replace_substring(whole, ",", ""), r"^\+", "")
-
-
-def marked_numbers(levels: pd.Series) -> pd.Series:
-    """The values of ``levels`` (the values a model learned for a text column) that have blanks
-    around them or are ``?``, the numbers first, when all of them are numbers or missing markers
-    once trimmed, one is a number, and none is beyond what an upload reads as a number (see
-    ``_number_columns``): the column an upload now reads as numbers. Empty when the levels are
-    anything else."""
-    text = levels[levels.map(lambda value: isinstance(value, str))]
-    trimmed = text.str.strip()
-    marked = text[(text != trimmed) | (trimmed == "?")]
-    markers = trimmed.isin(_NULL_TEXTS.to_pylist())
-    numbers = trimmed[~markers]
-    none = marked.iloc[:0]
-    if not len(marked) or not len(numbers) or len(text) != len(levels):
-        return none
-    if not (numbers.str.fullmatch(_PLAIN_NUMBER) | numbers.str.fullmatch(THOUSANDS_NUMBER)).all():
-        return none
-    fraction = numbers.str.contains(_FLOAT_MARK).any()
-    whole = numbers[~numbers.str.contains(_FLOAT_MARK)].str.replace(",", "").str.lstrip("+")
-    limit = _MAX_EXACT_FLOAT_INT if fraction else 2**63 - 1
-    if any(abs(int(value)) > limit for value in whole):
-        return none
-    is_marker = markers[marked.index]
-    return pd.concat([marked[~is_marker], marked[is_marker]])  # a number first, to show
 
 
 def _scan_number_column(file: pq.ParquetFile, name: str, thousands: bool) -> pa.DataType | None:
@@ -390,14 +363,14 @@ def _scan_number_column(file: pq.ParquetFile, name: str, thousands: bool) -> pa.
                 return None
             number = True
             marked = marked or thousands and pc.any(pc.match_substring(numbers, ",")).as_py()
-            fraction = fraction or pc.any(pc.match_substring_regex(numbers, _FLOAT_MARK)).as_py()
+            fraction = fraction or pc.any(pc.match_substring_regex(numbers, FLOAT_MARK)).as_py()
             whole = _integers(numbers)
             try:
                 bounds = pc.min_max(whole.cast(pa.int64())).as_py()
             except pa.ArrowInvalid:  # more digits than an int64 holds
                 return None
             if bounds["min"] is not None and not (
-                -_MAX_EXACT_FLOAT_INT <= bounds["min"] and bounds["max"] <= _MAX_EXACT_FLOAT_INT
+                -MAX_EXACT_FLOAT_INT <= bounds["min"] and bounds["max"] <= MAX_EXACT_FLOAT_INT
             ):
                 wide = True
     if not (marked and number) or (fraction and wide):
