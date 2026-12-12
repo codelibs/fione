@@ -5,6 +5,10 @@ A model id is resolved, then authorized on the model's own project (404 without 
 access); a dataset must belong to that project too. Reading is enough for every route here:
 an explanation changes nothing (recomputing the stored one is ``POST .../jobs/explain``).
 
+Also here, as it loads the model the same way: the search for inputs that make the model's
+prediction high, low or close to a value (``fione.predict.search_inputs``), at most 1,000 rows
+and 10 seconds in the request.
+
 Contributions and partial dependence load the model in this process through ``LiveModels``:
 one request at a time, a few more waiting (503 ``busy`` with ``Retry-After`` beyond them or
 after the wait). The explain job (``POST .../jobs/explain``, write access) explains what is
@@ -30,6 +34,7 @@ from fione.api.schemas import (
     ContributionsIn,
     IdPath,
     PartialDependenceIn,
+    SearchInputsIn,
     contributions_out,
     diagnostics_out,
     explanation_out,
@@ -44,6 +49,7 @@ from fione.models.live import Busy, TooLarge, Untrusted
 from fione.models.service import ModelRecord
 from fione.modules.registry import redact
 from fione.predict.batch import check_inputs, instances_frame
+from fione.predict.search_inputs import read_base_row, search_inputs
 from fione.projects import ingest
 from fione.projects import service as projects
 from fione.projects.service import Dataset
@@ -219,3 +225,60 @@ def partial_dependence(
                 class_index=body.class_index,
             )
     return partial_dependence_out(curve)
+
+
+@contextmanager
+def _searching() -> Iterator[None]:
+    """``_explaining`` for a search, which no job does in the request's place."""
+    with _explaining():
+        try:
+            yield
+        except Untrusted:
+            message = "this model was imported without this install's signature"
+            raise ApiError(409, "untrusted", message) from None
+        except TooLarge:
+            message = "this model is too large to search here"
+            raise ApiError(409, "too_large", message) from None
+        except Busy:
+            message = "the model is busy with another request; try again shortly"
+            headers = {"Retry-After": str(RETRY_AFTER_SECS)}
+            raise ApiError(503, "busy", message, headers) from None
+
+
+@router.post("/models/{model_id}/input-search")
+def input_search(
+    model_id: IdPath, body: SearchInputsIn, user: CurrentUser, conn: Conn, request: Request
+) -> dict:
+    """Search for inputs that make the prediction as high (``maximize``) or as low
+    (``minimize``) as possible, or as close as possible to ``value`` (``closest``); for a
+    classification, the probability of ``class_name``. ``vary`` maps each column to search to
+    ``{"min", "max", "integer"}`` or ``{"choices"}``. Every other column holds its ``fixed``
+    value, else that of row ``row`` of ``dataset_id``, else a typical value of the training
+    rows. Returns up to ``candidates`` distinct inputs with their predictions, the best first,
+    and warnings (such as a range that goes outside the training rows). Stops after ``trials``
+    rows or 10 seconds (``stopped``)."""
+    record = _model(conn, user, model_id, "read")
+    live = request.app.state.live_models
+    with _searching():
+        live.check(record)
+        dataset = None
+        if body.dataset_id is not None:
+            dataset = projects.get_dataset(conn, body.dataset_id)  # DatasetNotFound -> 404
+            if dataset.project_id != record.project_id:
+                raise not_found("dataset not found")
+        with live.use(record) as model:
+            base = None
+            if dataset is not None:
+                base = read_base_row(request.app.state.storage, dataset, body.row, model)
+            found = search_inputs(
+                model,
+                body.vary,
+                goal=body.goal,
+                value=body.value,
+                class_name=body.class_name,
+                fixed=body.fixed,
+                base=base,
+                trials=body.trials,
+                candidates=body.candidates,
+            )
+    return {"model_id": record.id, **found}

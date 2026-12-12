@@ -72,6 +72,7 @@ access:
 | `get_job`, `wait_for_job`, `list_jobs` | Show a job's status and, once finished, its result (`model_id` of a training, `dataset_id` of a batch prediction); the newest 50 jobs. |
 | `cancel_job` | Cancels a queued or running job. |
 | `predict` | Predicts 1 to 1000 rows now, given as objects. |
+| `search_inputs` | Searches for input values that make a model's prediction as high or as low as possible, or close to a value. |
 | `get_predictions` | Reads the predictions of a finished batch prediction, in pages. |
 
 They delete nothing, and no tool returns example values. Fione cannot ask a person to confirm, so the
@@ -125,6 +126,22 @@ upload a `predict` dataset, run `start_batch_predict` and read the result with
 `get_predictions`. `get_predictions` returns the prediction columns only, never the input
 values, `limit` rows at a time from `offset`; when the page is cut to fit 32 KiB, `truncated` is true
 and the next page starts at `offset` plus the rows returned.
+
+**Searching inputs.** `search_inputs` takes `vary`, the columns to search, each with a range
+(`{"min": 0, "max": 10}`, with `"integer": true` for whole numbers) or with `{"choices": [...]}`
+(at most 50 columns and 100 choices each), and `goal`: `maximize`, `minimize` or `closest` (with
+`value`). For a classification, `class_name` names the class whose probability counts. Every
+other column holds its value in `fixed`, else that of row `row` (from 0) of `dataset_id`, else a
+typical value of the training rows (the most frequent category, else the median). It tries at
+most `trials` rows (200 by default, up to 1000) within 10 seconds, and returns up to
+`candidates` distinct inputs (5 by default, up to 20), the best first, each with the varied
+values and the prediction; the values the other columns held are not sent over MCP. `warnings`
+name a range, choice or held value that goes outside the training rows, where the model could not
+be validated, and a column whose training range the model does not keep (a date, a duration or a
+time). A candidate is what the model predicts for those values: it does not show that setting
+them would have that effect. The REST API takes the same fields, without `project_id`, at
+`POST /api/v1/models/{model_id}/input-search` (read access), and also returns the held values as
+`held`.
 
 The same step by step, for a client with a shell such as Claude Code:
 
