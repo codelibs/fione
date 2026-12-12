@@ -450,7 +450,9 @@ def test_a_mysql_query_past_its_time_is_ended_from_here(
     fetch = fake.fetchone
 
     def slow():  # a row that comes after the limit, which a hint lifted on the server
-        time.sleep(1.5)
+        waited = time.monotonic() + 30
+        while not fake.shut and time.monotonic() < waited:
+            time.sleep(0.05)
         return fetch()
 
     fake.fetchone = slow
