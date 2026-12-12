@@ -36,6 +36,7 @@ from fione.web import (
     modules_ui,
     sharing_ui,
     views,
+    whatif,
 )
 from web_helpers import iris_test_csv, make_proposal, make_world
 
@@ -79,6 +80,8 @@ EASYML_ROUTES = {
     ("GET", P + "/models/{model}/predict"): (303, 200, 200, 403, 404),
     ("POST", P + "/models/{model}/predict"): (401, 303, 303, 403, 404),
     ("POST", P + "/models/{model}/predict/run"): (401, 303, 303, 403, 404),
+    ("GET", P + "/models/{model}/what-if"): (303, 200, 200, 200, 404),
+    ("POST", P + "/models/{model}/what-if"): (401, 200, 200, 200, 404),
 }
 PERSONAS = {"anonymous": None, "owner": "ed", "editor": "co", "viewer": "vi", "stranger": "st"}
 ROUTE_PATHS = {  # the router's path -> the table's template
@@ -94,6 +97,7 @@ ROUTE_PATHS = {  # the router's path -> the table's template
     "/projects/{pid}/models/{mid}/summary": P + "/models/{model}/summary",
     "/projects/{pid}/models/{mid}/predict": P + "/models/{model}/predict",
     "/projects/{pid}/models/{mid}/predict/run": P + "/models/{model}/predict/run",
+    "/projects/{pid}/models/{mid}/what-if": P + "/models/{model}/what-if",
 }
 
 
@@ -115,6 +119,7 @@ def easyml_request(world, method, template, csrf, project=None, objects=None):
         "/run": {"target": "species", "inputs": ["petal width (cm)"], "task": "classification"}
         | {"runtime": "1"},
         "/cancel": {},
+        "/what-if": {"row": "1"},
     }
     form = next(f for suffix, f in forms.items() if path.endswith(suffix))
     return client.post(path, data=token | form, follow_redirects=False)
@@ -400,7 +405,11 @@ def test_table_covers_every_ui_route():
     """Adding a UI route without a row fails here."""
     routes = {(m, r.path) for r in views.router.routes for m in r.methods - {"HEAD"}}
     assert routes == set(UI_ROUTES)
-    routes = {(m, ROUTE_PATHS[r.path]) for r in easyml.router.routes for m in r.methods - {"HEAD"}}
+    routes = {
+        (m, ROUTE_PATHS[r.path])
+        for r in (*easyml.router.routes, *whatif.router.routes)
+        for m in r.methods - {"HEAD"}
+    }
     assert routes == set(EASYML_ROUTES)
     routes = {(m, AUTOML_PATHS[r.path]) for r in automl.router.routes for m in r.methods - {"HEAD"}}
     assert routes == set(AUTOML_ROUTES)

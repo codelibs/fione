@@ -1,0 +1,83 @@
+from contextlib import closing
+
+from api_helpers import connect
+from fione import i18n
+from web_helpers import make_world
+
+
+def t(key, **values):
+    return i18n.t(key, "en", **values)
+
+
+def trained_on(world, dataset_id):
+    with closing(connect(world.client)) as conn:
+        model_id = world.ids[world.p]["model"]
+        conn.execute("UPDATE models SET dataset_id = ? WHERE id = ?", (dataset_id, model_id))
+        conn.commit()
+
+
+def opened(make_client, user="vi"):
+    world = make_world(make_client())
+    csrf = world.login(user)
+    trained_on(world, world.ids[world.p]["train"])
+    return world, csrf, world.path("/projects/{p}/models/{model}/what-if")
+
+
+def fields(world, csrf, values=None, row="1"):
+    sent = {
+        "c.sepal length (cm)": "5.1",
+        "c.sepal width (cm)": "3.5",
+        "c.petal length (cm)": "1.4",
+        "c.petal width (cm)": "0.2",
+    }
+    return {"csrf_token": csrf, "row": row} | sent | (values or {})
+
+
+def test_the_form_starts_with_a_training_row_and_predicts_it(make_client):
+    world, _, url = opened(make_client)
+    page = world.client.get(url)
+    assert page.status_code == 200
+    assert 'name="c.petal width (cm)" value="0.2"' in page.text
+    assert t("whatif.before", n=1) in page.text and "setosa" in page.text
+    assert t("whatif.after") not in page.text
+
+    other = world.client.get(url + "?row=101").text
+    assert t("whatif.before", n=101) in other and "virginica" in other
+    beyond = world.client.get(url + "?row=999999").text
+    assert t("whatif.before", n=150) in beyond
+
+
+def test_typed_values_are_predicted_beside_the_row(make_client):
+    world, csrf, url = opened(make_client)
+    changed = {"c.petal length (cm)": "6.0", "c.petal width (cm)": "2.4"}
+    page = world.client.post(url, data=fields(world, csrf, changed))
+    assert page.status_code == 200, page.text
+    table = page.text.split('id="predictions"')[1].split("</section>")[0]
+    before, after = table.split(t("whatif.after"))
+    assert "setosa" in before and "<strong>setosa</strong>" not in after
+    assert 'value="6.0"' in page.text
+
+    gap = world.client.post(url, data=fields(world, csrf, {"c.petal width (cm)": ""}))
+    assert gap.status_code == 200 and t("whatif.after") in gap.text
+
+
+def test_text_in_a_number_field_is_named(make_client):
+    world, csrf, url = opened(make_client)
+    page = world.client.post(url, data=fields(world, csrf, {"c.petal width (cm)": "wide"}))
+    assert page.status_code == 422
+    assert t("whatif.not_numbers") in page.text and "petal width (cm)" in page.text
+    assert t("whatif.after") not in page.text
+
+
+def test_a_model_whose_training_data_is_gone_has_an_empty_form(make_client):
+    world, csrf, url = opened(make_client, "ed")
+    trained_on(world, None)
+    page = world.client.get(url).text
+    assert 'name="c.petal width (cm)" value=""' in page and 'id="predictions"' not in page
+    predicted = world.client.post(url, data=fields(world, csrf))
+    assert predicted.status_code == 200 and t("whatif.after") in predicted.text
+
+
+def test_the_summary_links_to_the_page(make_client):
+    world, _, url = opened(make_client)
+    assert url in world.client.get(world.path("/projects/{p}/models/{model}/summary")).text
