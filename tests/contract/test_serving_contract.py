@@ -1133,7 +1133,7 @@ def test_a_missing_artifact_is_model_not_found(jp_model, stored, tmp_path):
 
 # --- API key -----------------------------------------------------------------
 
-KEY = "s3cret-serving-key"
+KEY = "test-serving-key"
 
 
 @pytest.fixture
