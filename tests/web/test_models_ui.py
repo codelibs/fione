@@ -1608,6 +1608,8 @@ def test_threshold_card_asks_for_values_before_it_shows_results(world):
     page, card = threshold_panel(world)
     for name in ("value_tp", "value_fp", "value_fn", "value_tn", "threshold"):
         assert f'name="{name}"' in card
+    # a page rendered from a POST (an explain error) must still send the form to the model page
+    assert re.search(r'action="/projects/[^/"]+/models/\d+#threshold-title"', card)
     assert "<tbody>" not in card
     assert "threshold-chart" not in chart_specs(page)
 

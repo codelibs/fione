@@ -278,7 +278,7 @@
       <section class="card card-padded stack" aria-labelledby="threshold-title">
         <h2 class="section-header__title" id="threshold-title">{{ t('model.diag.threshold.title') }}</h2>
         <p class="text-muted text-sm">{{ t('model.diag.threshold.hint', positive=th.positive) }}</p>
-        <form class="filters" method="get" action="#threshold-title">
+        <form class="filters" method="get" action="/projects/{{ pid }}/models/{{ record.id }}#threshold-title">
           <input type="hidden" name="tab" value="metrics">
           {% for name in ("value_tp", "value_fp", "value_fn", "value_tn", "threshold") %}
           <div class="field">
