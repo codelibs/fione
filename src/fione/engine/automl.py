@@ -3110,8 +3110,9 @@ def _range_text(values: list[int], say: Callable[[int], str]) -> str:
 
 
 def _spread(values: np.ndarray, rows: np.ndarray, n: int) -> np.ndarray:
-    """``values`` of the validated ``rows`` in an array of ``n`` rows, empty (NaN) elsewhere."""
-    if len(rows) == n:
+    """``values`` of the validated ``rows`` in an array of ``n`` rows, empty (NaN) elsewhere.
+    With row weights ``rows`` can hold a row twice and another not at all, at any length."""
+    if np.array_equal(rows, np.arange(n)):
         return values
     out = np.full((n, *values.shape[1:]), np.nan)
     out[rows] = values
