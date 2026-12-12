@@ -648,7 +648,9 @@ Four built-in modules read the words of a text column (`target_column`):
   applies the model to other rows.
 - **Tokenize text** (`tokenize`) makes one row per word, with an empty row after each text.
 
-For Japanese, set `mode` to `japanese`: the text is split into words with
+The default `mode`, `auto`, reads a column as Japanese when at least one text in ten holds
+hiragana or katakana, and as `word` otherwise; set `mode` to choose yourself. In `japanese` mode
+the text is split into words with
 [SudachiPy](https://github.com/WorksApplications/SudachiPy), verbs and adjectives in their
 dictionary form, and `content_words` keeps only nouns, verbs, adjectives and adverbs. For
 languages written with spaces, use `word` or `whitespace`. `stop_words` lists words to leave out;

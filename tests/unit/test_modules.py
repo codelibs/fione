@@ -1769,13 +1769,15 @@ def tokens(text, **params):
 
 def test_tokenize_modes():
     assert tokens("a  b\tc,d", mode="whitespace") == ["a", "b", "c,d", None]
-    assert tokens("a  b\tc,d") == ["a", "b", "c", "d", None]  # word is the default
+    assert tokens("a  b\tc,d") == ["a", "b", "c", "d", None]  # auto: word without kana
     assert tokens("a,b,,c", mode="delimiter", delimiter=",") == ["a", "b", "c", None]
     # the delimiter is literal text, not a pattern
     assert tokens("a.b.c", mode="delimiter", delimiter=".") == ["a", "b", "c", None]
     assert tokens("a(a+)+b", mode="delimiter", delimiter="(a+)+") == ["a", "b", None]
-    # Japanese: a run of letters is one token (no morphological analysis)
-    assert tokens("猫は可愛い。犬も、好き") == ["猫は可愛い", "犬も", "好き", None]
+    # word: a run of letters is one token (no morphological analysis); auto splits Japanese
+    text = "猫は可愛い。犬も、好き"
+    assert tokens(text, mode="word") == ["猫は可愛い", "犬も", "好き", None]
+    assert tokens(text) == tokens(text, mode="japanese")
     assert tokens("", mode="whitespace") == [None]
 
 

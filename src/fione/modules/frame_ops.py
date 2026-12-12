@@ -26,7 +26,7 @@ from fione.modules.registry import (
     register,
     require_column,
 )
-from fione.modules.text_ops import text_column, token_params, word_splitter
+from fione.modules.text_ops import text_column, token_params, with_mode, word_splitter
 from fione.projects.ingest import unique_names
 
 _NAMES = {"type": "array", "items": {"type": "string"}, "maxItems": 1000, "default": []}
@@ -1254,7 +1254,7 @@ def tokenize(df, params, ctx):
     and ``_`` (a run of Japanese letters is one token); ``japanese`` splits Japanese into words."""
     column = params["target_column"]
     texts = text_column(df, column)
-    words = word_splitter(params, STOP_WORDS)
+    words = word_splitter(with_mode(params, texts), STOP_WORDS)
     # every token is at least one character, so this bounds the rows of the result
     check_cells(int(texts.str.len().fillna(0).sum()) + len(df), 1)
     tokens: list[str | None] = []
