@@ -78,14 +78,23 @@ predictions = fione.predict(project["id"], model_id, new_rows)  # a "predict" co
 
 ## Model names
 
-A name such as `production` points at one model of a project, saying which model to use:
+A name such as `production` points at one model of a project. Programs predict with the name, so
+they need not change when the name moves to another model that reads the same columns:
 
 ```python
 fione.set_model_alias(project["id"], "production", model_id)
-current = {a["name"]: a["model_id"] for a in fione.model_aliases(project["id"])}
-fione.predict(project["id"], current["production"], new_rows)
+fione.predict(project["id"], "production", new_rows)
 fione.revert_model_alias(project["id"], "production")  # back to the model it left
 fione.update_model(model_id, description="Trained on the May data")
+```
+
+`retrain` trains on another training dataset with the settings a model was trained with; the new
+model records that one as `parent_model_id`, and names stay where they are:
+
+```python
+job = fione.retrain(model_id, june["id"])  # june: an uploaded train dataset
+job.wait()
+fione.set_model_alias(project["id"], "production", job.result["model_id"])
 ```
 
 ## API tokens

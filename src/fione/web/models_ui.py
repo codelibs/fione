@@ -50,7 +50,7 @@ from fione.modules.registry import redact
 from fione.predict.batch import check_inputs
 from fione.projects import ingest
 from fione.projects import service as projects
-from fione.projects.service import DatasetNotFound
+from fione.projects.service import DatasetNotFound, DatasetType
 from fione.web.access import Ctx, action, context, dataset_in, model_in, page, same_site
 from fione.web.automl import Posted, _chart, _int_param, _text
 from fione.web.easyml import (
@@ -882,6 +882,18 @@ def _pd_chart(record: ModelRecord, curve: dict, output: int, lang: str) -> dict:
     }
 
 
+def _retrain_choices(conn, record: ModelRecord) -> dict:
+    """The train datasets holding the column the model predicts, and the one the form starts
+    on: the newest the model was not trained on."""
+    datasets = [
+        d
+        for d in projects.list_datasets(conn, record.project_id)
+        if d.type == DatasetType.TRAIN and record.target in {name for name, _ in d.schema}
+    ]
+    others = [d.id for d in datasets if d.id != record.dataset_id]
+    return {"train_datasets": datasets, "retrain_on": others[-1] if others else record.dataset_id}
+
+
 def _training_data(conn, record: ModelRecord):
     """The model's training dataset when it is still there, with the model's columns."""
     if record.dataset_id is None:
@@ -1127,6 +1139,22 @@ def describe_model(request: Request, conn: Conn, pid: str, mid: str, form: Poste
     return RedirectResponse(f"/projects/{pid}/models/{record.id}", 303)
 
 
+@router.post("/projects/{pid}/models/{mid}/retrain")
+def retrain_model(request: Request, conn: Conn, pid: str, mid: str, form: Posted) -> Response:
+    ctx = action(request, conn, pid, _text(form, "csrf_token"))
+    record = model_in(conn, ctx, mid)
+    dataset = dataset_in(conn, ctx, _text(form, "train_dataset_id"))
+    try:
+        job = models.submit_retrain(
+            conn, request.app.state.storage, ctx.auth.user, record.id, dataset.id
+        )
+    except ValueError:  # a ConfigError or a target the engine refuses
+        raise UiError(422, "retrain.error") from None
+    except DatasetNotFound:  # its file is gone
+        raise UiError(404, "error.not_found") from None
+    return RedirectResponse(f"/projects/{pid}/jobs/{job.id}", 303)
+
+
 @router.post("/projects/{pid}/model-aliases/{name}/{change}")
 def change_alias(
     request: Request, conn: Conn, pid: str, name: str, change: str, form: Posted
@@ -1304,6 +1332,7 @@ def _model_view(
         record=record,
         tab=tab,
         names=[a for a in aliases.list_aliases(conn, ctx.project.id) if a.model_id == record.id],
+        **_retrain_choices(conn, record),
         rating=rating,
         sentence=_score_sentence(record, rating, baseline),
         elapsed=_clock(elapsed) if isinstance(elapsed, int | float) else None,

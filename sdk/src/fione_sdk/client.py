@@ -204,6 +204,14 @@ class Client:
             body["extra_dataset_ids"] = list(extra_dataset_ids)
         return Job(self, self._json("POST", f"/projects/{project_id}/jobs/automl", json=body))
 
+    def retrain(self, model_id: int, dataset_id: int, *, name: str | None = None) -> Job:
+        """Queue training on another ``train`` dataset with the settings of a model; the new
+        model records it as ``parent_model_id``. Returns the job."""
+        body: dict[str, Any] = {"dataset_id": dataset_id}
+        if name is not None:
+            body["name"] = name
+        return Job(self, self._json("POST", f"/models/{model_id}/retrain", json=body))
+
     def job(self, job_id: int) -> Job:
         return Job(self, self._json("GET", f"/jobs/{job_id}"))
 
@@ -244,14 +252,15 @@ class Client:
     def predict(
         self,
         project_id: str,
-        model_id: int,
+        model_id: int | str,
         df: pd.DataFrame,
         *,
         include_columns: list[str] | None = None,
         timeout: float | None = None,
     ) -> pd.DataFrame:
         """Predict the rows of ``df`` with the model on the server and return them, in order,
-        with a ``predict`` column. ``df`` is uploaded as a temporary ``predict`` dataset that
+        with a ``predict`` column. ``model_id`` may be a name such as
+        ``"production"``. ``df`` is uploaded as a temporary ``predict`` dataset that
         is removed afterwards; the result dataset stays in the project. ``include_columns``
         names the input columns to copy to the result. After ``timeout`` seconds the job is
         cancelled and ``TimeoutError`` raised."""
@@ -264,7 +273,7 @@ class Client:
                     "POST",
                     f"/projects/{project_id}/jobs/batch-predict",
                     json={
-                        "model_id": model_id,
+                        "model_alias" if isinstance(model_id, str) else "model_id": model_id,
                         "dataset_id": uploaded["id"],
                         "include_columns": include_columns,
                     },

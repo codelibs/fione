@@ -515,6 +515,13 @@ ROWS = [
         e(401, 403, 200, 200, 200, 404, 403),
         json={"description": "d"},
     ),
+    Row(
+        "POST",
+        M + "/retrain",
+        "/api/v1/models/{M}/retrain",
+        e(401, 403, 201, 201, 201, 404, 403),
+        json=lambda v: {"dataset_id": v["DI"]},
+    ),
     Row("GET", R_P + "/model-aliases", P + "/model-aliases", READ),
     Row(
         "PUT",

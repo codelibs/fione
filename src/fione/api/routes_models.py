@@ -25,8 +25,16 @@ from fione.api.deps import (
 from fione.api.downloads import attachment, content_disposition, tmp_dir
 from fione.api.errors import ApiError, not_found, service_errors
 from fione.api.routes_jobs import EXPORT_KIND, export_key
-from fione.api.schemas import AliasIn, IdPath, ModelUpdateIn, alias_out, model_out
-from fione.auth.roles import ALL_SCOPES, User
+from fione.api.schemas import (
+    AliasIn,
+    IdPath,
+    ModelUpdateIn,
+    RetrainIn,
+    alias_out,
+    job_out,
+    model_out,
+)
+from fione.auth.roles import ALL_SCOPES, Role, Scope, User
 from fione.config import load_secret
 from fione.engine.artifact import UntrustedArtifactError
 from fione.jobs import store
@@ -91,6 +99,22 @@ def update_model(model_id: IdPath, body: ModelUpdateIn, user: CurrentUser, conn:
             conn, user, model_id, name=body.name, description=body.description
         )
     return model_out(record)
+
+
+@router.post("/models/{model_id}/retrain", status_code=201)
+@token_scopes(Scope.TRAIN)
+def retrain(
+    model_id: IdPath, body: RetrainIn, user: CurrentUser, conn: Conn, request: Request
+) -> dict:
+    """Queue a training on another train dataset of the project with the settings of this
+    model; the model it makes records this one as ``parent_model_id``. Names stay where they
+    are."""
+    _model(conn, user, model_id, "write")
+    with service_errors():
+        job = service.submit_retrain(
+            conn, request.app.state.storage, user, model_id, body.dataset_id, name=body.name
+        )
+    return job_out(job, admin=user.role == Role.ADMIN)
 
 
 @router.get("/projects/{project_id}/model-aliases")

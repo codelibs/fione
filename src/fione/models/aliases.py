@@ -106,6 +106,16 @@ def revert_alias(conn: sqlite3.Connection, user: User, project_id: str, name: st
     return get_alias(conn, project_id, name)
 
 
+def pick_model(
+    conn: sqlite3.Connection, project_id: str, model_id: int | None, name: str | None
+) -> int:
+    """The id of the model a request means: ``model_id``, or the one ``name`` points at
+    (``ValueError`` unless exactly one of them is given, ``AliasNotFound`` for no such name)."""
+    if (model_id is None) == (name is None):
+        raise ValueError("give either model_id or model_alias")
+    return model_id if model_id is not None else get_alias(conn, project_id, name).model_id
+
+
 def delete_alias(conn: sqlite3.Connection, user: User, project_id: str, name: str) -> None:
     _require_write(conn, user, project_id)
     get_alias(conn, project_id, name)
