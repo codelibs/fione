@@ -511,7 +511,35 @@ def test_parquet_cell_of_too_many_values_is_refused(conn, storage, project, colu
 
 
 def test_parquet_values_of_each_row_are_counted_in_slices_too():
-    lists = pa.array([[1], [[2, 3], 4] and [1, 2], None, [1, 2, 3]], pa.list_(pa.int8()))
+    lists = pa.array([[1], [1, 2], None, [1, 2, 3]], pa.list_(pa.int8()))
     fixed = pa.array([[1, 2], [3, 4], [5, 6]], pa.list_(pa.int8(), 2))
     assert ingest._row_values(lists[1:]).tolist() == [3, 1, 4]
     assert ingest._row_values(fixed[1:]).tolist() == [3, 3]
+
+
+def test_parquet_rows_read_a_few_at_a_time_are_joined(conn, storage, project, monkeypatch):
+    out = io.BytesIO()
+    n = 3000
+    table = pa.table(
+        {"long": ["x" * 2000] * n, "word": [f"w{i // 700}" for i in range(n)], "n": range(n)}
+    )
+    pq.write_table(
+        table,
+        out,
+        use_dictionary=["word"],
+        column_encoding={"long": "DELTA_BYTE_ARRAY", "n": "PLAIN"},
+        row_group_size=1000,
+    )
+    sizes = []
+    plain_column = ingest._plain_column
+    monkeypatch.setattr(
+        ingest,
+        "_plain_column",
+        lambda column, name: sizes.append(len(column)) or plain_column(column, name),
+    )
+    monkeypatch.setattr(ingest, "_DELTA_BATCH_ROWS", 10_000)  # as if the limit cut the rows
+    _, df = load(conn, storage, project, out.getvalue())
+    assert max(sizes) > 1000
+    assert df["word"].tolist() == [f"w{i // 700}" for i in range(n)] and df["n"].sum() == sum(
+        range(n)
+    )

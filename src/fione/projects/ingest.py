@@ -63,7 +63,8 @@ _PARQUET_BATCH_ROWS = 8192  # read from a Parquet file at once
 # Fewer for texts stored as the difference from the one before: a few bytes can repeat a long
 # text for every row, and the size of what is read is only known once it is read.
 _DELTA_BATCH_ROWS = 64
-_VALUE_BYTES = 100  # of memory, at least, a value inside a list or struct takes as a Python object
+_JOINED_BYTES = 64 * 2**20  # of fewer rows read at once, joined before they are converted
+_VALUE_BYTES = 200  # of memory a value inside a list or struct takes while its row becomes text
 _SHEET_MAX_ROWS = 1_048_576  # what Excel holds; a file can claim any row number
 _TITLE_ROWS = 3  # at most, above the header of a sheet with a title
 _INDEX_COLUMN = re.compile(r"__index_level_\d+__")  # an unnamed index that pandas wrote
@@ -939,6 +940,22 @@ def _check_parquet_size(source: pq.ParquetFile, max_bytes: int) -> tuple[int, li
     return batch_rows, texts
 
 
+def _joined(batches: Iterable[pa.RecordBatch]) -> Iterator[pa.RecordBatch]:
+    """``batches`` of a few rows each as larger ones: turning every one into what is stored
+    takes far longer than reading it."""
+    held: list[pa.RecordBatch] = []
+    rows, size = 0, 0
+    for batch in batches:
+        held.append(batch)
+        rows += batch.num_rows
+        size += batch.nbytes
+        if rows >= _PARQUET_BATCH_ROWS or size >= _JOINED_BYTES:
+            yield from pa.Table.from_batches(held).combine_chunks().to_batches()
+            held, rows, size = [], 0, 0
+    if held:
+        yield from pa.Table.from_batches(held).combine_chunks().to_batches()
+
+
 def _write_plain(
     source: pq.ParquetFile, out: Path, max_bytes: int, batch_rows: int
 ) -> tuple[int, pa.Schema]:
@@ -962,6 +979,8 @@ def _write_plain(
             source.iter_batches(batch_rows, row_groups=part, use_threads=False)
             for part in ([[group] for group in groups] if nested else [groups])
         )
+        if batch_rows < _DELTA_BATCH_ROWS and not nested:
+            batches = _joined(batches)
         for batch in batches:
             # checked before the dictionaries are decoded and the lists become text
             # A dropped column is never decoded: one read as a dictionary costs no more than the
