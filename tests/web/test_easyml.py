@@ -31,6 +31,7 @@ from fione.jobs.store import JobStatus
 from fione.models import service as models
 from fione.models.rating import Baseline, star_rating
 from fione.predict import batch
+from fione.projects import documents
 from fione.projects import service as projects
 from fione.projects.ingest import ingest_csv
 from fione.projects.service import DatasetType
@@ -2122,3 +2123,20 @@ def test_the_documents_of_a_compressed_folder_are_sorted_into_its_folders(runner
     with closing(connect(client)) as conn:
         assert conn.execute("SELECT COUNT(*) FROM datasets").fetchone()[0] == 2
     assert client.get(result_url).status_code == 200
+
+
+def test_a_zip_of_documents_is_put_off_while_others_are_read(owner):
+    client, pid, csrf = owner
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        archive.writestr("a.txt", "a note")
+    for _ in range(documents.MAX_AT_ONCE):
+        assert documents._reading.acquire(blocking=False)
+    try:
+        r = upload(client, f"/projects/{pid}/upload", csrf, out.getvalue(), filename="a.zip")
+    finally:
+        for _ in range(documents.MAX_AT_ONCE):
+            documents._reading.release()
+    assert r.status_code == 422, r.text
+    assert "Wait a few minutes, then upload this one again." in r.text
+    assert dataset_count(client) == 0

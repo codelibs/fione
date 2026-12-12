@@ -45,6 +45,7 @@ INGEST_ERRORS = (
     ("the zip file holds no document", "upload.error.documents"),
     ("the zip file holds more than", "upload.error.documents_limit"),
     ("reading the documents took", "upload.error.documents_limit"),
+    ("other ZIP files of documents", "upload.error.documents_busy"),
     ("could not read the zip file", "upload.error.damaged"),
 )
 
