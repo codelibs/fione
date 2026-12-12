@@ -256,7 +256,7 @@ def test_a_size_understated_in_the_header_is_not_believed(load):
 
 
 def test_a_file_over_the_size_of_one_document(load, monkeypatch):
-    monkeypatch.setattr(documents, "MAX_FILE_BYTES", 1000)
+    monkeypatch.setattr(documents, "MAX_TEXT_BYTES", 1000)
     rows, skipped = load(zip_bytes({"a.txt": "x" * 1001, "b.txt": "y"}))
     assert rows == [("b.txt", None, "y")] and skipped == {"too_large": 1}
 
@@ -266,6 +266,57 @@ def test_what_the_archive_holds_is_bounded_by_the_upload_limit(load):
     assert len(bomb) < 10_000
     with pytest.raises(ValueError, match="too large once unpacked"):
         load(bomb, max_bytes=1_000_000)
+
+
+def listed_many_times(data: bytes, times: int) -> bytes:
+    """A ZIP of one entry whose line of the list of entries is repeated."""
+    start, end = data.index(b"PK\x01\x02"), data.index(b"PK\x05\x06")
+    listing = data[start:end] * times
+    tail = bytearray(data[end:])
+    tail[8:12] = times.to_bytes(2, "little") * 2
+    tail[12:16] = len(listing).to_bytes(4, "little")
+    return data[:start] + listing + bytes(tail)
+
+
+def test_an_entry_listed_many_times_is_counted_each_time(load):
+    data = zip_bytes({"a.txt": "x" * 100_000})
+    with pytest.raises(ValueError, match="too large once unpacked"):
+        load(listed_many_times(data, 20), max_bytes=1_000_000)
+    damaged = patch_entry(data, 16, 14, b"\0\0\0\0")  # the CRC: it fails once unpacked
+    with pytest.raises(ValueError, match="too large once unpacked"):
+        load(listed_many_times(damaged, 20), max_bytes=1_000_000)
+
+
+def test_the_body_of_a_word_document_counts_as_unpacked(load):
+    empty = docx_bytes("<w:p/>" * 20_000)
+    with pytest.raises(ValueError, match="too large once unpacked"):
+        load(zip_bytes({f"{i}.docx": empty for i in range(10)}), max_bytes=500_000)
+
+
+def test_the_text_of_one_document_is_bounded(load, monkeypatch):
+    monkeypatch.setattr(documents, "MAX_TEXT_BYTES", 1000)
+    rows, skipped = load(
+        zip_bytes(
+            {
+                "a.docx": docx_bytes(paragraph("x" * 1001)),
+                "b.pdf": pdf_bytes("y" * 1001),
+                "c.txt": "kept",
+            }
+        )
+    )
+    assert rows == [("c.txt", None, "kept")] and skipped == {"too_large": 2}
+
+
+def test_only_so_many_archives_are_read_at_once(load):
+    for _ in range(documents.MAX_AT_ONCE):
+        assert documents._reading.acquire(blocking=False)
+    try:
+        with pytest.raises(IngestError, match="try again shortly"):
+            load(zip_bytes({"a.txt": "x"}))
+    finally:
+        for _ in range(documents.MAX_AT_ONCE):
+            documents._reading.release()
+    assert load(zip_bytes({"a.txt": "x"}))[0] == [("a.txt", None, "x")]
 
 
 def test_the_text_of_the_documents_is_bounded_by_the_upload_limit(load):

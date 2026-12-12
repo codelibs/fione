@@ -14,6 +14,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 import unicodedata
 import zipfile
@@ -29,8 +30,12 @@ import pyarrow.parquet as pq
 MAX_ENTRIES = 10_000  # files of one archive
 # The list of an archive's entries is read whole into objects: this holds 10,000 long names.
 MAX_DIRECTORY_BYTES = 8 * 2**20
-MAX_FILE_BYTES = 100 * 2**20  # one document, unpacked
-MAX_XML_BYTES = 50 * 2**20  # the body of one Word document, unpacked
+MAX_FILE_BYTES = 100 * 2**20  # one PDF or Word file, unpacked
+# The text of one document, which is held several times over while it is read (4 bytes a
+# character in the worst case).
+MAX_TEXT_BYTES = 10 * 2**20
+MAX_XML_BYTES = 20 * 2**20  # the body of one Word document, unpacked
+MAX_AT_ONCE = 2  # archives read at the same time: each takes a thread and much of a processor
 MAX_PDF_PAGES = 2_000
 PDF_SECS = 60  # for one PDF
 MAX_SECS = 240  # for the whole archive: within the 300 s a reverse proxy commonly waits
@@ -50,6 +55,7 @@ REASONS = {
     "timeout": "too slow to read",
 }
 _PDF_SCRIPT = Path(__file__).with_name("pdf_text.py")
+_reading = threading.BoundedSemaphore(MAX_AT_ONCE)
 
 
 class DocumentsError(Exception):
@@ -119,14 +125,29 @@ def _entries(archive: zipfile.ZipFile) -> list[tuple[str, zipfile.ZipInfo]]:
     return found
 
 
-def _unpack(archive: zipfile.ZipFile, info: zipfile.ZipInfo, cap: int) -> bytes:
-    """The bytes of an entry, ``cap`` at most: counted as they are unpacked, not as declared."""
+class _Total:
+    """What an archive has had unpacked. An entry is counted before it is unpacked, by the size
+    it declares, which ``zipfile`` never reads past: one that then turns out to be damaged, or
+    listed many times over, has been paid for."""
+
+    def __init__(self, max_bytes: int):
+        self.left = max_bytes
+
+    def take(self, size: int) -> None:
+        self.left -= size
+        if self.left < 0:
+            raise TooLarge
+
+
+def _unpack(archive: zipfile.ZipFile, info: zipfile.ZipInfo, cap: int, total: _Total) -> bytes:
+    """The bytes of an entry, ``cap`` at most."""
     if info.flag_bits & 0x1:
         raise _Skip("encrypted")
     if info.file_size > cap:
         raise _Skip("too_large")
     if info.compress_type not in _COMPRESSIONS:
         raise _Skip("unreadable")
+    total.take(info.file_size)
     try:
         with archive.open(info) as f:
             data = f.read(cap + 1)
@@ -192,13 +213,14 @@ def _document_xml_text(xml: bytes) -> str:
     return "".join(text)
 
 
-def _docx_text(data: bytes) -> str:
+def _docx_text(data: bytes, total: _Total) -> str:
     try:
         check_directory(io.BytesIO(data))
         with zipfile.ZipFile(io.BytesIO(data)) as document:
-            xml = _unpack(document, document.getinfo("word/document.xml"), MAX_XML_BYTES)
+            body = document.getinfo("word/document.xml")
+            xml = _unpack(document, body, MAX_XML_BYTES, total)
         return _document_xml_text(xml)
-    except (_Skip, MemoryError):
+    except (_Skip, TooLarge, MemoryError):
         raise
     except DocumentsError:
         raise _Skip("too_large") from None
@@ -218,7 +240,7 @@ def _pdf_texts(folder: Path, count: int, max_bytes: int, deadline: float) -> Ite
     is unreadable and a fresh process reads the ones after it."""
     done = 0
     out = folder / "out"
-    limits = (MAX_PDF_PAGES, PDF_SECS, max_bytes, PDF_MEMORY_BYTES)
+    limits = (MAX_PDF_PAGES, PDF_SECS, MAX_TEXT_BYTES, max_bytes, PDF_MEMORY_BYTES)
     while done < count:
         left = deadline - time.monotonic()
         if left <= 0:
@@ -270,6 +292,8 @@ class _Rows:
         if not text:
             raise _Skip("no_text")
         size = len(text.encode())
+        if size > MAX_TEXT_BYTES:
+            raise _Skip("too_large")
         self.bytes += size
         if self.bytes > self.max_bytes:
             raise TooLarge
@@ -291,13 +315,25 @@ def convert(
 ) -> tuple[int, pa.Schema]:
     """Write the documents of the ZIP at ``path`` as Parquet to ``out`` (PDFs after the others),
     with what was not read in its metadata (see ``skipped``). ``decode`` reads a text file, or
-    gives None for one whose encoding it cannot tell. ``work`` is a scratch directory."""
+    gives None for one whose encoding it cannot tell. ``work`` is a scratch directory. At most
+    ``MAX_AT_ONCE`` archives are read at a time; another is refused."""
+    if not _reading.acquire(blocking=False):
+        raise DocumentsError("other ZIP files of documents are being read; try again shortly")
+    try:
+        return _convert(path, out, work, max_bytes, decode)
+    finally:
+        _reading.release()
+
+
+def _convert(
+    path: Path, out: Path, work: Path, max_bytes: int, decode: Callable[[bytes], str | None]
+) -> tuple[int, pa.Schema]:
     deadline = time.monotonic() + MAX_SECS
     not_read: Counter[str] = Counter()
     pdfs: list[str] = []  # the path of each PDF, saved as <its index>.pdf
     folder = work / "pdf"
     folder.mkdir()
-    unpacked = 0
+    total = _Total(max_bytes)
     with pq.ParquetWriter(out, _SCHEMA) as writer:
         rows = _Rows(writer, max_bytes)
         try:
@@ -312,15 +348,13 @@ def convert(
                 try:
                     if suffix not in (*_TEXT_SUFFIXES, ".pdf", ".docx"):
                         raise _Skip("unsupported")
-                    data = _unpack(archive, info, MAX_FILE_BYTES)
-                    unpacked += len(data)
-                    if unpacked > max_bytes:
-                        raise TooLarge
+                    cap = MAX_TEXT_BYTES if suffix in _TEXT_SUFFIXES else MAX_FILE_BYTES
+                    data = _unpack(archive, info, cap, total)
                     if suffix == ".pdf":
                         (folder / f"{len(pdfs)}.pdf").write_bytes(data)
                         pdfs.append(name)
                     elif suffix == ".docx":
-                        rows.add(name, _docx_text(data))
+                        rows.add(name, _docx_text(data, total))
                     else:
                         text = decode(data)
                         if text is None or "\0" in text:

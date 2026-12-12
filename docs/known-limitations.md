@@ -76,17 +76,18 @@ What this release does not do, or does with a catch. Japanese summary at the end
   headers, footers, footnotes or comments; `.doc` is not read). Images are not read. A file that is
   not read is counted by reason but not named. Files the system or an editor adds (`__MACOSX`,
   names starting with `.`, `~$` lock files, `Thumbs.db`, `desktop.ini`) are left out without being
-  counted. Limits: 10,000 files; 100 MiB a file (50 MiB for the body of a Word file); 2,000 pages
-  and 60 seconds a PDF; 4 minutes for the whole ZIP; and both the unpacked documents and their
-  text within the upload limit. Only stored and deflated entries are unpacked. A PDF encrypted with AES is not read, not even
+  counted. Limits: 10,000 files; 100 MiB a PDF or Word file (20 MiB for the XML of a Word body);
+  10 MiB of text a document; 2,000 pages and 60 seconds a PDF; 4 minutes for the whole ZIP; and
+  both the unpacked documents (by the size each declares) and their text within the upload limit.
+  Two ZIP files of documents are read at a time; a third is refused until one ends. Only stored and deflated entries are unpacked. A PDF encrypted with AES is not read, not even
   one that opens without a password (only printing or copying restricted): save it without
   encryption. The rows of PDFs
   come after those of the other documents. The upload request stays open while the documents are
   read, so a reverse proxy may give up first (raise its read timeout).
 - **PDFs are parsed in a separate process**, with a time limit for each file and, on Linux only,
   a limit of 2 GiB of address space (macOS does not enforce one, so there a crafted PDF can take
-  more memory). The ZIP itself, text files and Word files are read in the web process. Every upload
-  being read at once has a process of its own; their number is not limited.
+  more memory). The ZIP itself, text files and Word files are read in the web process. Each of the
+  (at most two) ZIP files being read has a process of its own.
 - **Datasets are loaded whole into memory** for training, batch prediction and Python modules
   (there is no out-of-core processing). Measured on a 16-core Mac, a training job peaked at about
   1.9 GB of memory for a 150 MB CSV (200,000 rows × 42 columns) and 2.5 GB for a 750 MB CSV
@@ -429,8 +430,8 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - API トークンに有効期限はなく、最後に使われた日時も記録しません。不要なトークンは無効にしてください。
 - Fione Serving は `FIONE_SERVING_API_KEY` を設定しない限りキーを求めません（キーは共有の 1 つだけで、呼び出し元ごとのキーや期限はありません）。予測のリクエスト数・同時実行数の制限はありません。寄与度を求めるリクエストだけは同時に 2 件まで（それ以上は 503）ですが、計算中はモデルを占有するので、通常の予測はその間待たされます。最大のリクエストでは約 100 MiB のメモリを使います。画面に出る `-p 8081:8080` はすべてのネットワークインターフェースで公開するので、このマシンだけで使うなら `-p 127.0.0.1:8081:8080` にしてください。サーバーは平文の HTTP なので、他のマシンに提供するときは TLS のリバースプロキシを前に置いてください。
 - Excel のアップロードは先頭のシートだけを読み、数式は保存されている値として読みます（値を保存しないプログラムが書いたブックでは空のセルになります）。ブックの読み込みは Web プロセスで行い、同じ表の CSV よりずっと時間がかかります。Parquet の文字列の列は、すべての値が数でも文字列のままです（ファイルがそう宣言しているためです）。`DELTA_BYTE_ARRAY` で保存した文字列のリストの列は、読むまで大きさが分からないため、小さいもの以外は受け付けません。大きな `DELTA_BYTE_ARRAY` の文字列の列が多いファイルは数行ずつ読むため、100 万行で 1 分ほどかかることがあります。
-- 文書の ZIP から取り出すのは各文書のテキストだけです。PDF はテキスト層のみ（OCR はしないので、スキャンしたページからは何も取れません）で、順序はファイルに保存されたとおりです。Word は `.docx` の本文のみ（ヘッダー・フッター・脚注・コメントは読まず、`.doc` は読めません）。画像は読みません。読まなかったファイルは理由ごとの件数だけを示し、名前は示しません。OS やエディターが加えるファイル（`__MACOSX`、`.` で始まる名前、`~$` のロックファイル、`Thumbs.db`、`desktop.ini`）は数えずに除きます。上限は、1 万ファイル、1 ファイル 100 MiB（Word の本文は 50 MiB）、PDF は 1 ファイル 2,000 ページ・60 秒、ZIP 全体で 4 分、展開した文書とそのテキストはそれぞれアップロードの上限までです。展開するのは無圧縮と Deflate の項目だけです。AES で暗号化した PDF は、パスワードなしで開けるもの（印刷やコピーだけを制限したもの）でも読みません（暗号化を外して保存してください）。PDF の行は他の文書の行の後に並びます。読み取りの間はアップロードのリクエストが開いたままなので、リバースプロキシが先に打ち切ることがあります（読み取りのタイムアウトを延ばしてください）。
-- PDF は別のプロセスで解析し、1 ファイルごとの時間の上限と、Linux では 2 GiB のアドレス空間の上限を設けます（macOS は上限を適用しないため、細工した PDF がそれ以上のメモリを使うことがあります）。ZIP の展開、テキストと Word の読み取りは Web プロセスで行います。同時に読み込むアップロードごとにプロセスが 1 つ動き、その数は制限しません。
+- 文書の ZIP から取り出すのは各文書のテキストだけです。PDF はテキスト層のみ（OCR はしないので、スキャンしたページからは何も取れません）で、順序はファイルに保存されたとおりです。Word は `.docx` の本文のみ（ヘッダー・フッター・脚注・コメントは読まず、`.doc` は読めません）。画像は読みません。読まなかったファイルは理由ごとの件数だけを示し、名前は示しません。OS やエディターが加えるファイル（`__MACOSX`、`.` で始まる名前、`~$` のロックファイル、`Thumbs.db`、`desktop.ini`）は数えずに除きます。上限は、1 万ファイル、PDF と Word は 1 ファイル 100 MiB（Word 本文の XML は 20 MiB）、1 文書のテキストは 10 MiB、PDF は 1 ファイル 2,000 ページ・60 秒、ZIP 全体で 4 分、展開した文書とそのテキストはそれぞれアップロードの上限までです。展開するのは無圧縮と Deflate の項目だけです。AES で暗号化した PDF は、パスワードなしで開けるもの（印刷やコピーだけを制限したもの）でも読みません（暗号化を外して保存してください）。PDF の行は他の文書の行の後に並びます。読み取りの間はアップロードのリクエストが開いたままなので、リバースプロキシが先に打ち切ることがあります（読み取りのタイムアウトを延ばしてください）。
+- PDF は別のプロセスで解析し、1 ファイルごとの時間の上限と、Linux では 2 GiB のアドレス空間の上限を設けます（macOS は上限を適用しないため、細工した PDF がそれ以上のメモリを使うことがあります）。ZIP の展開、テキストと Word の読み取りは Web プロセスで行います。文書の ZIP は同時に 2 つまで読み込み、3 つ目はどれかが終わるまで受け付けません。
 - 学習・バッチ予測・Python モジュールはデータセット全体をメモリに読み込みます。16 コアの Mac で、150 MB の CSV（20 万行 × 42 列）で最大約 1.9 GB、750 MB の CSV（100 万行 × 42 列）で約 2.5 GB でした（うち約 1.5〜1.7 GB はデータの大きさによらない分）。メモリは 4 GB 以上を目安にしてください。Linear と DeepLearning は文字列列を最大 15 列に展開したコピー（分割ごとにさらにコピー）を使うため、そのコピーが 1 億セルを超えるときは、通知を出してこの 2 種類を実行から外します。
 - CV のスコアはやや楽観的です（早期終了とアンサンブルの重みが同じ fold の予測で決まるため）。正直な数値は、学習に使わないテストデータで確かめてください。
 - Linux では XGBoost が NVIDIA の NCCL ライブラリ（`nvidia-nccl-cu13`、イメージ内で約 350 MB）を取り込みます。パッケージのメタデータはライセンスを `LicenseRef-NVIDIA-Proprietary` としており、ホイール内のライセンス文は BSD-3-Clause 型です。イメージを再配布する前に確認してください（CPU 専用の `xgboost-cpu` は macOS 用のホイールがないため使っていません）。

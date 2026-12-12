@@ -1,10 +1,12 @@
 """The text layer of PDFs, in a process of its own: ``python -I <this file> <directory> <first>
-<count> <max pages> <seconds a file> <max bytes of text> <max bytes of memory>``.
+<count> <max pages> <seconds a file> <max bytes of text a file> <max bytes of text of all>
+<max bytes of memory>``.
 
 Reads ``<directory>/<i>.pdf`` for ``i`` from ``first`` to ``count - 1`` and prints ``ready``, then
 one line of JSON for each: ``{"status": "ok", "text": ...}``, or a status saying why it is not
-read (``over`` when the text of all of them passes the limit, which ends the run). A crafted PDF
-can loop or take much memory, which here ends one file, or this process, and not the server. It
+read (``too_large`` for one over its limit, ``over`` when the text of all of them passes theirs,
+which ends the run). A crafted PDF can loop or take much memory, which here ends one file, or this
+process, and not the server. It
 imports only the standard library and pypdf, as it runs where ``fione`` cannot be imported.
 """
 
@@ -40,7 +42,7 @@ def _read(path: Path, max_pages: int, max_bytes: int) -> tuple[str, str]:
             text = page.extract_text()
             size += len(text.encode("utf-8", "replace"))
             if size > max_bytes:
-                return "over", ""
+                return "too_large", ""
             pages.append(text)
     except (DependencyError, FileNotDecryptedError):
         return "encrypted", ""
@@ -51,7 +53,15 @@ def _read(path: Path, max_pages: int, max_bytes: int) -> tuple[str, str]:
     return "ok", text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
 
 
-def main(folder: str, first: int, count: int, max_pages: int, secs: float, max_bytes: int) -> None:
+def main(
+    folder: str,
+    first: int,
+    count: int,
+    max_pages: int,
+    secs: float,
+    file_bytes: int,
+    max_bytes: int,
+) -> None:
     import pypdf  # noqa: F401  (before "ready", and never cut short by a file's time limit)
 
     signal.signal(signal.SIGALRM, _alarm)
@@ -62,7 +72,7 @@ def main(folder: str, first: int, count: int, max_pages: int, secs: float, max_b
     for index in range(first, count):
         try:
             signal.setitimer(signal.ITIMER_REAL, secs)
-            status, text = _read(Path(folder) / f"{index}.pdf", max_pages, max_bytes)
+            status, text = _read(Path(folder) / f"{index}.pdf", max_pages, file_bytes)
             signal.setitimer(signal.ITIMER_REAL, 0)
         except _Slow:
             status, text = "timeout", ""
@@ -80,7 +90,7 @@ def main(folder: str, first: int, count: int, max_pages: int, secs: float, max_b
 
 
 if __name__ == "__main__":
-    directory, first, count, max_pages, secs, max_bytes, memory = sys.argv[1:]
+    directory, first, count, max_pages, secs, file_bytes, max_bytes, memory = sys.argv[1:]
     try:
         import resource
 
@@ -90,4 +100,5 @@ if __name__ == "__main__":
         resource.setrlimit(resource.RLIMIT_AS, (int(memory), int(memory)))
     except (ImportError, ValueError, OSError):
         pass  # not enforced on this platform (memory, on macOS); the time limits still apply
-    main(directory, int(first), int(count), int(max_pages), float(secs), int(max_bytes))
+    pages, seconds = int(max_pages), float(secs)
+    main(directory, int(first), int(count), pages, seconds, int(file_bytes), int(max_bytes))
