@@ -12,6 +12,8 @@ from fione.engine.prep import MIN_ROWS, OUTSIDE_SHARE
 from fione.projects.ingest import THOUSANDS_NUMBER, marked_numbers
 
 PREDICT = "predict"
+# The notices of a batch prediction about its rows: they name columns, never a row's value.
+ROW_NOTICES = ("columns_emptier", "inputs_outside", "categories_unseen", "rows_shifted")
 CHUNK_ROWS = 50_000
 MAX_CONTRIBUTION_ROWS = 100_000  # contributions cost 30-300x a prediction
 CONTRIBUTION_CHUNK_ROWS = 5_000
@@ -282,6 +284,17 @@ def unseen_notice(model: TrainedModel, df: pd.DataFrame) -> dict | None:
     )
     columns = [{"column": c, "share": share} for c, share in found]
     return {"message": message, "kind": "categories_unseen", "columns": columns}
+
+
+def shift_notice(auc: float, columns: list[str]) -> dict:
+    """The data of the notice for rows to predict that can be told from the training rows."""
+    message = (
+        f"the rows to predict can be told from the training rows (AUC {auc:.2f}), most by "
+        f"{', '.join(columns)}: the model's scores may not hold on them. Check how those columns "
+        "differ, and train again on recent rows if the difference will last"
+    )
+    found = [{"column": c} for c in columns]
+    return {"message": message, "kind": "rows_shifted", "auc": round(auc, 2), "columns": found}
 
 
 def row_warnings(model: TrainedModel, df: pd.DataFrame) -> list[list[dict]]:
