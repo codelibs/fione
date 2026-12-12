@@ -899,7 +899,7 @@ did not learn from.
 
 `group` is the column to compare by, `prediction` the column of predictions (`predict`), `target`
 the true answers (optional) and `positive` the class to look at; without `positive` the columns
-are read as numbers. Each group gets one row:
+are read as numbers. Each group gets one row, with its `rows` and their `share` of all rows, and:
 
 - For a class: `selection_rate` (the share predicted `positive`) and `ratio_to_highest` (that rate
   divided by the highest group's). With `target`, also `actual_rate`, `true_positive_rate`,

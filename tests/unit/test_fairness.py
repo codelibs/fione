@@ -105,3 +105,37 @@ def test_a_prediction_is_needed_on_every_row():
     df.loc[0, "predict"] = None
     with pytest.raises(ModuleError, match="every row"):
         run(df, group="sex", positive="yes")
+
+
+@pytest.mark.parametrize(
+    ("predicted", "truth", "positive"),
+    [
+        ([1.0, 0.0], ["1", "0"], "1"),
+        ([1, 0], ["1.0", "0.0"], "1"),
+        ([True, False], [1, 0], "true"),
+        ([True, False], [1, 0], "1"),
+        ([True, False], ["True", "False"], "1.0"),
+        ([2**53 + 1, 2**53], [2**53 + 1, 2**53], str(2**53 + 1)),
+    ],
+)
+def test_predictions_and_truth_may_hold_a_class_differently(predicted, truth, positive):
+    df = pd.DataFrame({"g": "a", "predict": predicted, "label": truth})
+    result, _ = run(df, group="g", target="label", positive=positive)
+
+    row = result.loc["a"]
+    assert (row["selection_rate"], row["actual_rate"], row["accuracy"]) == (0.5, 0.5, 1.0)
+    assert (row["true_positive_rate"], row["false_positive_rate"]) == (1.0, 0.0)
+
+
+def test_a_group_named_like_the_missing_ones_stays_apart():
+    df = pd.DataFrame({"g": ["(empty)", None, "(empty)", None], "predict": [1, 0, 1, 0]})
+    result, _ = run(df, group="g", positive="1")
+    assert result["selection_rate"].to_dict() == {"((empty))": 0.0, "(empty)": 1.0}
+
+
+def test_equal_rates_and_infinite_predictions():
+    df = pd.DataFrame({"g": ["a", "b"], "predict": [1.0, 1.0]})
+    _, note = run(df, group="g", positive="1")
+    assert "same rate" in note["message"] and note["lowest_ratio"] == 1.0
+    with pytest.raises(ModuleError, match="finite number"):
+        run(df.assign(predict=[1.0, np.inf]), group="g")

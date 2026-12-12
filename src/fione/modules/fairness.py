@@ -1,6 +1,8 @@
 """Fairness: how predictions differ between the groups of a column, which the model need not have
 read."""
 
+import re
+
 import numpy as np
 import pandas as pd
 
@@ -10,6 +12,7 @@ MAX_GROUPS = 100
 FEW_ROWS = 30  # under this a group's figures may well be chance
 _EMPTY = "(empty)"
 _NAME = {"type": "string"}
+_WHOLE = re.compile(r"(-?(?:0|[1-9][0-9]*))(?:\.0*)?")  # not "01", which is a code of its own
 
 
 def _column(df: pd.DataFrame, name: str) -> pd.Series:
@@ -19,42 +22,40 @@ def _column(df: pd.DataFrame, name: str) -> pd.Series:
 
 
 def _numbers(values: pd.Series, name: str) -> np.ndarray:
-    """A column of numbers, gaps as NaN."""
+    """A column of numbers, gaps (and infinities) as NaN."""
     kind = pd.api.types
     if not (kind.is_numeric_dtype(values) or kind.is_bool_dtype(values)):
         raise ModuleError(
-            f"column '{name}' holds text: give 'positive', the class to look at, "
+            f"column '{name}' does not hold numbers: give 'positive', the class to look at, "
             "or choose columns of numbers"
         )
     numbers = values.to_numpy(dtype=float, na_value=np.nan)
     return np.where(np.isfinite(numbers), numbers, np.nan)
 
 
-def _is(values: pd.Series, label: str) -> np.ndarray:
-    """Where ``values`` is the class written ``label`` (1 is 1.0, true is True)."""
-    kind = pd.api.types
-    if kind.is_bool_dtype(values):
-        found = values.astype(object).map(lambda v: str(v).lower(), na_action="ignore")
-        return (found == label.strip().lower()).to_numpy(dtype=bool, na_value=False)
-    if kind.is_numeric_dtype(values):
-        try:
-            number = float(label)
-        except ValueError:
-            return np.zeros(len(values), dtype=bool)
-        return (values == number).to_numpy(dtype=bool, na_value=False)
-    return (values.astype(object).map(str, na_action="ignore") == label).to_numpy(dtype=bool)
+def _class(value) -> str:
+    """One way to write a class, however a column holds it: true is 1, and 1.0 is 1."""
+    if isinstance(value, bool | np.bool_):
+        return "1" if value else "0"
+    if isinstance(value, int | np.integer):
+        return str(int(value))
+    if isinstance(value, float | np.floating):
+        return str(int(value)) if value.is_integer() else repr(float(value))
+    text = str(value)
+    if text.lower() in ("true", "false"):
+        return "1" if text.lower() == "true" else "0"
+    whole = _WHOLE.fullmatch(text)
+    return whole[1] if whole else text
+
+
+def _classes(values: pd.Series) -> np.ndarray:
+    """The classes of a column, None for gaps."""
+    found = values.astype(object).map(_class, na_action="ignore")
+    return found.where(values.notna(), None).to_numpy(dtype=object)
 
 
 def _mean(values: np.ndarray) -> float:
     return float(values.mean()) if len(values) else np.nan
-
-
-def _same(a: pd.Series, b: pd.Series) -> np.ndarray:
-    """Where two columns of classes agree."""
-    if pd.api.types.is_numeric_dtype(a) and pd.api.types.is_numeric_dtype(b):
-        return a.to_numpy(dtype=float, na_value=np.nan) == b.to_numpy(dtype=float, na_value=np.nan)
-    left, right = (v.astype(object).map(str, na_action="ignore") for v in (a, b))
-    return (left == right).to_numpy(dtype=bool)
 
 
 def fairness(df, params, ctx):
@@ -65,24 +66,33 @@ def fairness(df, params, ctx):
         raise ModuleError(f"column '{name}' must have a value on every row")
     truth = _column(df, params["target"]) if params.get("target") else None
     positive = params.get("positive")
-    labels = group.astype(object).map(str, na_action="ignore").fillna(_EMPTY).to_numpy()
+    held = group.astype(object).map(str, na_action="ignore")
+    empty = _EMPTY
+    while empty in set(held.dropna()):  # a value of the column's own
+        empty = f"({empty})"
+    labels = held.where(group.notna(), empty).to_numpy(dtype=object)
     groups = sorted(set(labels))
     if len(groups) > MAX_GROUPS:
         raise ModuleError(
             f"column '{params['group']}' has {len(groups):,} groups, more than {MAX_GROUPS}: "
-            "put its values into fewer classes first (Binning or Calc)"
+            "put its values into fewer classes first (with a calculated column, say)"
         )
 
     if positive:
-        chosen = _is(predicted, positive)
+        wanted = _class(positive)
+        classes = _classes(predicted)
+        chosen = classes == wanted
         if truth is not None:
             known = truth.notna().to_numpy()
-            actual = _is(truth, positive)
-            right = _same(predicted, truth)
+            true_classes = _classes(truth)
+            actual = true_classes == wanted
+            right = classes == true_classes
         if not chosen.any() and (truth is None or not actual.any()):
             raise ModuleError(f"no row holds '{positive}' in the columns looked at")
     else:
         guess = _numbers(predicted, name)
+        if np.isnan(guess).any():
+            raise ModuleError(f"column '{name}' must have a finite number on every row")
         if truth is not None:
             value = _numbers(truth, params["target"])
             known = ~np.isnan(value)
@@ -122,6 +132,9 @@ def fairness(df, params, ctx):
             note["message"] = "only one group: nothing to compare"
         elif not rates.max() > 0:
             note["message"] = f"no group has a row predicted '{positive}'"
+        elif ratios.min() == 1:
+            note["message"] = f"every group is predicted '{positive}' at the same rate"
+            note["lowest_ratio"] = 1.0
         else:
             low, high = int(ratios.argmin()), int(rates.argmax())
             note["message"] = (
