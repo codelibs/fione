@@ -165,6 +165,7 @@ _COUNT_VALUES = 500
 # the key's own value, given by the summary as it is
 _ONE_VALUE = 0.99
 _JOIN_KEY = "\0join_key"  # a name no column has
+_AS_OF = "\0as_of"  # the pair of a key and a time, in a join of the rows from before a time
 _JOIN_MATCH = "\0join_match"
 
 
@@ -200,7 +201,11 @@ def _most_found(other: pd.DataFrame, keys: list[str], column: str) -> np.ndarray
 
 
 def _summary(
-    other: pd.DataFrame, keys: list[str], stats: list[str], shared: bool = False
+    other: pd.DataFrame,
+    keys: list[str],
+    stats: list[str],
+    shared: bool = False,
+    source: tuple[pd.DataFrame, list[str]] | None = None,
 ) -> pd.DataFrame:
     """One row per value of ``keys``: the number of rows, and per column the statistics ``stats``
     of a number, or the number of different values of anything else. ``last`` is the last value
@@ -215,7 +220,11 @@ def _summary(
     (``product_id``) is summarized as a text column is, not as a number (its mean or largest value
     means nothing); and a text column that holds one value for almost every key (``_ONE_VALUE``,
     such as a table that repeats a few of its rows) also gives that value, the most frequent one
-    of a key that has several, under the column's own name."""
+    of a key that has several, under the column's own name.
+
+    ``source``, a table and its key columns, decides which of those columns there are when
+    ``other`` holds only some of its rows (``join`` with a time): a value none of them holds is
+    still counted, as none."""
     others = [c for c in other.columns if c not in keys]
     ids = [
         c
@@ -226,21 +235,23 @@ def _summary(
     rest = [c for c in others if c not in numeric]
     # a date is not counted per value
     texts = [c for c in rest if c in ids or _is_text(other[c])]
+    table, table_keys = source or (other, keys)
     counted = {}
     if "counts" in stats:
         for c in texts:
-            values = other[c].dropna().unique()
+            values = table[c].dropna().unique()
             if len(values) > _COUNT_VALUES:
-                values = _most_found(other, keys, c) if shared else []
+                values = _most_found(table, table_keys, c) if shared else []
             if len(values):
                 counted[c] = values
     stats = [s for s in stats if s != "counts"]
     groups = other.groupby(keys)
     different = groups[rest].nunique() if rest else pd.DataFrame()
+    held = table.groupby(table_keys)[texts].nunique() if source and texts else different
     single = [
         c
         for c in texts
-        if shared and (n := different[c][different[c] > 0]).size and (n == 1).mean() >= _ONE_VALUE
+        if shared and (n := held[c][held[c] > 0]).size and (n == 1).mean() >= _ONE_VALUE
     ]
     width = (
         1 + len(numeric) * len(stats) + len(rest) + len(single) + sum(map(len, counted.values()))
@@ -262,6 +273,8 @@ def _summary(
         counts = rows.groupby([*keys, c], observed=True).size().unstack(fill_value=0)
         # a key whose rows all leave the column empty has none of each value
         counts = counts.reindex(parts[0].index, fill_value=0)
+        if source:
+            counts = counts.reindex(columns=sorted(values, key=str), fill_value=0)
         counts.columns = [f"{c}_{v}" for v in counts.columns]
         parts.append(counts)
     summary = pd.concat(parts, axis=1)
@@ -302,7 +315,11 @@ def join(df, params, ctx):
     id is summarized as a text column is, and a text column with one value for almost every key
     also gives that value (``_summary`` with ``shared``: the other dataset is one table for every
     dataset joined to it). With ``columns``, only those columns of the other dataset are added or
-    summarized."""
+    summarized.
+
+    With ``time`` (a column of this dataset) and ``other_time`` (of the other), which need
+    ``summarize``, each row gets the summary of the rows of its key from before its own time, and
+    with ``span`` from no further back than that (``_join_before``)."""
     other = _other(ctx)
     keys = _key_columns(df, params, "key", "keys")
     if not keys:
@@ -313,11 +330,29 @@ def join(df, params, ctx):
         other_keys = _key_columns(other, params, "key", "keys")
     if len(keys) != len(other_keys):
         raise ModuleError("the key and the other key must name the same number of columns")
+    when = None
+    if params["time"] or params["other_time"] or params["span"]:
+        if not (params["time"] and params["other_time"]):
+            raise ModuleError(
+                "a cutoff by time needs 'time' (a column of this dataset) and 'other_time' (a "
+                "column of the other dataset)"
+            )
+        if not params["summarize"]:
+            raise ModuleError(
+                "a cutoff by time needs 'summarize': each row gets a summary of the earlier rows"
+            )
+        then = require_column(other, params["other_time"])
+        when = other[then]
+        if then not in other_keys:  # it dates the rows, it is not summarized
+            other = other.drop(columns=then)
+        params = {**params, "columns": [c for c in params["columns"] if c != then]}
     if params["columns"]:  # only these columns are added (and summarized)
         unknown = [c for c in params["columns"] if c not in other.columns]
         if unknown:
             raise ModuleError(f"unknown columns of the other dataset: {unknown}")
         other = other[[*other_keys, *[c for c in params["columns"] if c not in other_keys]]]
+    if when is not None:
+        return _join_before(df, other, when, keys, other_keys, params)
     counts_left_out = False
     if params["summarize"]:
         stats = _summary_stats(params["stats"])
@@ -362,6 +397,108 @@ def join(df, params, ctx):
     return ModuleOutput(merged.drop(columns=parts), notes=notes)
 
 
+def _join_before(
+    df: pd.DataFrame,
+    other: pd.DataFrame,
+    when: pd.Series,
+    keys: list[str],
+    other_keys: list[str],
+    params: dict,
+) -> ModuleOutput:
+    """``join`` with a time: each row of ``df`` gets the summary of the rows of ``other`` with
+    its key whose ``when`` is earlier than the row's ``time`` (one of the same time is not), and
+    not more than ``span`` earlier when that is given (days between dates, else the numbers'
+    own units). The columns are those of the whole of ``other``, whichever rows are asked
+    about."""
+    time, span = require_column(df, params["time"]), params["span"]
+    asked = _order_values(df[time], time)
+    then = _order_values(when, params["other_time"])
+    if _is_date(asked) != _is_date(then):
+        raise ModuleError("'time' and 'other_time' must both hold dates or both hold numbers")
+    asked, then = _time_numbers(asked), _time_numbers(then)
+
+    parts = [f"{_JOIN_KEY}{i}" for i in range(len(keys))]
+    left = df[keys].set_axis(parts, axis=1).reset_index(drop=True)
+    right = other[other_keys].set_axis(parts, axis=1).reset_index(drop=True)
+    for part in parts:  # 7 and "7" are the same key, as in a join without a time
+        if pd.api.types.is_numeric_dtype(left[part]) != pd.api.types.is_numeric_dtype(right[part]):
+            left[part], right[part] = _as_text(left[part]), _as_text(right[part])
+    both = pd.concat([right, left], ignore_index=True)
+    code = both.groupby(parts, sort=False, observed=True).ngroup().fillna(-1).to_numpy("int64")
+    right_code, left_code = code[: len(right)], code[len(right) :]
+
+    # the dated rows of the other dataset, sorted by key and time (ties keep their order)
+    dated = np.flatnonzero((right_code >= 0) & ~np.isnan(then))
+    dated = dated[np.lexsort((then[dated], right_code[dated]))]
+    usable = (left_code >= 0) & ~np.isnan(asked)
+    pairs, pair_of = np.unique(
+        np.column_stack([left_code[usable], asked[usable]]), axis=0, return_inverse=True
+    )
+    codes, times = pairs[:, 0].astype("int64"), pairs[:, 1]
+    since = times - span * (1 + 1e-12)
+    ranked = np.unique(np.concatenate([then[dated], times, since]))
+    width = len(ranked) + 1
+
+    def at(key, value):
+        return key * width + np.searchsorted(ranked, value)
+
+    rows = at(right_code[dated], then[dated])
+    end = np.searchsorted(rows, at(codes, times), side="left")
+    start = np.searchsorted(rows, at(codes, since) if span else codes * width, side="left")
+    lengths = end - start
+    total = int(lengths.sum())
+    if total * (len(other.columns) + 1) > registry.MAX_OUTPUT_CELLS:
+        raise ModuleError(
+            f"the rows have {total} earlier rows to summarize between them, over the cell limit; "
+            "name a shorter 'span' or fewer 'columns' of the other dataset"
+        )
+    taken = np.repeat(start - (np.cumsum(lengths) - lengths), lengths) + np.arange(total)
+    earlier = other.iloc[dated[taken]].drop(columns=other_keys).reset_index(drop=True)
+    earlier[_AS_OF] = np.repeat(np.arange(len(pairs)), lengths)
+
+    summary, counts_left_out = _summary_within(
+        df,
+        earlier,
+        [_AS_OF],
+        _summary_stats(params["stats"]),
+        shared=True,
+        source=(other, other_keys),
+    )
+    pair = np.full(len(df), -1)
+    pair[usable] = pair_of.ravel()
+    added = summary.set_index(_AS_OF).reindex(pair).reset_index(drop=True)
+    added.columns = unique_names([str(c) for c in df.columns] + list(added.columns))[
+        len(df.columns) :
+    ]
+    cells = len(df) * (len(df.columns) + added.shape[1])
+    if cells > registry.MAX_OUTPUT_CELLS:
+        raise ModuleError(
+            f"the result has {cells} cells; at most {registry.MAX_OUTPUT_CELLS} cells are "
+            "allowed. Name fewer 'columns' of the other dataset or take fewer 'stats'"
+        )
+    out = pd.concat([df.reset_index(drop=True), added], axis=1)
+
+    unmatched = (left_code < 0) | ~np.isin(left_code, right_code[right_code >= 0])
+    listings = _unmatched_keys(
+        left.loc[unmatched].set_axis(keys, axis=1), right.set_axis(keys, axis=1)
+    )
+    notes = _join_notes(int(unmatched.sum()), len(df), listings)
+    found = np.zeros(len(df), dtype=bool)
+    found[usable] = lengths[pair_of.ravel()] > 0
+    if none := int((~unmatched & ~found).sum()):
+        notes += (
+            {
+                "message": f"{none} of {len(df)} rows ({none / len(df):.1%}) have their key in "
+                "the other dataset but no row from before their time; their new columns are empty.",
+                "kind": "join_no_earlier",
+                "rows": none,
+            },
+        )
+    if counts_left_out:
+        notes += (_COUNTS_LEFT_OUT,)
+    return ModuleOutput(out, notes=notes)
+
+
 _COUNTS_LEFT_OUT = {
     "message": "the rows of each value of the text columns were not counted: with those counts "
     "the result would be over the cell limit; name fewer columns to count them. A model that "
@@ -376,6 +513,7 @@ def _summary_within(
     keys: list[str],
     stats: list[str],
     shared: bool = False,
+    source: tuple[pd.DataFrame, list[str]] | None = None,
 ) -> tuple[pd.DataFrame, bool]:
     """The summary of ``other`` by ``keys`` (``_summary``, with ``shared``), and whether the
     counts per value were left out because with them the summary or the joined result would be
@@ -383,7 +521,7 @@ def _summary_within(
     plain = [s for s in stats if s != "counts"]
     if len(plain) < len(stats):
         try:
-            summary = _summary(other, keys, stats, shared)
+            summary = _summary(other, keys, stats, shared, source)
         except ModuleError:
             summary = None
         if (
@@ -392,8 +530,8 @@ def _summary_within(
             <= registry.MAX_OUTPUT_CELLS
         ):
             return summary, False
-        return _summary(other, keys, plain, shared), True
-    return _summary(other, keys, plain, shared), False
+        return _summary(other, keys, plain, shared, source), True
+    return _summary(other, keys, plain, shared, source), False
 
 
 def group(df, params, ctx):
@@ -711,6 +849,14 @@ class _Rows(BaseIndexer):
 
 def _is_date(key):
     return pd.api.types.is_datetime64_any_dtype(key)
+
+
+def _time_numbers(key):
+    """Numbers as they are, dates as days from 1970, so that two columns compare."""
+    if _is_date(key):
+        days = (key - pd.Timestamp("1970-01-01")) / pd.Timedelta(days=1)
+        return days.to_numpy(dtype="float64", na_value=np.nan)
+    return key.to_numpy(dtype="float64", na_value=np.nan)
 
 
 def _order_numbers(key):
@@ -1339,6 +1485,9 @@ _op(
         "summarize": {"type": "boolean", "default": False},
         "stats": {"type": "string", "maxLength": 100, "default": _SUMMARY_DEFAULT},
         "columns": _OTHER_COLUMNS,
+        "time": {**_COLUMN, "default": ""},
+        "other_time": {**_COLUMN, "default": "", "column_of": "other_dataset"},
+        "span": {"type": "number", "minimum": 0, "default": 0},
     },
     ("other_dataset_id",),
     join,
