@@ -1079,6 +1079,23 @@ counts of all the training rows, and a notice says so when such a group is kept.
 
 A group column and a time column can be used together (see "Data that follows time").
 
+## Choosing the algorithms, weighting rows, constraining the model
+
+The training form, `start_training` and the REST API take these settings.
+
+- **Algorithms to leave out** (`exclude_algorithms`), or only those to search (`algorithms`, not on
+  the form; one of the two at most): `Linear`, `LightGBM`, `XGBoost`, `CatBoost`, `RandomForest`,
+  `ExtraTrees`, `DeepLearning`, `TextEmbedding`.
+- **Row weight column** (`weight_column`): numbers of 0 or more that say how much each row counts
+  (2: as two rows; 0: not at all). It is not an input. Rows are weighted in training, and a
+  validation row counts in the scores about as often as its weight over the mean weight (a row
+  of far less than the mean may count in none, and then has no kept prediction). It cannot be
+  used with extra training data.
+- **Monotone constraints** (`monotone_constraints`, such as `{"price": -1, "quality": 1}`): with 1
+  the prediction never falls when the column rises, with -1 it never rises. For number columns, in
+  a regression or with two classes. Only the boosting models that hold to them are searched, and
+  no derived feature is added, so the score can be lower.
+
 ## Extra training data
 
 More rows of the same kind often help more than any setting: older data, another store's

@@ -301,6 +301,19 @@ def test_submit_training_takes_a_config_object_and_an_editor_member(
         ({**CONFIG, "target": "nope"}, "target column 'nope' is not in the data"),
         ({**CONFIG, "ignored_columns": ["species"]}, "cannot also be ignored"),
         ({**CONFIG, "time_column": "nope"}, "time column 'nope' is not in the data"),
+        ({**CONFIG, "weight_column": "nope"}, "weight column 'nope' is not in the data"),
+        (
+            {**CONFIG, "target": "sepal length (cm)", "weight_column": "species"},
+            "weight column 'species' is not a column of numbers",
+        ),
+        (
+            {**CONFIG, "target": "sepal length (cm)", "monotone_constraints": {"species": 1}},
+            r"not numbers: \['species'\]",
+        ),
+        (
+            {**CONFIG, "monotone_constraints": {"nope": 1}},
+            r"unknown columns in monotone_constraints: \['nope'\]",
+        ),
         ({**CONFIG, "time_column": "species"}, "cannot be the target"),
         ({**CONFIG, "nfolds": 1}, "nfolds"),
         ({"max_runtime_secs": 5}, "target is required"),

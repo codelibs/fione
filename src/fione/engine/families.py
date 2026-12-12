@@ -137,6 +137,9 @@ class FamilySpec:
     shrinkable: ClassVar[bool] = False
     opt_in: ClassVar[bool] = False  # True: searched only when the settings ask for it
     probe_slack: ClassVar[float] = 1.0  # the probe's estimate may exceed a fold's time this much
+    # 1, -1 or 0 for each column of the view, set for a fit with monotone_constraints; only the
+    # boosting families are searched then
+    monotone: tuple[int, ...] | None = None
 
     def __init__(
         self,
@@ -382,6 +385,8 @@ class LightGBM(FamilySpec):
         objective = (
             {} if self.quantile is None else {"objective": "quantile", "alpha": self.quantile}
         )
+        if self.monotone:
+            objective["monotone_constraints"] = list(self.monotone)
         model = cls(
             **objective,
             n_estimators=MAX_ROUNDS if X_va is not None else rounds,
@@ -620,6 +625,8 @@ class XGBoost(FamilySpec):
             if self.quantile is None
             else {"objective": "reg:quantileerror", "quantile_alpha": self.quantile}
         )
+        if self.monotone:
+            objective["monotone_constraints"] = self.monotone
         model = cls(
             **objective,
             n_estimators=MAX_ROUNDS if stopping else rounds,
@@ -692,6 +699,8 @@ class CatBoost(FamilySpec):
         objective = (
             {} if self.quantile is None else {"loss_function": f"Quantile:alpha={self.quantile}"}
         )
+        if self.monotone:
+            objective["monotone_constraints"] = list(self.monotone)
         model = cls(
             **objective,
             iterations=MAX_ROUNDS if stopping else rounds,

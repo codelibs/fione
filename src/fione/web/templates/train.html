@@ -204,6 +204,41 @@
       </fieldset>
 
       <fieldset class="card card-padded fieldset">
+        <legend class="fieldset__legend">{{ t('train.g.options') }}</legend>
+        <fieldset class="fieldset" aria-describedby="exclude_algorithms-hint{% if errors.exclude_algorithms %} exclude_algorithms-error{% endif %}">
+          <legend class="field__label">{{ t('train.f.exclude_algorithms') }}</legend>
+          <div class="form-grid">
+            {% for name in algorithms %}
+            <label class="check-field"><input class="checkbox" type="checkbox" name="exclude_algorithms" value="{{ name }}"{% if name in values.exclude_algorithms %} checked{% endif %}><span>{{ name }}</span></label>
+            {% endfor %}
+          </div>
+          <p class="field__hint" id="exclude_algorithms-hint">{{ t('train.h.exclude_algorithms') }}</p>
+          {{ error("exclude_algorithms") }}
+        </fieldset>
+        <div class="field">
+          <label class="field__label" for="f-weight_column">{{ t('train.f.weight_column') }}</label>
+          <select class="input input-md input-limited" id="f-weight_column" name="weight_column"{{ described("weight_column") }}>
+            <option value="">{{ t('train.weight.none') }}</option>
+            {% for col in columns if not col.target and (col.profile.kind == "numeric" or values.weight_column == col.profile.name) %}<option value="{{ col.profile.name }}"{% if values.weight_column == col.profile.name %} selected{% endif %}>{{ col.profile.name }}</option>{% endfor %}
+          </select>
+          <p class="field__hint" id="weight_column-hint">{{ t('train.h.weight_column') }}</p>
+          {{ error("weight_column") }}
+        </div>
+        <div class="form-grid">
+          {% for field in ("monotone_up", "monotone_down") %}
+          <div class="field">
+            <label class="field__label" for="f-{{ field }}">{{ t('train.f.' ~ field) }}</label>
+            <select class="input" id="f-{{ field }}" name="{{ field }}" multiple size="5" aria-describedby="monotone-hint{% if errors.monotone %} monotone-error{% endif %}">
+              {% for col in columns if not col.target and col.profile.kind == "numeric" %}<option value="{{ col.profile.name }}"{% if col.profile.name in values[field] %} selected{% endif %}>{{ col.profile.name }}</option>{% endfor %}
+            </select>
+          </div>
+          {% endfor %}
+        </div>
+        <p class="field__hint" id="monotone-hint">{{ t('train.h.monotone') }}</p>
+        {{ error("monotone") }}
+      </fieldset>
+
+      <fieldset class="card card-padded fieldset">
         <legend class="fieldset__legend">{{ t('train.g.keep') }}</legend>
         {{ flag("keep_cv_predictions") }}
         {{ flag("keep_cv_models") }}

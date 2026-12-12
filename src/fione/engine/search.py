@@ -211,6 +211,33 @@ def covered(folds: Folds, n: int) -> np.ndarray:
     return np.flatnonzero(rows)
 
 
+def scored_rows(folds: Folds, repeats: int = 1) -> np.ndarray:
+    """The rows one run of the folds validates, in order, each as often as it is validated:
+    once, or with row weights (``weighted_folds``) about as often as its weight."""
+    return np.sort(np.concatenate([valid for _, valid in folds[: len(folds) // repeats]]))
+
+
+def weighted_folds(folds: Folds, weight: np.ndarray) -> Folds:
+    """The folds with each validation row repeated about as often as its weight over the mean
+    weight (and left out at a weight of 0), so that early stopping and every score are weighted,
+    whatever the metric. How often a row is taken does not depend on the fold, so every repeat
+    validates the same rows. Rows of equal weight are each taken once."""
+    total = np.cumsum(weight)
+    # evenly spaced points over the summed weights: the same rows on every run
+    at = (np.arange(len(weight)) + 0.5) * (total[-1] / len(weight))
+    copies = np.bincount(np.searchsorted(total, at, side="right"), minlength=len(weight))
+    found = []
+    for train, valid in folds:
+        taken = np.repeat(valid, copies[valid])
+        if not len(taken):
+            raise ConfigError(
+                "the weights of a validation part are all 0 or too small to count: use fewer "
+                "folds, or leave the rows of weight 0 out of the data"
+            )
+        found.append((train, taken))
+    return found
+
+
 # The folds of repeat r use the seed plus r times this step (a prime, so repeats never share one).
 REPEAT_SEED_STEP = 104_729
 # With few rows a validation score is noisy, and a search over many trials then picks parameters
@@ -352,7 +379,7 @@ def _run_trial(
         trial.report(float(np.mean(losses)), i)
         if trial.should_prune():
             return _Outcome("pruned", float(np.mean(losses)))
-    rows = covered(folds, len(y))
+    rows = scored_rows(folds, len(oofs))
     total = float(np.mean([score(spec.task, y[rows], oof[rows], spec.quantile) for oof in oofs]))
     return _Outcome("complete", total, oofs[0], models, oofs)
 
@@ -378,6 +405,7 @@ def run_family(
     first_deadline: Deadline | None = None,
     quantile: float | None = None,
     embedding=None,
+    monotone: tuple[int, ...] | None = None,
 ) -> FamilyResult:
     """Search family ``name`` within ``deadline``; ``y`` is float targets or class codes 0..k-1.
     ``folds`` holds ``repeats`` runs of folds (see ``repeat_folds``).
@@ -390,6 +418,7 @@ def run_family(
     spec = FAMILIES[name](
         task, n_classes, seed=seed, n_jobs=n_threads(len(X)), quantile=quantile, embedding=embedding
     )
+    spec.monotone = monotone
 
     def cap() -> float | None:
         if max_trial_secs is None or not spec.unit_secs:
