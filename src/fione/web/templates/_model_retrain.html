@@ -1,0 +1,16 @@
+{% if ctx.can_write and train_datasets %}
+<section class="card card-padded stack-tight" aria-labelledby="retrain-title">
+  <h2 class="section-header__title" id="retrain-title">{{ t('retrain.title') }}</h2>
+  <p class="text-muted text-sm">{{ t('retrain.lead') }}</p>
+  <form class="cluster" method="post" action="/projects/{{ pid }}/models/{{ record.id }}/retrain" data-busy-form>
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <div class="field">
+      <label class="field__label" for="retrain-data">{{ t('compare.data') }}</label>
+      <select class="input input-md" id="retrain-data" name="train_dataset_id">
+        {% for d in train_datasets %}<option value="{{ d.id }}"{% if d.id == record.dataset_id %} selected{% endif %}>{{ d.name }} (#{{ d.id }})</option>{% endfor %}
+      </select>
+    </div>
+    <button type="submit" class="btn btn-secondary"><span class="spinner" aria-hidden="true"></span>{{ t('retrain.start') }}</button>
+  </form>
+</section>
+{% endif %}
