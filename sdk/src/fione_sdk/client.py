@@ -3,6 +3,7 @@ import io
 import os
 import secrets
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
 
@@ -119,16 +120,20 @@ class Client:
     def upload(
         self,
         project_id: str,
-        df: pd.DataFrame,
+        data: pd.DataFrame | str | os.PathLike,
         name: str,
         type: Literal["train", "test", "predict"] = "train",
     ) -> dict:
-        return self._json(
-            "POST",
-            f"/projects/{project_id}/datasets",
-            data={"name": name, "type": type},
-            files={"file": (f"{name}.csv", df.to_csv(index=False).encode(), "text/csv")},
-        )
+        """Add a dataset from a DataFrame, or from a file sent as it is (CSV, JSON, JSON Lines,
+        Excel or Parquet, or any of them compressed with gzip)."""
+        fields = {"name": name, "type": type}
+        path = f"/projects/{project_id}/datasets"
+        if isinstance(data, pd.DataFrame):
+            sent = (f"{name}.csv", data.to_csv(index=False).encode(), "text/csv")
+            return self._json("POST", path, data=fields, files={"file": sent})
+        with open(data, "rb") as f:
+            sent = (Path(data).name, f, "application/octet-stream")
+            return self._json("POST", path, data=fields, files={"file": sent})
 
     def read(self, project_id: str, dataset_id: int) -> pd.DataFrame:
         path = f"{API}/projects/{project_id}/datasets/{dataset_id}/download"

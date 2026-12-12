@@ -26,6 +26,7 @@ dependencies = [
     "starlette>=1.9.0,<1.10",
     "uvicorn>=0.54.0",
     "xgboost>=3.4.1",
+    "openpyxl>=3.1.5",
 ]
 
 [dependency-groups]
