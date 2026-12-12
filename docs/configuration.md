@@ -75,7 +75,7 @@ and those show their names alone.
 | `host`, `database`, `user` | required | Where to connect and as whom. |
 | `port` | 5432 or 3306 | The server's port. |
 | `password` | empty | The account's password. |
-| `tls` | `verify` | `verify`: encrypted, and the server's certificate and host name are checked. `require`: encrypted without that check. `off`: not encrypted. A MySQL 8 account that signs in with `caching_sha2_password` needs `verify` or `require`. |
+| `tls` | `verify` | `verify`: encrypted, and the server's certificate and host name are checked. `require`: encrypted without that check. `off`: not encrypted. |
 | `ca_file` | the system's | A file (inside the container) with the certificates to verify the server with. |
 | `projects` | every project | The ids of the projects that may use the connection (the id is in the project's address). |
 | `timeout_secs` | `300` | The most one query may take, reading its rows included, from 1 to 3600. |
