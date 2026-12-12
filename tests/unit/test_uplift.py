@@ -46,6 +46,14 @@ def test_the_ranking_finds_whom_the_action_changes():
     assert found["auuc"] > random["auuc"]
 
 
+def test_the_scored_training_rows_can_be_measured():
+    df, _ = campaign()
+    out, _ = run_op("uplift_train", df, TRAIN | {"output_columns": ["treated", "bought"]})
+    params = {"score": "uplift", "treatment": "treated", "target": "bought"}
+    result, _ = run_op("uplift_curve", out, params)
+    assert result["qini"].iloc[50] > result["qini_random"].iloc[50]
+
+
 def test_other_rows_are_scored_from_the_stored_models():
     df, _ = campaign()
     _, state = run_op("uplift_train", df, TRAIN)

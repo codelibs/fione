@@ -833,11 +833,11 @@ With number and text columns, the built-in uplift modules do it in one job:
   the action and one from the others, and gives each row `uplift`, `outcome_if_treated` and
   `outcome_if_not`. A training row is scored by models that did not learn from it. `columns` are
   the inputs (all the others when empty): leave out identifiers and every column recorded after
-  the action. Each group needs 20 rows or more.
+  the action. Each group needs 20 rows or more. To measure the ranking afterwards, keep the
+  `treatment` and `target` columns in the result with `output_columns`.
 - **Uplift (predict)** (`uplift_predict`) scores other rows with those models.
 - **Uplift curve** (`uplift_curve`) measures a ranking on rows of the test: `score` is the column
-  to rank by (`uplift`, or one made another way), with `treatment` and `target`; keep the last two
-  with `output_columns`. For each 1 % of the rows ranked first it gives `uplift` (the mean outcome
+  to rank by (`uplift`, or one made another way), with `treatment` and `target`. For each 1 % of the rows ranked first it gives `uplift` (the mean outcome
   with the action less the one without), `qini` (the outcomes gained over the untreated rate) and
   `qini_random`. The job's notice gives the AUUC (the area under `uplift` times the share of rows)
   and the Qini coefficient (the area between `qini` and `qini_random`, per treated row): 0 for

@@ -1,6 +1,8 @@
 """Uplift: whom an action changes most, learned from rows where some were given it and some not,
 and how good a ranking of rows by that effect is."""
 
+import os
+
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
@@ -75,6 +77,8 @@ def _matrix(df: pd.DataFrame, columns: list[str], categories: dict) -> np.ndarra
 
 
 def _fit(x, y, categorical: list[int], binary: bool, seed: int) -> lgb.Booster:
+    # on few rows, starting and synchronising many threads costs more than they share
+    threads = min(os.cpu_count() or 1, 4) if len(y) < 20_000 else 0  # 0: all
     params = {
         "objective": "binary" if binary else "regression",
         "learning_rate": 0.05,
@@ -82,6 +86,7 @@ def _fit(x, y, categorical: list[int], binary: bool, seed: int) -> lgb.Booster:
         "min_data_in_leaf": max(10, len(y) // 100),
         "seed": seed,
         "deterministic": True,
+        "num_threads": threads,
         "verbosity": -1,
     }
     data = lgb.Dataset(x, y, categorical_feature=categorical, params={"verbosity": -1})
