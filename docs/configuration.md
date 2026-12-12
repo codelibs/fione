@@ -101,8 +101,8 @@ the result as a dataset.
   that is no date (`infinity`, `0000-00-00`; cast it to text).
 - A time with a time zone (PostgreSQL) is stored in UTC.
 - The values are limited to `FIONE_MAX_UPLOAD_BYTES`, as an upload is.
-- When a query fails, the job's page shows the database's message, without the connection's host,
-  user or password. When Fione cannot connect, the reason is in the job's log on the server
+- When a query fails, the job's page shows the database's message, without the connection's host
+  or user. When Fione cannot connect, the reason is in the job's log on the server
   (`<data dir>/jobs/<job id>.log`).
 
 ## Compose variables (`docker/.env`)

@@ -26,6 +26,7 @@ class FakePg:
         self.arguments: dict = {}
         self.closed = False
         self._usock = SimpleNamespace(settimeout=lambda seconds: None)
+        self.message_types = {b"D": lambda data, context: None}
 
     def __call__(self, user, **arguments):
         self.arguments = {"user": user, **arguments}
@@ -44,6 +45,8 @@ class FakePg:
             return None
         n = int(sql.split()[2])
         batch, self.rows = self.rows[:n], self.rows[n:]
+        for row in batch:
+            self.message_types[b"D"](repr(row).encode(), None)
         return SimpleNamespace(columns=self.columns, rows=batch)
 
     def close(self):
@@ -62,20 +65,25 @@ class FakeMy:
         self.description = None
         self._result = None
         self.connection = self
+        self.shut = False
+        self._sock = SimpleNamespace(shutdown=lambda how: setattr(self, "shut", True))
 
     def __call__(self, **arguments):
         self.arguments = arguments
         return self
 
-    def cursor(self, kind):
+    def cursor(self, kind=None):
         return self
+
+    def thread_id(self):
+        return 7
 
     def get_server_info(self):
         return self.version
 
     def execute(self, sql):
         self.sent.append(sql)
-        if sql.startswith(("SET ", "START ")):
+        if sql.startswith(("SET ", "START ", "KILL ")):
             return
         if self.fail_query:
             raise self.fail_query
@@ -83,9 +91,8 @@ class FakeMy:
         fields = [SimpleNamespace(flags=flags) for _, _, flags in self.columns]
         self._result = SimpleNamespace(fields=fields, unbuffered_active=True)
 
-    def fetchmany(self, n):
-        batch, self.rows = self.rows[:n], self.rows[n:]
-        return batch
+    def fetchone(self):
+        return self.rows.pop(0) if self.rows else None
 
     def close(self):
         self.closed = True

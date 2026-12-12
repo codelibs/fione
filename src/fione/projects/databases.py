@@ -11,8 +11,10 @@ import datetime
 import json
 import logging
 import re
+import socket
 import sqlite3
 import ssl
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
@@ -37,8 +39,10 @@ MAX_QUERY_CHARS = 100_000
 _MAX_NAME_CHARS = 100  # of a dataset, as an upload's
 _CONNECT_SECS = 10
 _SOCKET_MARGIN_SECS = 30  # beyond the query's own limit, for a server that stops answering
-_FIRST_ROWS, _MAX_ROWS = 100, 10_000  # of one batch
+_FIRST_ROWS, _MAX_ROWS = 100, 1_000  # of one batch, which at most doubles from one to the next
 _BATCH_BYTES = 8 * 2**20
+_FETCH_BYTES = 256 * 2**20  # the most PostgreSQL may send for one batch
+_STOP_SECS = 2  # past the query's limit, when the server has not ended it itself
 _ERROR_CHARS = 500
 # What a query starts with, after blanks, parentheses and comments. A comment that MySQL or
 # MariaDB runs (/*! ... */) is not skipped.
@@ -121,11 +125,14 @@ def _tls(connection: DatabaseConnection) -> ssl.SSLContext | None:
     return context
 
 
-def _scrub(text: str, connection: DatabaseConnection) -> str:
-    """``text`` without the connection's host, user and password."""
+def _scrub(text: str, connection: DatabaseConnection, *, password: bool = True) -> str:
+    """``text`` without the connection's host, user and password.
+
+    A query's error is given ``password=False``: the server cannot know the password to quote
+    it, and masking it would tell whoever writes the query which of their guesses it is."""
     text = re.sub(r"'[^']*'@'[^']*'", "this connection's user", text)  # MySQL adds the client's
-    if password := connection.password.get_secret_value():
-        text = text.replace(password, "***")
+    if password and (secret := connection.password.get_secret_value()):
+        text = text.replace(secret, "***")
     for value in (connection.host, connection.user):
         text = re.sub(rf"(?<![\w.-]){re.escape(value)}(?![\w-])", "***", text)
     return clean_text(text, _ERROR_CHARS)
@@ -151,7 +158,7 @@ def _query_error(error: Exception, connection: DatabaseConnection) -> QueryError
             f"{connection.timeout_secs} seconds ({type(error).__name__})"
         )
     what = "refused the query" if refused else "could not run the query"
-    return QueryError(f"the database {what}: {_scrub(text, connection)}")
+    return QueryError(f"the database {what}: {_scrub(text, connection, password=False)}")
 
 
 @contextmanager
@@ -233,6 +240,8 @@ def _postgresql(name: str, connection: DatabaseConnection, query: str) -> Iterat
             con.execute_unnamed(f"DECLARE fione_import NO SCROLL CURSOR FOR {query}")
 
         def fetch(n: int):
+            nonlocal received
+            received = 0
             with _errors(connection):
                 limit()
                 found = con.execute_unnamed(f"FETCH FORWARD {n} FROM fione_import")
@@ -240,6 +249,18 @@ def _postgresql(name: str, connection: DatabaseConnection, query: str) -> Iterat
                 (c["name"], _PG_TYPES.get(c["type_oid"], pa.string())) for c in found.columns
             ]
             return columns, found.rows
+
+        # A batch is received whole: count it as it comes, before it takes the memory.
+        received, keep = 0, con.message_types[b"D"]
+
+        def count(data, context) -> None:
+            nonlocal received
+            received += len(data)
+            if received > _FETCH_BYTES:
+                raise QueryError("the rows are too large to read; select fewer or shorter columns")
+            keep(data, context)
+
+        con.message_types[b"D"] = count
 
         yield fetch
 
@@ -282,7 +303,30 @@ def _mysql(name: str, connection: DatabaseConnection, query: str) -> Iterator:
 
     with _connected(name, connection, connect) as con:
         deadline = time.monotonic() + connection.timeout_secs
+        late = f"the query took longer than {connection.timeout_secs} seconds"
+        expired = threading.Event()
+
+        def stop() -> None:
+            """A hint in the query can lift the server's own limit, and a slow result is never
+            silent long enough for the socket's: end the query from here."""
+            expired.set()
+            with suppress(Exception):
+                other = connect()
+                try:
+                    other.cursor().execute(f"KILL QUERY {con.thread_id()}")
+                finally:
+                    other.close()
+            with suppress(Exception):
+                con._sock.shutdown(socket.SHUT_RDWR)
+
+        def in_time() -> None:
+            if expired.is_set() or time.monotonic() > deadline:
+                raise QueryError(late)
+
         cursor = con.cursor(SSCursor)  # unbuffered: the rows are read as they arrive
+        timer = threading.Timer(connection.timeout_secs + _STOP_SECS, stop)
+        timer.daemon = True
+        timer.start()
         try:
             with _errors(connection):
                 # the session as well: a statement outside the transaction is read-only too
@@ -304,15 +348,25 @@ def _mysql(name: str, connection: DatabaseConnection, query: str) -> Iterator:
                     columns.append((column[0], dtype))
 
             def fetch(n: int):
-                if time.monotonic() > deadline:  # a hint in the query can lift the server's
-                    raise QueryError(
-                        f"the query took longer than {connection.timeout_secs} seconds"
-                    )
+                rows, size = [], 0
                 with _errors(connection):
-                    return columns, cursor.fetchmany(n)
+                    while len(rows) < n and size < _BATCH_BYTES:
+                        in_time()
+                        if (row := cursor.fetchone()) is None:
+                            break
+                        rows.append(row)
+                        size += sum(len(v) for v in row if isinstance(v, str | bytes))
+                if expired.is_set():  # a killed query can end like a complete one
+                    raise QueryError(late)
+                return columns, rows
 
             yield fetch
+        except QueryError:
+            if expired.is_set():
+                raise QueryError(late) from None
+            raise
         finally:
+            timer.cancel()
             # Closing the cursor would read every row that is left: leave the result behind.
             if cursor._result is not None:
                 cursor._result.unbuffered_active = False
@@ -395,6 +449,7 @@ def write_result(
                     )
                 writer.write_batch(batch)
                 # as many rows as make a batch of about _BATCH_BYTES
-                n = max(1, min(_MAX_ROWS, _BATCH_BYTES * len(rows) // max(1, batch.nbytes)))
+                fits = _BATCH_BYTES * len(rows) // max(1, batch.nbytes)
+                n = max(1, min(_MAX_ROWS, 2 * len(rows), fits))
                 _, rows = fetch(n)
     return True
