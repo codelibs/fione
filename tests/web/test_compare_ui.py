@@ -103,6 +103,15 @@ def test_only_the_settings_that_differ_are_listed(world):
     assert "same settings" in compare(world, a, twin)
 
 
+def test_a_setting_one_model_leaves_empty_and_the_other_lacks_is_not_a_difference(world):
+    with closing(connect(world.client)) as conn:
+        config = models.get_model(conn, world.ids[world.p]["model"]).config
+    older = {k: v for k, v in config.items() if k != "max_runtime_secs_per_model"}
+    a = model(world, config=config | {"max_runtime_secs_per_model": None})
+    b = model(world, config=older)
+    assert "same settings" in compare(world, a, b)
+
+
 def test_input_columns_of_only_one_model(world):
     a = model(world, importance={"width": 0.6, "height": 0.4})
     b = model(world, importance={"width": 0.5, "color": 0.5})

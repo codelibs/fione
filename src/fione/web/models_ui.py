@@ -1132,10 +1132,11 @@ def _metric_rows(a: ModelRecord, b: ModelRecord) -> list[dict]:
 
 def _differences(a: ModelRecord, b: ModelRecord) -> list[dict]:
     first, second = dict(_config(a)), dict(_config(b))
+    empty = ("—", None)  # what a setting a model lacks and one it leaves empty both show
     return [
         {"name": name, "a": first.get(name), "b": second.get(name)}
         for name in TrainConfig.__dataclass_fields__
-        if (name in first or name in second) and first.get(name) != second.get(name)
+        if first.get(name, empty) != second.get(name, empty)
     ]
 
 
