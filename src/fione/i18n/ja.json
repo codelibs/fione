@@ -235,6 +235,7 @@
   "upload.error.parquet": "この Parquet ファイルを読めませんでした。壊れているか途中で切れているか、Fione が読めない形式が使われています。書き出し直してもう一度お試しください。",
   "upload.error.detail": "詳細: {detail}",
   "upload.error.documents": "この ZIP ファイルには読み取れる文書がありませんでした。.txt・.md・.docx か、テキストを含む（画像だけのスキャンではない）.pdf を入れてください。データファイルをアップロードするときは、ZIP から取り出してください。",
+  "upload.error.documents_busy": "ほかの文書の ZIP ファイルを読み込んでいます。数分待ってから、もう一度アップロードしてください。",
   "upload.error.documents_limit": "この ZIP ファイルは、ファイルが多すぎるか、読み取りに時間がかかりすぎました。小さい ZIP ファイルに分けてください。",
   "upload.error.damaged": "この ZIP または Excel のファイルを読めませんでした。壊れているか、途中で切れています。保存し直して、もう一度お試しください。",
   "upload.skipped": "ZIP ファイル内の読み込まなかったファイル: {n} 件。",

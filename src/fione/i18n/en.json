@@ -235,6 +235,7 @@
   "upload.error.parquet": "Fione could not read this Parquet file: it is damaged, cut short or uses a feature Fione does not read. Write it again and retry.",
   "upload.error.detail": "Details: {detail}",
   "upload.error.documents": "Fione could not read any document in this ZIP file. Put .txt, .md, .docx or .pdf files with text (not scanned images) in it. To upload a data file, take it out of the ZIP file first.",
+  "upload.error.documents_busy": "Other ZIP files of documents are being read right now. Wait a few minutes, then upload this one again.",
   "upload.error.documents_limit": "This ZIP file holds too many files, or reading them took too long. Split it into smaller ZIP files.",
   "upload.error.damaged": "Fione could not read this ZIP or Excel file: it is damaged or cut short. Save it again and retry.",
   "upload.skipped": "Files of the ZIP file that were not read: {n}.",
