@@ -1487,7 +1487,7 @@ _op(
         "columns": _OTHER_COLUMNS,
         "time": {**_COLUMN, "default": ""},
         "other_time": {**_COLUMN, "default": "", "column_of": "other_dataset"},
-        "span": {"type": "number", "minimum": 0, "default": 0},
+        "span": {"type": "number", "minimum": 0, "maximum": 1e12, "default": 0},
     },
     ("other_dataset_id",),
     join,
