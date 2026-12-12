@@ -4,6 +4,7 @@ import logging
 import time
 from collections.abc import Iterator
 
+import numpy as np
 import pandas as pd
 
 from fione.config import load_secret
@@ -11,13 +12,14 @@ from fione.engine import explain
 from fione.engine.artifact import UntrustedArtifactError
 from fione.engine.config import ConfigError
 from fione.engine.events import Event
+from fione.engine.model import TrainedModel
 from fione.jobs.handlers import JobContext, JobUserError, register_handler
 from fione.models import service as models_service
-from fione.predict import batch
+from fione.predict import batch, shift
 from fione.predict.batch import CHUNK_ROWS, PredictInputError, included_columns, predict_chunks
 from fione.projects import ingest
 from fione.projects import service as projects
-from fione.projects.service import DatasetType
+from fione.projects.service import Dataset, DatasetType
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +50,48 @@ def _watched(ctx: JobContext, chunks: Iterator[pd.DataFrame], total: int) -> Ite
         ctx.emit(Event("notice", data={"message": message, "rows_done": done, "rows_total": total}))
     if ctx.should_stop(force=True):
         raise _Cancelled
+
+
+def _shift_notice(
+    ctx: JobContext,
+    model: TrainedModel,
+    training_id: int | None,
+    dataset: Dataset,
+    frame: pd.DataFrame,
+    named: set,
+) -> dict | None:
+    """The notice for rows (``frame``, read from ``dataset``) that can be told from the model's
+    training rows, or None. Columns another notice has ``named`` are left out. Not judged without
+    the training dataset; a failure is logged and never stops the prediction."""
+    if training_id is None:
+        return None
+    try:
+        training = projects.get_dataset(ctx.conn, training_id)
+        both = {n for n, _ in training.schema} & set(frame.columns)
+        numeric = set(model.prep.ranges)  # without the time and what moves with it
+        inputs = [*model.prep.ranges, *model.prep.categories]
+        columns = [n for n in inputs if n in both and n not in named]
+        if training.project_id != dataset.project_id or not columns:
+            return None
+        columns, rows = shift.sample_of(columns)
+        group = model.config.cv_group_column
+        keyed = group is not None and group not in columns
+        read = [*columns, group] if keyed and group in {n for n, _ in training.schema} else columns
+        # single rows spread over the file, like the sample below: runs of neighbours would set a
+        # sorted file apart from its own rows. Memory stays at one batch and the sample.
+        train = ingest.read_dataset_runs(ctx.storage, training, rows, read, run=1)
+        picked = np.random.default_rng(0).choice(len(frame), min(rows, len(frame)), replace=False)
+        kept = [*columns, group] if keyed and group in frame.columns else columns
+        test = frame.iloc[np.sort(picked)][kept].reset_index(drop=True)
+        found = shift.separation(train, test, columns, numeric=numeric, group=group)
+    except projects.DatasetNotFound:
+        return None
+    except Exception:
+        log.exception("the shift check of job %s failed", ctx.job.id)
+        return None
+    if found is None or found[0] < shift.SHIFT_AUC or not found[1]:
+        return None
+    return batch.shift_notice(*found)
 
 
 @register_handler("batch_predict")
@@ -105,10 +149,15 @@ def batch_predict(ctx: JobContext) -> None:
                 data={"model_id": record.id, "dataset_id": dataset.id, "n_rows": len(frame)},
             )
         )
+        named = set()
         for check in (batch.emptier_notice, batch.outside_notice, batch.unseen_notice):
             notice = check(model, frame)
             if notice is not None:
                 ctx.emit(Event("notice", data=notice))
+                named.update(c["column"] for c in notice["columns"])
+        notice = _shift_notice(ctx, model, record.dataset_id, dataset, frame, named)
+        if notice is not None:
+            ctx.emit(Event("notice", data=notice))
         created = ingest.ingest_batches(
             ctx.storage,
             ctx.conn,

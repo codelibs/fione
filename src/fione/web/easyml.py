@@ -47,7 +47,7 @@ from fione.models.live import Busy, TooLarge, Untrusted
 from fione.models.rating import Baseline, Rating, star_rating, target_baseline
 from fione.models.service import ModelNotFound, ModelRecord
 from fione.modules.registry import redact
-from fione.predict.batch import PREDICT, check_inputs
+from fione.predict.batch import PREDICT, ROW_NOTICES, check_inputs
 from fione.projects import service as projects
 from fione.projects.ingest import read_dataset, read_dataset_rows, read_dataset_sample
 from fione.projects.service import Dataset, DatasetNotFound, DatasetType
@@ -1106,11 +1106,10 @@ def prediction_result(request: Request, conn: Conn, pid: str, jid: str) -> Respo
         }
     admin = _admin(ctx)
     # notices about the rows to predict
-    about_rows = ("columns_emptier", "inputs_outside", "categories_unseen")
     warnings = [
         event_out(event_id, event, admin=admin)["data"]["message"]
         for event_id, event in store.events_since(conn, job.id)
-        if event.type == "notice" and event.data.get("kind") in about_rows
+        if event.type == "notice" and event.data.get("kind") in ROW_NOTICES
     ]
     return _view(
         request,

@@ -114,6 +114,13 @@ reverse proxy set `FIONE_PUBLIC_URL`, so that the URL is the public one. The URL
 token: Fione's own logs and its access log hide it, but a proxy's access log records it, so
 redact paths that start with `/api/v1/uploads/` there.
 
+**What a batch prediction noticed.** For a batch prediction, `get_job` and `wait_for_job` add
+`notices` when the rows to predict differ from the training rows: `columns_emptier` (columns
+mostly empty that the training rows had filled in), `inputs_outside` (numbers outside the
+training range), `categories_unseen` (values never trained on) and `rows_shifted` (a classifier
+can tell the rows from the training rows, with its `auc`). Each names columns, with shares of the
+rows where it has them, never a value. The result page shows the same.
+
 **Predicting.** `predict` takes `rows`, each an object with a value for every column the model
 reads (other keys are ignored), and returns one prediction per row in order: `predict` and, for
 classification, `p_<class>` for each class. A row unlike the training rows also has `warnings`,

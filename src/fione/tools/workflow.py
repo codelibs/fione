@@ -19,6 +19,7 @@ from fione.models import service as models
 from fione.models.live import Busy, TooLarge, Untrusted
 from fione.models.service import ModelNotFound
 from fione.predict.batch import (
+    ROW_NOTICES,
     PredictInputError,
     batch_predict,
     class_columns,
@@ -42,6 +43,7 @@ from fione.tools.registry import (
 )
 
 _MESSAGE_CHARS = 200
+_NOTICE_COLUMNS = 10  # columns named by one notice in a job
 MAX_WAIT_SECS = 15
 _POLL_SECS = 0.5
 _LISTED = 50  # jobs of one list_jobs call, the newest
@@ -80,6 +82,27 @@ def _job(ctx: ToolContext, job_id: int, need: Literal["read", "write"]) -> Job:
     return job
 
 
+def _row_notices(ctx: ToolContext, job: Job) -> list[dict]:
+    """What a batch prediction noticed about its rows: the columns, with shares of the rows but
+    none of their values (the notices' messages can hold the training ranges)."""
+    found = []
+    for _, event in store.events_since(ctx.conn, job.id):
+        if event.type != "notice" or event.data.get("kind") not in ROW_NOTICES:
+            continue
+        columns = [
+            {"column": clean_text(c["column"])}
+            | {k: round(c[k], 2) for k in ("share", "trained", "now") if k in c}
+            for c in event.data["columns"]
+        ]
+        notice = {"kind": event.data["kind"], "columns": columns[:_NOTICE_COLUMNS]}
+        if "auc" in event.data:
+            notice["auc"] = event.data["auc"]
+        if len(columns) > _NOTICE_COLUMNS:
+            notice["more_columns"] = len(columns) - _NOTICE_COLUMNS
+        found.append(notice)
+    return found
+
+
 def _describe(ctx: ToolContext, job: Job) -> dict:
     """What a client needs to follow a job. The failure message can quote the user's data (a
     class label, a cell), so it is shown only where cell values may be."""
@@ -101,6 +124,8 @@ def _describe(ctx: ToolContext, job: Job) -> dict:
     }
     if job.message and not ctx.allow_samples:
         described["message_hidden"] = True
+    if job.kind == "batch_predict" and (notices := _row_notices(ctx, job)):
+        described["notices"] = notices
     return described
 
 

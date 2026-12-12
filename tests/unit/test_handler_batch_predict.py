@@ -1,6 +1,7 @@
 import csv
 import datetime
 import io
+import json
 import os
 import signal
 import sqlite3
@@ -33,6 +34,7 @@ from fione.projects import service as projects
 from fione.projects.ingest import ingest_csv, read_dataset
 from fione.projects.service import DatasetNotFound, DatasetType, ProjectNotFound
 from fione.storage import LocalStorage, open_storage
+from fione.tools.registry import ToolContext, call_tool
 
 TERMINAL = {JobStatus.DONE, JobStatus.FAILED, JobStatus.CANCELLED}
 
@@ -828,3 +830,110 @@ def test_contribution_headers_are_csv_safe(conn, storage, project):
     out = ingest.ingest_batches(storage, conn, project.id, "c", DatasetType.PREDICT, [frame])
     text = b"".join(ingest.export_csv(storage, out)).decode()
     assert next(csv.reader(io.StringIO(text))) == names
+
+
+# --- rows that can be told from the training rows -----------------------------------
+
+
+def trained_on(conn, storage, project, record, df):
+    """The model's record names ``df`` as the data it was trained on."""
+    training = add_dataset(conn, storage, project, df, name="training", type=DatasetType.TRAIN)
+    conn.execute("UPDATE models SET dataset_id = ? WHERE id = ?", (training.id, record.id))
+    return training
+
+
+def shift_notices(conn, run_job, owner, project, record, storage, df) -> list[dict]:
+    job = submit(conn, owner, project, record, add_dataset(conn, storage, project, df))
+    done = run_job(job)
+    assert done.status is JobStatus.DONE, done.message
+    notices = [e.data for _, e in store.events_since(conn, job.id) if e.type == "notice"]
+    return [n for n in notices if n.get("kind") == "rows_shifted"]
+
+
+def shifted(df):
+    """Inside the training ranges and values, but mixed differently."""
+    return df.assign(x=df["x"].abs().clip(upper=features(300, 0)["x"].max()), color="blue")
+
+
+def test_rows_drawn_like_the_training_rows_give_no_shift_notice(
+    conn, run_job, owner, project, record, storage
+):
+    trained_on(conn, storage, project, record, features(300, 0))
+    like = features(300, 5)
+    assert shift_notices(conn, run_job, owner, project, record, storage, like) == []
+
+
+def test_a_sorted_training_file_sampled_down_gives_no_shift_notice(
+    conn, run_job, owner, project, record, storage, monkeypatch
+):
+    monkeypatch.setattr(batch_predict_handler.shift, "SHIFT_ROWS", 200)
+    rows = features(3000, 0)
+    trained_on(conn, storage, project, record, rows.sort_values("color", kind="stable"))
+    same = rows.sample(frac=1, random_state=1)
+    assert shift_notices(conn, run_job, owner, project, record, storage, same) == []
+
+
+def test_rows_mixed_differently_name_the_columns(conn, run_job, owner, project, record, storage):
+    trained_on(conn, storage, project, record, features(300, 0))
+    other = shifted(features(300, 5))
+    (notice,) = shift_notices(conn, run_job, owner, project, record, storage, other)
+    assert {c["column"] for c in notice["columns"]} >= {"x", "color"}
+    assert notice["auc"] >= 0.6
+    assert "color" in notice["message"] and "blue" not in notice["message"]
+
+
+def test_a_column_another_notice_named_is_not_named_again(
+    conn, run_job, owner, project, record, storage
+):
+    trained_on(conn, storage, project, record, features(300, 0))
+    other = shifted(features(300, 5))
+    other.loc[:100, "x"] = 50.0  # reported as outside the training range
+    (notice,) = shift_notices(conn, run_job, owner, project, record, storage, other)
+    assert "x" not in {c["column"] for c in notice["columns"]}
+
+
+def test_a_column_the_model_does_not_read_is_not_compared(
+    conn, run_job, owner, project, record, storage
+):
+    trained_on(conn, storage, project, record, features(300, 0).assign(row=range(300)))
+    other = features(300, 5).assign(row=range(1000, 1300))
+    assert shift_notices(conn, run_job, owner, project, record, storage, other) == []
+
+
+def test_a_deleted_training_dataset_is_not_compared(conn, run_job, owner, project, record, storage):
+    training = trained_on(conn, storage, project, record, features(300, 0))
+    projects.delete_dataset(conn, storage, training.id)
+    other = shifted(features(300, 5))
+    assert shift_notices(conn, run_job, owner, project, record, storage, other) == []
+
+
+def test_a_shift_check_that_fails_does_not_fail_the_prediction(
+    conn, run_job, owner, project, record, storage, monkeypatch, caplog
+):
+    trained_on(conn, storage, project, record, features(300, 0))
+
+    def broken(*args, **kwargs):
+        raise MemoryError("boom")
+
+    monkeypatch.setattr(batch_predict_handler.shift, "separation", broken)
+    other = shifted(features(300, 5))
+    assert shift_notices(conn, run_job, owner, project, record, storage, other) == []
+    assert "shift" in caplog.text
+
+
+def test_a_job_tells_an_ai_tool_which_columns_differ_without_values(
+    conn, run_job, owner, project, record, storage
+):
+    trained_on(conn, storage, project, record, features(300, 0))
+    other = shifted(features(300, 5))
+    other.loc[:100, "x"] = 50.0
+    job = submit(conn, owner, project, record, add_dataset(conn, storage, project, other))
+    run_job(job)
+    ctx = ToolContext(conn, storage, owner, allow_samples=False, via="mcp")
+    described = call_tool("get_job", {"job_id": job.id}, ctx, actions=True)
+
+    outside, moved = described["notices"]
+    assert outside["kind"] == "inputs_outside"
+    assert outside["columns"] == [{"column": "x", "share": outside["columns"][0]["share"]}]
+    assert moved["kind"] == "rows_shifted" and {"column": "color"} in moved["columns"]
+    assert "message" not in outside and "blue" not in json.dumps(described["notices"])

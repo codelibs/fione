@@ -36,11 +36,8 @@ import time
 from collections.abc import Callable
 from datetime import datetime
 
-import lightgbm as lgb
 import numpy as np
 import pandas as pd
-from sklearn.metrics import roc_auc_score
-from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold
 
 from fione.auth.roles import ProjectAccess, Role, can_access_project, project_access
 from fione.data.frames import (
@@ -81,6 +78,7 @@ from fione.jobs.store import JobStatus
 from fione.models import explanations
 from fione.models import service as models
 from fione.modules.registry import MAX_OUTPUT_CELLS
+from fione.predict.shift import SHIFT_AUC, SHIFT_MAX_COLUMNS, sample_of, separation
 from fione.projects import ingest
 from fione.projects import service as projects
 from fione.projects.service import Dataset, DatasetNotFound, DatasetType
@@ -2096,24 +2094,12 @@ def _sibling_warning(target: str, siblings: list[str]) -> dict | None:
     )
 
 
-# Whether the rows to predict look like the training rows: a quick classifier tells the rows of the
-# project's test and predict datasets from the training rows. Over the local train and test pairs
-# the AUC was 0.45 to 0.56 where the test rows were drawn like the training rows, about 0.6 to 1
-# where they differ (other times, other subjects, rows chosen by a column).
-SHIFT_ROWS = 5_000  # rows read of each side, spread over the file
-SHIFT_CELLS = 300_000  # ... fewer on a wide table, so the check takes a few seconds at most
-SHIFT_MIN_ROWS = 50  # rows of each side the check needs
-SHIFT_MAX_COLUMNS = 600  # columns read: a wider table is checked over this many, spread across it
-SHIFT_MAX_LEVELS = 200  # a text column of more values is not read by the check
-SHIFT_TREES = 50
-SHIFT_AUC = 0.60  # from this AUC the warning is given
 # What the warning asks of a reader who can decide by looking (a client that trains and predicts in
 # one command leaves it out and keeps the rest).
 SHIFT_ADVICE = (
     "Check how those columns differ, and leave out one that differs for a reason that will not "
     "hold when predicting"
 )
-_SHIFT_SHOWN = 3  # columns named
 
 
 def shift_from_training(
@@ -2146,10 +2132,7 @@ def shift_from_training(
     absent = [n for n in compared if n not in columns]
     if dataset.type != DatasetType.TRAIN or not later or not columns:
         return None
-    if len(columns) > SHIFT_MAX_COLUMNS:  # too few rows would be read of each side
-        spread = np.linspace(0, len(columns) - 1, SHIFT_MAX_COLUMNS).astype(int)
-        columns = [columns[i] for i in spread]
-    side = max(min(SHIFT_ROWS, SHIFT_CELLS // len(columns)), SHIFT_MIN_ROWS)
+    columns, side = sample_of(columns, SHIFT_MAX_COLUMNS)
     keyed = group is not None and group not in columns and group in {n for n, _ in dataset.schema}
     read = [*columns, group] if keyed else columns
     train = ingest.read_dataset_spread(storage, dataset, side, read)
@@ -2163,52 +2146,9 @@ def shift_from_training(
         ],
         ignore_index=True,
     )
-    if min(len(train), len(test)) < SHIFT_MIN_ROWS:
-        return None
-    both = pd.concat([train, test], ignore_index=True)
-    used, X = [], {}
-    for name in columns:
-        values = both[name]
-        if kinds[name] == "numeric" and pd.api.types.is_numeric_dtype(values):
-            X[f"c{len(used)}"] = pd.to_numeric(values, errors="coerce").astype(float)
-        else:
-            text = values.astype(str).where(values.notna())
-            if text.nunique() > SHIFT_MAX_LEVELS:
-                continue
-            X[f"c{len(used)}"] = pd.Categorical(text)
-        used.append(name)
-    if not used:
-        return None
-    X = pd.DataFrame(X)
-    y = np.r_[np.zeros(len(train)), np.ones(len(test))]
-
-    scores, gain = np.zeros(len(y)), np.zeros(len(used))
-    folds = StratifiedKFold(3, shuffle=True, random_state=0).split(X, y)
-    if keyed:
-        # a test row without the group column is a group of its own
-        own = pd.Series([f"\x00row {i}" for i in range(len(test))], dtype=object)
-        test_groups = (
-            test[group].astype(str).where(test[group].notna(), own) if group in test else own
-        )
-        groups = pd.concat([train[group].astype(str), test_groups], ignore_index=True)
-        if groups.iloc[: len(train)].nunique() >= 3:
-            folds = StratifiedGroupKFold(3, shuffle=True, random_state=0).split(X, y, groups)
-    for fit_rows, held in folds:
-        model = lgb.LGBMClassifier(  # seeded and deterministic: the same data, the same verdict
-            n_estimators=SHIFT_TREES,
-            learning_rate=0.1,
-            importance_type="gain",
-            n_jobs=2,
-            random_state=0,
-            deterministic=True,
-            force_row_wise=True,
-            verbose=-1,
-        ).fit(X.iloc[fit_rows], y[fit_rows])
-        scores[held] = model.predict_proba(X.iloc[held])[:, 1]
-        gain += model.feature_importances_
-    auc = float(roc_auc_score(y, scores))
-    order = np.argsort(-gain, kind="stable")
-    return auc, [used[i] for i in order[:_SHIFT_SHOWN] if gain[i] > 0], absent
+    numeric = {n for n in columns if kinds[n] == "numeric"}
+    found = separation(train, test, columns, numeric=numeric, group=group)
+    return None if found is None else (*found, absent)
 
 
 def _shift_warning(found: tuple[float, list[str], list[str]] | None) -> dict | None:
