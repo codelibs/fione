@@ -158,6 +158,12 @@ def test_the_output_cap_holds(monkeypatch):
         run("term_frequency", df, {"target_column": "text"})
 
 
+def test_one_sign_that_reads_as_several_words_is_within_the_cap(monkeypatch):
+    monkeypatch.setattr(registry, "MAX_OUTPUT_CELLS", 100)
+    with pytest.raises(ModuleError, match="100 cells"):  # 41 signs and gaps, over 100 tokens
+        tokens("\ufdfa" * 40)
+
+
 @pytest.mark.parametrize("op", ["term_frequency", "cooccurrence", "topics_train"])
 def test_a_column_that_is_not_text_is_refused(op):
     with pytest.raises(ModuleError, match="not a text column"):
