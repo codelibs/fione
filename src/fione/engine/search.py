@@ -218,17 +218,23 @@ def scored_rows(folds: Folds, repeats: int = 1) -> np.ndarray:
 
 
 def weighted_folds(folds: Folds, weight: np.ndarray) -> Folds:
-    """The folds with each validation row repeated about as often as its weight (and left out at
-    a weight of 0), so that early stopping and every score are weighted, whatever the metric.
-    Rows of equal weight are each taken once."""
+    """The folds with each validation row repeated about as often as its weight over the mean
+    weight (and left out at a weight of 0), so that early stopping and every score are weighted,
+    whatever the metric. How often a row is taken does not depend on the fold, so every repeat
+    validates the same rows. Rows of equal weight are each taken once."""
+    total = np.cumsum(weight)
+    # evenly spaced points over the summed weights: the same rows on every run
+    at = (np.arange(len(weight)) + 0.5) * (total[-1] / len(weight))
+    copies = np.bincount(np.searchsorted(total, at, side="right"), minlength=len(weight))
     found = []
     for train, valid in folds:
-        total = np.cumsum(weight[valid])
-        if total[-1] <= 0:
-            raise ConfigError("the weight column is 0 on every row of a validation part")
-        # evenly spaced points over the summed weights: the same rows on every run
-        at = (np.arange(len(valid)) + 0.5) * (total[-1] / len(valid))
-        found.append((train, valid[np.searchsorted(total, at, side="right")]))
+        taken = np.repeat(valid, copies[valid])
+        if not len(taken):
+            raise ConfigError(
+                "the weight column is 0 on every row of a validation part: use fewer folds, or "
+                "leave the rows of weight 0 out of the data"
+            )
+        found.append((train, taken))
     return found
 
 
