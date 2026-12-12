@@ -1367,6 +1367,8 @@ def export_mlflow_model(request: Request, conn: Conn, pid: str, mid: str) -> Res
         return mlflow_response(request, record)
     except NotExportable:
         raise UiError(409, "models.error.export_mlflow") from None
+    except UntrustedArtifactError:
+        raise UiError(409, "models.error.export_unverified") from None
     except ModelNotFound:
         raise UiError(404, "models.error.export") from None
 

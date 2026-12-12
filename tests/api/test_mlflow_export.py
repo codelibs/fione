@@ -173,6 +173,25 @@ def test_a_model_without_files_is_an_error_not_a_cut_download(world):
     assert r.status_code == 404 and "text/html" in r.headers["content-type"]
 
 
+@pytest.mark.parametrize("name", ["model.joblib", "manifest.json"])
+def test_files_that_do_not_pass_verification_are_not_exported(world, name):
+    """Whoever loads the directory cannot check the signature, so the server does."""
+    client = world["client"]
+    storage = client.app.state.storage
+    key = world["record"].storage_prefix + name
+    content = storage.get(key)
+    if name == "manifest.json":  # still a valid manifest, no longer the signed one
+        content = json.dumps(json.loads(content) | {"target": "other"}).encode()
+    else:
+        content += b" "
+    storage.put(key, content)
+    r = client.get(world["path"], headers=world["ed"])
+    assert r.status_code == 409 and "does not match" in r.json()["error"], r.text
+    login(client, "ed")
+    page = client.get(f"/projects/{world['p']}/models/{world['record'].id}/export/mlflow")
+    assert page.status_code == 409 and "text/html" in page.headers["content-type"]
+
+
 def test_the_model_page_offers_the_download(world):
     client = world["client"]
     login(client, "ed")

@@ -175,17 +175,20 @@ def export_mlflow_model(model_id: IdPath, user: CurrentUser, conn: Conn, request
     """The model as a zip holding an MLflow model directory, to serve it with other tools."""
     try:
         return mlflow_response(request, _model(conn, user, model_id, "read"))
-    except NotExportable as e:
+    except (NotExportable, UntrustedArtifactError) as e:
         raise ApiError(409, "conflict", str(e)) from e
 
 
 def mlflow_response(request: Request, record: ModelRecord):
     """That zip as a download (the caller has checked read access). Built before the headers
-    are sent: a missing file raises ``ModelNotFound``, and a model that cannot be exported
-    ``NotExportable``."""
+    are sent: a missing file raises ``ModelNotFound``, a model that cannot be exported
+    ``NotExportable``, and files that fail verification ``UntrustedArtifactError``."""
     check_exportable(record)
     chunks = export_mlflow(
-        request.app.state.storage, record, tmp_dir=tmp_dir(request.app.state.settings)
+        request.app.state.storage,
+        record,
+        request.app.state.secret,
+        tmp_dir=tmp_dir(request.app.state.settings),
     )
     return attachment(chunks, ZIP, content_disposition(folder_name(record), ".zip", "model"))
 

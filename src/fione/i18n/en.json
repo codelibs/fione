@@ -853,6 +853,7 @@
   "models.export.busy": "An export of this project is already running. Wait for it to finish.",
   "models.error.export_mlflow": "This model was trained with a text embedding backend and cannot be exported for MLflow.",
   "models.error.export": "The model's files are missing, so it cannot be exported.",
+  "models.error.export_unverified": "The model's files do not pass verification, so it cannot be exported.",
   "model.untrusted_badge": "Imported, unverified",
   "model.eyebrow": "Model",
   "model.lead": "Predicts {target} · {task}",

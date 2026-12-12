@@ -853,6 +853,7 @@
   "models.export.busy": "このプロジェクトのエクスポートがすでに実行中です。終わるまでお待ちください。",
   "models.error.export_mlflow": "このモデルはテキストの埋め込みを使って学習したため、MLflow 用には書き出せません。",
   "models.error.export": "モデルのファイルが見つからないため、エクスポートできません。",
+  "models.error.export_unverified": "モデルのファイルが検証を通らないため、エクスポートできません。",
   "model.untrusted_badge": "インポート(未検証)",
   "model.eyebrow": "モデル",
   "model.lead": "{target} を予測 ・ {task}",

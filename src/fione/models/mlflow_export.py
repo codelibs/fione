@@ -5,11 +5,12 @@ and the library versions of this server, so what loads it needs neither this ser
 ``fione`` package installed. Writing it needs no MLflow library. ``fione.pyfunc`` loads it.
 """
 
+import hashlib
+import hmac
 import json
 import os
 import platform
 import re
-import shutil
 import tempfile
 import zipfile
 from collections.abc import Iterator
@@ -17,7 +18,13 @@ from importlib.metadata import version
 from pathlib import Path
 
 import fione
-from fione.engine.artifact import MANIFEST_FILE, MODEL_FILE
+from fione.engine.artifact import (
+    MANIFEST_FILE,
+    MODEL_FILE,
+    Manifest,
+    UntrustedArtifactError,
+    verify_manifest_hmac,
+)
 from fione.models.service import ModelNotFound, ModelRecord
 from fione.storage.base import Storage
 
@@ -107,7 +114,14 @@ def _code() -> Iterator[tuple[str, Path]]:
             yield f"code/fione/{file.relative_to(root).as_posix()}", file
 
 
-def _write(storage: Storage, record: ModelRecord, out) -> None:
+def _open(storage: Storage, record: ModelRecord, name: str):
+    try:
+        return storage.open_read(record.storage_prefix + name)
+    except KeyError as e:
+        raise ModelNotFound(f"model {record.id}: {name} is missing from storage") from e
+
+
+def _write(storage: Storage, record: ModelRecord, secret: bytes, out) -> None:
     top = folder_name(record)
 
     def info(name: str, compress_type: int = zipfile.ZIP_DEFLATED) -> zipfile.ZipInfo:
@@ -121,25 +135,35 @@ def _write(storage: Storage, record: ModelRecord, out) -> None:
             zf.writestr(info(name), text)
         for name, file in _code():
             zf.writestr(info(name), file.read_bytes())
-        for name, kind in ((MANIFEST_FILE, zipfile.ZIP_DEFLATED), (MODEL_FILE, zipfile.ZIP_STORED)):
-            try:
-                source = storage.open_read(record.storage_prefix + name)
-            except KeyError as e:
-                raise ModelNotFound(f"model {record.id}: {name} is missing from storage") from e
-            member = info(f"data/{name}", kind)
-            with source, zf.open(member, "w", force_zip64=name == MODEL_FILE) as dest:
-                shutil.copyfileobj(source, dest, CHUNK)
+        # Whoever loads the directory cannot check the signature, so it is checked here, on the
+        # very bytes that go into the zip.
+        with _open(storage, record, MANIFEST_FILE) as source:
+            text = source.read()
+        manifest = Manifest.from_json(text)
+        if not verify_manifest_hmac(manifest, secret):
+            raise UntrustedArtifactError("manifest signature does not match")
+        zf.writestr(info(f"data/{MANIFEST_FILE}"), text)
+        digest = hashlib.sha256()
+        member = info(f"data/{MODEL_FILE}", zipfile.ZIP_STORED)
+        with _open(storage, record, MODEL_FILE) as source:
+            with zf.open(member, "w", force_zip64=True) as dest:
+                while chunk := source.read(CHUNK):
+                    digest.update(chunk)
+                    dest.write(chunk)
+        if not hmac.compare_digest(digest.hexdigest(), manifest.files.get(MODEL_FILE, "")):
+            raise UntrustedArtifactError(f"{MODEL_FILE} does not match its recorded hash")
 
 
 def export_mlflow(
-    storage: Storage, record: ModelRecord, *, tmp_dir: Path | None = None
+    storage: Storage, record: ModelRecord, secret: bytes, *, tmp_dir: Path | None = None
 ) -> Iterator[bytes]:
     """The zip in 1 MiB chunks, built in a temp file when the first chunk is asked for and
-    removed when the generator ends. ``ModelNotFound`` if a model file is missing."""
+    removed when the generator ends. ``ModelNotFound`` if a model file is missing,
+    ``UntrustedArtifactError`` if the files fail verification."""
     fd, path = tempfile.mkstemp(prefix="fione-export-", suffix=".zip", dir=tmp_dir)
     try:
         with os.fdopen(fd, "wb") as out:
-            _write(storage, record, out)
+            _write(storage, record, secret, out)
         with open(path, "rb") as f:
             while chunk := f.read(CHUNK):
                 yield chunk
