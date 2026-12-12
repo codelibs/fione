@@ -181,6 +181,7 @@
   "report.use.excluded": "Left out by the training settings",
   "report.use.constant": "Left out: one value or none on every row",
   "report.use.role": "Not an input, used by the training",
+  "report.use.unknown": "Not known",
   "report.warnings": "Warnings from the training",
   "report.no_warnings": "None.",
   "report.no_log": "There is no training log for this model (imported, or its job was deleted).",

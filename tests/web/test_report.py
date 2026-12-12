@@ -79,3 +79,23 @@ def test_every_column_training_left_out_by_itself_is_said_to_be_constant():
     assert uses == {"x": "input", "y": "target", "id": "excluded", "w": "role"} | {
         f"flat{i}": "constant" for i in range(8)
     }
+
+
+def test_the_inputs_do_not_depend_on_a_stored_importance(make_client):
+    world, url = reported(make_client)
+    update(world, importance_json="{}", dataset_id=world.ids[world.p]["train"])
+
+    text = world.client.get(url).text
+
+    columns = text.split(t("report.columns") + "</h2>")[1].split("</table>")[0]
+    assert t("report.use.input") in columns and t("report.use.constant") not in columns
+
+
+def test_no_reason_is_made_up_where_the_inputs_are_unknown():
+    record = SimpleNamespace(config={}, target="y")
+    dataset = SimpleNamespace(schema=[("x", "int"), ("y", "int")])
+
+    assert [use for _, use, _ in _columns(record, dataset, [])] == [
+        "report.use.unknown",
+        "report.use.target",
+    ]

@@ -8,6 +8,7 @@ from fastapi.responses import Response
 from fione.api.deps import Conn
 from fione.api.schemas import event_out
 from fione.engine import metrics as engine_metrics
+from fione.engine.artifact import UntrustedArtifactError, read_manifest
 from fione.jobs import store
 from fione.models.service import ModelRecord
 from fione.projects import service as projects
@@ -64,7 +65,7 @@ def _columns(record: ModelRecord, dataset, inputs: list[str]) -> list[tuple]:
         elif name in left_out:
             use = "excluded"
         else:
-            use = "role" if name in roles else "constant"
+            use = "role" if name in roles else "constant" if inputs else "unknown"
         found.append((name, f"report.use.{use}", roles.get(name)))
     return found
 
@@ -82,6 +83,10 @@ def report(request: Request, conn: Conn, pid: str, mid: str) -> Response:
     notices = _events(conn, record)
     importance = record.importance if isinstance(record.importance, dict) else {}
     metrics = record.metrics if isinstance(record.metrics, dict) else {}
+    try:
+        inputs = read_manifest(request.app.state.storage, record.storage_prefix).columns
+    except UntrustedArtifactError:
+        inputs = list(importance)  # it names every input
     sort_metric = _sort_metric(record)
     response = render(
         request,
@@ -92,7 +97,7 @@ def report(request: Request, conn: Conn, pid: str, mid: str) -> Response:
         created=record.created_at,
         made=time.time(),
         dataset=dataset,
-        columns=_columns(record, dataset, list(importance)),  # it names every input
+        columns=_columns(record, dataset, inputs),
         config=_config(record),
         metric_rows=[
             (str(name), _number(value))

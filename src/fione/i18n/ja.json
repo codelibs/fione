@@ -181,6 +181,7 @@
   "report.use.excluded": "学習の設定で除外",
   "report.use.constant": "除外: すべての行が同じ値か空",
   "report.use.role": "入力ではなく、学習の進め方に使用",
+  "report.use.unknown": "不明",
   "report.warnings": "学習時の注意",
   "report.no_warnings": "ありません。",
   "report.no_log": "このモデルの学習の記録はありません(インポートしたモデル、またはジョブが削除されています)。",
