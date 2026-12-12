@@ -1094,8 +1094,12 @@ def _scores(conn, ctx: Ctx, job: Job) -> dict | None:
     except models.ModelNotFound:
         record = None
     validated = record.metrics if record and record.project_id == ctx.project.id else {}
-    rows = [(name, value, validated.get(name)) for name, value in found["metrics"].items()]
-    return {**found, "target": record.config.get("target") if record else None, "table": rows}
+    other = set(found.get("not_comparable", []))
+    rows = [
+        (name, value, None if name in other else validated.get(name))
+        for name, value in found["metrics"].items()
+    ]
+    return {**found, "table": rows}
 
 
 @router.get("/projects/{pid}/jobs/{jid}/result")

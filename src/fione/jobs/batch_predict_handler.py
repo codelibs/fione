@@ -142,7 +142,13 @@ def batch_predict(ctx: JobContext) -> None:
         }
         if predicted:
             answers = pd.concat(predicted, ignore_index=True)
-            scores = batch.labelled_scores(model, frame[model.target], answers)
+            weight = model.config.weight_column
+            scores = batch.labelled_scores(
+                model,
+                frame[model.target],
+                answers,
+                frame[weight] if weight in frame.columns else None,
+            )
             if scores is not None:
                 result["scores"] = scores
         ctx.set_result(result)

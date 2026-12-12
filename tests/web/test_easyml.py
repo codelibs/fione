@@ -1528,10 +1528,21 @@ def test_the_result_page_shows_the_scores_of_labelled_data(make_client):
         row = conn.execute("SELECT result_json FROM jobs WHERE id = ?", (job_id,)).fetchone()
         result = json.loads(row[0]) | {"scores": scores}
         conn.execute("UPDATE jobs SET result_json = ? WHERE id = ?", (json.dumps(result), job_id))
+        validated = json.dumps({"accuracy": 0.7707})
+        model_id = world.ids[world.p]["model"]
+        conn.execute("UPDATE models SET metrics_json = ? WHERE id = ?", (validated, model_id))
         conn.commit()
     page = world.client.get(url).text
     assert 'id="scores"' in page and "1,500" in page and "0.8125" in page and "custom" in page
-    assert i18n.t("metric.accuracy", "en") in page
+    assert i18n.t("metric.accuracy", "en") in page and "0.7707" in page
+    assert i18n.t("result.scores.not_comparable", "en") not in page
+
+    with closing(connect(world.client)) as conn:
+        result["scores"]["not_comparable"] = ["accuracy"]
+        conn.execute("UPDATE jobs SET result_json = ? WHERE id = ?", (json.dumps(result), job_id))
+        conn.commit()
+    page = world.client.get(url).text
+    assert "0.7707" not in page and i18n.t("result.scores.not_comparable", "en") in page
 
 
 def test_the_result_of_a_training_job_is_404(make_client):

@@ -25,7 +25,7 @@
   {% if scores %}
   <section class="stack-tight" id="scores" aria-labelledby="scores-title">
     <h2 class="section-header__title" id="scores-title">{{ t('result.scores.title') }}</h2>
-    <p class="text-muted">{{ t('result.scores.lead', rows="{:,}".format(scores.rows)) }}{% if scores.rows_left_out %} {{ t('result.scores.left_out', rows="{:,}".format(scores.rows_left_out)) }}{% endif %}</p>
+    <p class="text-muted">{{ t('result.scores.lead', rows="{:,}".format(scores.rows)) }}{% if scores.rows_left_out %} {{ t('result.scores.left_out', rows="{:,}".format(scores.rows_left_out)) }}{% endif %}{% if scores.not_comparable %} {{ t('result.scores.not_comparable') }}{% endif %}</p>
     <div class="table-wrap" tabindex="0" role="region" aria-labelledby="scores-title">
       <table class="table">
         <thead><tr><th scope="col">{{ t('model.col.metric') }}</th><th scope="col" class="num">{{ t('result.scores.here') }}</th><th scope="col" class="num">{{ t('result.scores.cv') }}</th></tr></thead>
