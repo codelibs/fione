@@ -53,9 +53,9 @@ WRITE_INSTRUCTIONS = (
     "left out; no other tool is needed. Send the files as they are (dates, ids and empty "
     "columns are handled, and a target of several values is not recoded) and run it once. "
     "Tools over the Fione projects the token's user can read. train_and_predict, "
-    "create_project, upload_dataset, create_upload_url, start_training, start_batch_predict, "
-    "run_module and cancel_job need write access; the others only read. Step by step: "
-    "create_project, then upload_dataset "
+    "create_project, upload_dataset, create_upload_url, import_from_database, start_training, "
+    "start_batch_predict, run_module and cancel_job need write access; the others only read. "
+    "Step by step: create_project, then upload_dataset "
     "(CSV text or JSON Lines of at most 512 KiB) or create_upload_url (send the file with the "
     "returned curl command), describe_dataset, propose_training_config, start_training, then "
     "wait_for_job again and again until done is true, get_leaderboard, and predict (up to 1000 "
@@ -274,6 +274,7 @@ def _call(request: Request, conn, user, rpc_id, params: dict) -> Response:
         cancel=lambda job: routes_jobs.cancel(request, conn, job),
         base_url=request.app.state.settings.public_url or str(request.base_url).rstrip("/"),
         live_models=request.app.state.live_models,
+        settings=request.app.state.settings,
     )
     try:
         result = call_tool(name, arguments, ctx, actions=_writes(request))

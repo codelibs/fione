@@ -25,6 +25,7 @@ ACTIONS = READS | {
     "create_project",
     "upload_dataset",
     "create_upload_url",
+    "import_from_database",
     "train_and_predict",
     "predict",
 }

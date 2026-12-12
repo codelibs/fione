@@ -7,6 +7,7 @@ from contextlib import closing
 import pytest
 
 from api_helpers import PW, add_user, connect, iris_csv, login, make_settings
+from database_fakes import connections
 from fione.api.app import create_app
 from fione.assistant import store as assistant_store
 from fione.auth import service as auth_service
@@ -126,6 +127,7 @@ WRITE_POST = (401, 303, 303, 403, 404, 303)
 AUTOML_ROUTES = {
     ("GET", P + "/datasets"): READ,
     ("POST", P + "/datasets"): WRITE_POST,
+    ("POST", P + "/datasets/database"): WRITE_POST,
     ("GET", P + "/datasets/{train}"): READ,
     ("POST", P + "/datasets/{test}/delete"): WRITE_POST,
     ("GET", P + "/datasets/{train}/columns/species"): READ,
@@ -139,6 +141,7 @@ AUTOML_ROUTES = {
 }
 AUTOML_PATHS = {
     "/projects/{pid}/datasets": P + "/datasets",
+    "/projects/{pid}/datasets/database": P + "/datasets/database",
     "/projects/{pid}/datasets/{did}": P + "/datasets/{train}",
     "/projects/{pid}/datasets/{did}/delete": P + "/datasets/{test}/delete",
     "/projects/{pid}/datasets/{did}/columns/{name:path}": P + "/datasets/{train}/columns/species",
@@ -174,6 +177,8 @@ def automl_request(world, method, template, csrf, objects=None):
         data = token | {"kind": "train"}
         return client.post(path, data=data, files=files, follow_redirects=False)
     form = TRAIN_FORM if path.endswith("/train") else {}
+    if path.endswith("/database"):
+        form = {"connection": "sales", "query": "SELECT 1", "name": "d", "kind": "train"}
     if path.endswith("/join"):  # the test dataset joined onto the training one
         ids = world.ids[objects or world.p]
         form = {
@@ -521,7 +526,7 @@ def test_module_route(make_client, route, persona):
 @pytest.mark.parametrize("persona", list(AUTOML_PERSONAS))
 @pytest.mark.parametrize("route", sorted(AUTOML_ROUTES))
 def test_automl_route(make_client, route, persona):
-    world = make_world(make_client())
+    world = make_world(make_client(database_connections=connections()))
     csrf = world.login(AUTOML_PERSONAS[persona])
     expected = AUTOML_ROUTES[route][list(AUTOML_PERSONAS).index(persona)]
     r = automl_request(world, *route, csrf)

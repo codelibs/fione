@@ -20,6 +20,7 @@ Read by the `fione` container at start. Booleans accept `true` / `false`.
 | `FIONE_MAX_CONCURRENT_TRAIN_JOBS` | `1` | How many training jobs run at once; others wait in the queue. Each training uses all CPU cores. | Only on large machines. |
 | `FIONE_MAX_CONCURRENT_SHORT_JOBS` | `4` | How many other jobs (predictions, explanations, exports, Python modules) run at once. | Rarely. |
 | `FIONE_IMAGE_TAG` | `dev` (baked into the image) | The image's version tag. Every trained model records it, and Fione Serving only loads models of its own tag. | Set at build time (`--build-arg FIONE_IMAGE_TAG=…`), not at run time. |
+| `FIONE_DATABASE_CONNECTIONS` | unset | The databases a dataset can be [imported](#importing-from-a-database) from: a JSON object of connections by name. It holds passwords: keep it as secret as `FIONE_S3_SECRET_KEY`. | To import query results from PostgreSQL, MySQL or MariaDB. |
 | `FIONE_SERVING_IMAGE` | `ghcr.io/codelibs/fione-serving` | The serving image named in the `docker run` command the UI shows. | If you publish the serving image elsewhere. |
 | `FIONE_EXPLAIN_AFTER_TRAINING` | `true` | Queues a short explain job after each training: the inputs' importance and the partial dependence curves of the 10 most important, computed on a sample of the training data. | Set `false` to explain models only when someone asks (saves CPU on busy installs). |
 | `FIONE_RUNNER_ENABLED` | `true` | Runs the job queue in the app. With `false`, jobs are queued but never run. | Not in normal use (tests). |
@@ -44,10 +45,65 @@ Read by the `fione` container at start. Booleans accept `true` / `false`.
 | `FIONE_LLM_TURN_TIMEOUT_SECS` | `180` | How long one answer may take, all its tool rounds included, before it ends as timed out. From 10 to 1800. | For slow models or hardware. |
 | `FIONE_LLM_MAX_CONCURRENT_TURNS` | `2` | How many answers are written at once, across all users; more wait in a queue. From 1 to 16. | For a server that handles parallel requests. |
 | `FIONE_MCP_ENABLED` | `true` | Serves read-only tools over [MCP](mcp.md) at `/mcp` on Fione's own port (Streamable HTTP, JSON-RPC over POST, stateless). A client needs an API token as `Authorization: Bearer`; session cookies are refused. It can list and call the read-only tools of the projects the token's user can read, and never receives example values from a dataset. On its own it cannot start, change or delete anything. It needs no language model in Fione (the assistant may be off). An administrator can also switch it off, and on again, on the System page; `false` keeps it off whatever that page says. | Set `false` to keep MCP off. |
-| `FIONE_MCP_WRITE_ENABLED` | `true` | With `FIONE_MCP_ENABLED`, also gives MCP clients the tool that trains and predicts from two files with one command (`train_and_predict`), the tools that create a project (`create_project`), add a dataset (`upload_dataset`, `create_upload_url`), queue a training (`start_training`), a prediction (`start_batch_predict`) and a module run (`run_module`), predict rows at once (`predict`) and cancel a job (`cancel_job`), and the tools that follow them: `list_modules`, `get_job`, `wait_for_job`, `list_jobs` and `get_predictions`. They run as the token's user. Creating a project (also by `train_and_predict` without a `project_id`) needs the role of an editor or an administrator; uploading, queueing and cancelling need write access to the project, as the REST API does; `list_modules`, `get_job`, `wait_for_job`, `list_jobs`, `predict` and `get_predictions` need only read access. They delete nothing. The System page can switch them off and on again; `false` keeps them off whatever that page says. | Set `false` to let MCP clients only read. |
+| `FIONE_MCP_WRITE_ENABLED` | `true` | With `FIONE_MCP_ENABLED`, also gives MCP clients the tool that trains and predicts from two files with one command (`train_and_predict`), the tools that create a project (`create_project`), add a dataset (`upload_dataset`, `create_upload_url`, or `import_from_database` from a query), queue a training (`start_training`), a prediction (`start_batch_predict`) and a module run (`run_module`), predict rows at once (`predict`) and cancel a job (`cancel_job`), and the tools that follow them: `list_modules`, `get_job`, `wait_for_job`, `list_jobs` and `get_predictions`. They run as the token's user. Creating a project (also by `train_and_predict` without a `project_id`) needs the role of an editor or an administrator; uploading, queueing and cancelling need write access to the project, as the REST API does; `list_modules`, `get_job`, `wait_for_job`, `list_jobs`, `predict` and `get_predictions` need only read access. They delete nothing. The System page can switch them off and on again; `false` keeps them off whatever that page says. | Set `false` to let MCP clients only read. |
 
 Fixed limits that are not settings: a model import file can be up to 512 MiB, an uploaded
 Python module up to 256 KiB.
+
+## Importing from a database
+
+`FIONE_DATABASE_CONNECTIONS` defines the databases datasets can be made from. Connections are
+defined here only: none is created, edited or stored through the web UI, the REST API or MCP,
+and those show their names alone.
+
+```json
+{
+  "sales": {
+    "kind": "postgresql",
+    "host": "db.example.com",
+    "database": "sales",
+    "user": "fione_readonly",
+    "password": "...",
+    "projects": ["sales-forecast-1a2b3c"]
+  }
+}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `kind` | required | `postgresql`, or `mysql` (MariaDB too). |
+| `host`, `database`, `user` | required | Where to connect and as whom. |
+| `port` | 5432 or 3306 | The server's port. |
+| `password` | empty | The account's password. |
+| `tls` | `verify` | `verify`: encrypted, and the server's certificate and host name are checked. `require`: encrypted without that check. `off`: not encrypted. A MySQL 8 account that signs in with `caching_sha2_password` needs `verify` or `require`. |
+| `ca_file` | the system's | A file (inside the container) with the certificates to verify the server with. |
+| `projects` | every project | The ids of the projects that may use the connection (the id is in the project's address). |
+| `timeout_secs` | `300` | The most one query may take, reading its rows included, from 1 to 3600. |
+
+**The database account is the real boundary. Give each connection an account that can only
+read, and only what its users may see.** A query is one statement and runs in a read-only
+transaction, but that does not stop functions with side effects (ending other sessions, calling
+another server), or file access by a privileged account. Without `projects`, everyone who can
+create a project can use the connection.
+
+People with write access to a project pick a connection, write one `SELECT` (or `WITH`,
+`VALUES`, `TABLE`) statement and name the dataset: on the **Datasets** page, over the REST API
+(`GET /api/v1/projects/{project_id}/database-connections`, then
+`POST /api/v1/projects/{project_id}/jobs/database-import` with `connection`, `query`, `name`
+and `type`), or over [MCP](mcp.md) (`import_from_database`). A job runs the query and stores
+the result as a dataset.
+
+- The result is stored as an upload of a Parquet file with the same columns would be: numbers,
+  booleans, dates and times keep their types (decimals become floating-point numbers), and a
+  text column stays text. JSON and array values become their JSON text, and other types their
+  text; an empty text is a missing value. Bytes that are not UTF-8 text are refused (convert
+  them in the query, for example with `encode(column, 'hex')` or `HEX(column)`), as is a date
+  that is no date (`infinity`, `0000-00-00`; cast it to text).
+- A time with a time zone (PostgreSQL) is stored in UTC.
+- The values are limited to `FIONE_MAX_UPLOAD_BYTES`, as an upload is.
+- When a query fails, the job's page shows the database's message, without the connection's host,
+  user or password. When Fione cannot connect, the reason is in the job's log on the server
+  (`<data dir>/jobs/<job id>.log`).
 
 ## Compose variables (`docker/.env`)
 
@@ -61,6 +117,7 @@ Used by `docker/compose.yaml` (see `docker/.env.example`).
 | `FIONE_IMAGE_TAG` | no | The tag every image is built with (default `dev`). |
 | `FIONE_PORT` | no | The host port of the web UI (default `8080`, on 127.0.0.1). |
 | `FIONE_PUBLIC_URL` | no | Fione's origin as browsers reach it, passed to Fione (see above). |
+| `FIONE_DATABASE_CONNECTIONS` | no | Passed to Fione (see above). Put the JSON on one line in single quotes. |
 | `FIONE_SERVING_PORT` | no | The host port of the optional `fione-serving` service (default `8081`). |
 | `FIONE_SERVING_API_KEY` | no | The [API key](serving.md#api-key) of the optional `fione-serving` service (default: none, so requests need no key). |
 | `FIONE_MODEL_DIR` | no | The model directory the `fione-serving` service mounts (default `./model`). |
