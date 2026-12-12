@@ -1101,8 +1101,10 @@ The training form, `start_training` and the REST API take these settings.
   used with extra training data.
 - **Monotone constraints** (`monotone_constraints`, such as `{"price": -1, "quality": 1}`): with 1
   the prediction never falls when the column rises, with -1 it never rises. For number columns, in
-  a regression or with two classes. Only the boosting models that hold to them are searched, and
-  no derived feature is added, so the score can be lower.
+  a regression or with two classes; with two classes it is the probability of the class that
+  comes second when the two names are sorted (of `stay` for `churn` and `stay`, of `yes` for
+  `no` and `yes`). Only the boosting models that hold to them are searched, and no derived
+  feature is added, so the score can be lower.
 - **Each input on its own** (`additive`): no two inputs meet in the model, so it is a sum of one
   curve per input (in log-odds for classes, in log(1 + value) with a log target), and no input
   changes how another acts on that sum. The **Explain** tab draws predictions, not the sum: for
