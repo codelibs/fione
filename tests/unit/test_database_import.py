@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import signal
+import time
 from decimal import Decimal
 
 import pg8000.native
@@ -399,3 +400,63 @@ def test_a_connection_removed_after_the_submit(conn, settings, owner, project):
     job = submit(conn, settings, owner, project)
     job = run(conn, settings.model_copy(update={"database_connections": {}}), job)
     assert (job.status, job.message) == (JobStatus.FAILED, "unknown database connection")
+
+
+def test_the_query_cannot_test_guesses_of_the_password(conn, settings, owner, project, monkeypatch):
+    error = DatabaseError({"C": "22P02", "M": f"invalid input: {SECRET}"})  # typed in the query
+    monkeypatch.setattr(pg8000.native, "Connection", FakePg(fail_query=error))
+    job = run(conn, settings, submit(conn, settings, owner, project))
+    # masked only if it were the password, the answer would say that it is
+    assert job.message.endswith(f"invalid input: {SECRET}")
+
+
+def test_a_batch_at_most_doubles(conn, settings, owner, project, monkeypatch):
+    fake = FakePg([("i", 23)], [[i] for i in range(5000)])
+    monkeypatch.setattr(pg8000.native, "Connection", fake)
+    assert run(conn, settings, submit(conn, settings, owner, project)).status == JobStatus.DONE
+    sizes = [int(s.split()[2]) for s in fake.sent if s.startswith("FETCH")]
+    assert sizes[:6] == [100, 200, 400, 800, 1000, 1000]
+
+
+def test_rows_too_large_are_refused_as_they_arrive(conn, settings, owner, project, monkeypatch):
+    monkeypatch.setattr(databases, "_FETCH_BYTES", 1000)
+    monkeypatch.setattr(pg8000.native, "Connection", FakePg([("c", 25)], [["x" * 100]] * 50))
+    job = run(conn, settings, submit(conn, settings, owner, project))
+    assert job.status == JobStatus.FAILED and job.message.startswith("the rows are too large")
+    assert stored(conn, settings, project) == ([], [])
+
+
+def test_a_batch_of_mysql_rows_stops_at_its_size(conn, settings, owner, project, monkeypatch):
+    monkeypatch.setattr(databases, "_BATCH_BYTES", 1000)
+    fake = FakeMy([("s", FIELD_TYPE.VAR_STRING, 0)], [("x" * 400,)] * 10)
+    monkeypatch.setattr(pymysql, "connect", fake)
+    batches, write = [], databases.pq.ParquetWriter.write_batch
+
+    def counted(writer, batch):
+        batches.append(batch.num_rows)
+        write(writer, batch)
+
+    monkeypatch.setattr(databases.pq.ParquetWriter, "write_batch", counted)
+    job = run(conn, settings, submit(conn, settings, owner, project, "shop"))
+    assert job.status == JobStatus.DONE and job.result["n_rows"] == 10
+    assert max(batches) == 3  # three rows of 400 bytes pass the 1000
+
+
+def test_a_mysql_query_past_its_time_is_ended_from_here(
+    conn, settings, owner, project, monkeypatch
+):
+    monkeypatch.setattr(databases, "_STOP_SECS", 0)
+    fake = FakeMy([("i", FIELD_TYPE.LONG, 0)], [(1,)])
+    fetch = fake.fetchone
+
+    def slow():  # a row that comes after the limit, which a hint lifted on the server
+        time.sleep(1.5)
+        return fetch()
+
+    fake.fetchone = slow
+    monkeypatch.setattr(pymysql, "connect", fake)
+    quick = Settings(data_dir=settings.data_dir, database_connections=connections(timeout_secs=1))
+    job = run(conn, quick, submit(conn, quick, owner, project, "shop"))
+    assert job.message == "the query took longer than 1 seconds"
+    assert "KILL QUERY 7" in fake.sent and fake.shut
+    assert stored(conn, quick, project) == ([], [])
