@@ -33,7 +33,7 @@ MAX_FILE_BYTES = 100 * 2**20  # one document, unpacked
 MAX_XML_BYTES = 50 * 2**20  # the body of one Word document, unpacked
 MAX_PDF_PAGES = 2_000
 PDF_SECS = 60  # for one PDF
-MAX_SECS = 600  # for the whole archive
+MAX_SECS = 240  # for the whole archive: within the 300 s a reverse proxy commonly waits
 PDF_MEMORY_BYTES = 2 * 2**30  # of address space, for the process that parses PDFs
 _GROUP_BYTES = 64 * 2**20  # of text held before it is written
 _TEXT_SUFFIXES = (".txt", ".md", ".markdown")
@@ -101,7 +101,8 @@ def _is_clutter(parts: list[str]) -> bool:
 
 
 def _entries(archive: zipfile.ZipFile) -> list[tuple[str, zipfile.ZipInfo]]:
-    """The (path, entry) of every file of the archive, directories and clutter left out."""
+    """The (path, entry) of every file of the archive, directories and clutter left out. A folder
+    that holds every one of them (what compressing a folder makes) is not part of the paths."""
     found = []
     for info in archive.infolist():
         name = _name(info)
@@ -112,6 +113,9 @@ def _entries(archive: zipfile.ZipFile) -> list[tuple[str, zipfile.ZipInfo]]:
             found.append(("/".join(parts), info))
     if len(found) > MAX_ENTRIES:
         raise DocumentsError(f"the zip file holds more than {MAX_ENTRIES:,} files")
+    tops = {name.partition("/")[0] for name, _ in found}
+    if len(tops) == 1 and all("/" in name for name, _ in found):
+        found = [(name.partition("/")[2], info) for name, info in found]
     return found
 
 

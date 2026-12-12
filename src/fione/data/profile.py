@@ -462,7 +462,7 @@ def _one_class_share(s: pd.Series, t: pd.Series) -> float | None:
 def _under_target(sp: pd.Series, tp: pd.Series) -> bool:
     """Whether the column is a path whose top folder names the target on (nearly) every row, as
     the ``path`` of a ZIP of documents does for its ``folder``."""
-    if len(sp) < _LEAK_MIN_ROWS or pdt.infer_dtype(sp) != "string":
+    if pdt.infer_dtype(sp) != "string":
         return False
     under = (path.startswith(f"{folder}/") for path, folder in zip(sp, tp, strict=True))
     first = list(itertools.islice(under, _LEAK_MIN_ROWS))

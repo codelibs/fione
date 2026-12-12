@@ -2078,3 +2078,47 @@ def test_a_zip_without_documents_is_refused_in_plain_words(owner):
     assert "could not read any document in this ZIP file" in r.text
     assert "not read: 1 unsupported type" in r.text
     assert dataset_count(client) == 0
+
+
+def test_the_documents_of_a_compressed_folder_are_sorted_into_its_folders(runner_owner):
+    client, pid, csrf = runner_owner
+    words = {"paid": "settled receipt thanks", "unpaid": "overdue reminder outstanding"}
+
+    def compressed(files: dict[str, str]) -> bytes:
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w") as archive:
+            for name, text in files.items():
+                archive.writestr(name, text)
+        return out.getvalue()
+
+    train = compressed(
+        {
+            f"bills/{folder}/{i}.txt": f"{text} of note number {i}"
+            for folder, text in words.items()
+            for i in range(12)
+        }
+    )
+    analysis_url = location(
+        upload(client, f"/projects/{pid}/upload", csrf, train, filename="bills.zip")
+    )
+    page = client.get(f"{analysis_url}?target=folder").text
+    assert re.search(r'name="inputs" value="text"[^>]* checked', page)
+    assert not re.search(r'name="inputs" value="path"[^>]* checked', page)
+
+    form = run_form(csrf, target="folder", inputs=["text"])
+    run_url = analysis_url.replace("/analyze", "/run")
+    job_url = location(client.post(run_url, data=form, follow_redirects=False))
+    model_id = follow_job(client, job_url).split("/")[-2]
+    new = compressed({f"new/{i}.txt": f"{words['unpaid']} of a new note {i}" for i in range(3)})
+    result_url = location(
+        upload(
+            client,
+            f"/projects/{pid}/models/{model_id}/predict",
+            csrf,
+            new,
+            filename="new.zip",
+        )
+    )
+    with closing(connect(client)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM datasets").fetchone()[0] == 2
+    assert client.get(result_url).status_code == 200
