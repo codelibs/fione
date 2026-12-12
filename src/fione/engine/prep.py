@@ -445,6 +445,7 @@ class Prep:
     _date_now = None  # when a model that reads two-digit years was fitted (old: today's clock)
     fill: dict = {}  # input column -> share of the training rows that have a value (old: none)
     ranges: dict = {}  # number input -> (least, greatest) of the training rows (old: none)
+    repeating: tuple = ()  # text inputs whose values come back, not free text (old: none)
     # The time column, when it has no raw value, year or seconds feature because the inputs in
     # ``trend_carriers`` move with it too (a day counter, a year, a second date): see ``fit``.
     trend_column: str | None = None
@@ -544,15 +545,16 @@ class Prep:
         )
         strings = [c for c, kind in self._plan if kind in ("category", "frequency")]
         self.lists = tuple(c for c in strings if number_list_shape(X[c]))
+        self.prose = tuple(
+            [c for c in strings if c not in self.lists and is_prose(X[c])][:MAX_PROSE]
+        )
         # text whose values come back: there a value never seen is worth telling about, unlike in
-        # names and free text, where every new row holds one
+        # names, where every new row holds one (free text is left out too)
         self.repeating = tuple(
             c
             for c in strings
-            if c not in self.lists and X[c].nunique() <= REPEATING_SHARE * X[c].notna().sum()
-        )
-        self.prose = tuple(
-            [c for c in strings if c not in self.lists and is_prose(X[c])][:MAX_PROSE]
+            if c not in (*self.lists, *self.prose)
+            and X[c].nunique() <= REPEATING_SHARE * X[c].notna().sum()
         )
         self.feature_names: list[str] = []
         # The input columns behind each feature; a derived one may have several.
@@ -771,7 +773,8 @@ class Prep:
         found = []
         for column, (low, high) in self.ranges.items():
             if column in df.columns:
-                values = pd.to_numeric(df[column], errors="coerce").dropna()
+                values = pd.to_numeric(df[column], errors="coerce")
+                values = values.replace([np.inf, -np.inf], np.nan).dropna()
                 if len(values):
                     share = float(((values < low) | (values > high)).mean())
                     if share >= OUTSIDE_SHARE:
@@ -782,19 +785,21 @@ class Prep:
         """The rows of ``df`` unlike the training rows, as (column, problem, one flag per row),
         for the columns with any: ``unseen_value``, a text value the training rows never held (in
         a column whose values repeat), and ``outside_range``, a number beyond the least or the
-        greatest training value. A model that did not keep which columns repeat checks its
-        categories."""
+        greatest training value. A model that did not keep which columns repeat has only its
+        numbers checked."""
         found = []
         levels = {**self.categories, **self.frequencies}
-        for column in getattr(self, "repeating", tuple(self.categories)):
+        for column in self.repeating:
             if column in df.columns:
                 values = _as_str(df[column])
                 rows = (values.notna() & ~values.isin(list(levels[column]))).to_numpy()
                 if rows.any():
                     found.append((column, "unseen_value", rows))
-        for column, (low, high) in getattr(self, "ranges", {}).items():
-            if column in df.columns:
-                values = pd.to_numeric(df[column], errors="coerce")
+        for column, (low, high) in self.ranges.items():
+            if column in df.columns:  # infinity is read as missing, as the models read it
+                values = pd.to_numeric(df[column], errors="coerce").replace(
+                    [np.inf, -np.inf], np.nan
+                )
                 rows = ((values < low) | (values > high)).fillna(False).to_numpy(dtype=bool)
                 if rows.any():
                     found.append((column, "outside_range", rows))

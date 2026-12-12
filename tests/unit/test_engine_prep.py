@@ -1503,11 +1503,30 @@ def test_unfamiliar_is_empty_for_rows_like_the_training_rows():
     assert Prep().fit(frame).unfamiliar(frame) == []
 
 
-def test_unfamiliar_checks_the_categories_of_a_model_that_kept_no_repeating_columns():
+def test_unfamiliar_checks_only_numbers_for_a_model_that_kept_no_repeating_columns():
     prep = Prep().fit(_unfamiliar_frame())
-    del prep.repeating, prep.ranges  # as a model pickled without them
+    del prep.repeating  # as a model pickled without it: which values repeat is not known
     df = pd.DataFrame({"size": [99.0], "colour": ["blue"], "name": ["new"]})
-    assert [(c, p) for c, p, _ in prep.unfamiliar(df)] == [
-        ("colour", "unseen_value"),
-        ("name", "unseen_value"),
-    ]
+    assert [(c, p) for c, p, _ in prep.unfamiliar(df)] == [("size", "outside_range")]
+
+
+def test_unfamiliar_takes_a_number_too_large_to_read_as_missing():
+    prep = Prep().fit(_unfamiliar_frame())
+    df = pd.DataFrame({"size": ["1e999", "-inf"], "colour": ["red", "red"], "name": ["a", "b"]})
+    assert prep.unfamiliar(df) == []
+
+
+def test_unfamiliar_leaves_out_free_text_even_when_its_sentences_repeat():
+    rng = np.random.default_rng(0)
+    words = "the delivery was late and the box arrived damaged but support helped quickly".split()
+    sentences = [" ".join(rng.choice(words, 12)) for _ in range(60)]
+    frame = _unfamiliar_frame(300).assign(review=rng.choice(sentences, 300))
+    prep = Prep().fit(frame)
+    assert "review" in prep.prose
+    assert "review" not in prep.repeating and "colour" in prep.repeating
+
+
+def test_outside_takes_a_number_too_large_to_read_as_missing():
+    prep = Prep().fit(_unfamiliar_frame())
+    df = pd.DataFrame({"size": ["1e999"] * 5 + ["5"] * 15, "colour": "red", "name": "a"})
+    assert prep.outside(df) == []
