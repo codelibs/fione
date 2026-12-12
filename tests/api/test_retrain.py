@@ -2,6 +2,7 @@
 
 import io
 import json
+import re
 from contextlib import closing
 
 import pytest
@@ -44,6 +45,7 @@ def build(make_client, **settings):
             storage, conn, p, "wrong", DatasetType.TRAIN, io.BytesIO(b"a,b\n" + b"1,2\n" * 20)
         )
         model = store_model(conn, storage, client.app.state.secret, p, name="churn").id
+        conn.execute("UPDATE models SET dataset_id = ? WHERE id = ?", (data.id, model))
         # as if a job of these settings had trained it
         job = store.enqueue(
             conn, "automl", p, editor.id, {"dataset_id": data.id, "config": CONFIG, "name": None}
@@ -204,3 +206,12 @@ def test_the_model_page_answers_with_a_page_when_the_data_file_is_gone(world):
     path = f"/projects/{world['p']}/models/{world['model']}/retrain"
     r = client.post(path, data={"csrf_token": csrf, "train_dataset_id": str(world["newer"])})
     assert r.status_code == 404 and "text/html" in r.headers["content-type"], r.text
+
+
+def test_the_model_page_offers_data_with_the_target_newest_first_chosen(world):
+    client = world["client"]
+    login(client, "ed")
+    html = client.get(f"/projects/{world['p']}/models/{world['model']}").text
+    select = re.search(r'<select[^>]*name="train_dataset_id".*?</select>', html, re.S).group(0)
+    assert re.findall(r'<option value="(\d+)"', select) == [str(world["data"]), str(world["newer"])]
+    assert re.findall(r'<option value="(\d+)" selected', select) == [str(world["newer"])]

@@ -7,7 +7,7 @@
     <div class="field">
       <label class="field__label" for="retrain-data">{{ t('compare.data') }}</label>
       <select class="input input-md" id="retrain-data" name="train_dataset_id">
-        {% for d in train_datasets %}<option value="{{ d.id }}"{% if d.id == record.dataset_id %} selected{% endif %}>{{ d.name }} (#{{ d.id }})</option>{% endfor %}
+        {% for d in train_datasets %}<option value="{{ d.id }}"{% if d.id == retrain_on %} selected{% endif %}>{{ d.name }} (#{{ d.id }})</option>{% endfor %}
       </select>
     </div>
     <button type="submit" class="btn btn-secondary"><span class="spinner" aria-hidden="true"></span>{{ t('retrain.start') }}</button>
