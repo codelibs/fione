@@ -113,7 +113,8 @@ When the data to predict holds the column to predict too, the prediction is also
 result page shows each metric on these rows next to the one of the cross-validation (in the API,
 `scores` of the job's result: the rows compared, the rows left out for having no usable value, and
 the metrics). Use rows the model did not learn from; scores on training rows are far too good.
-A model trained with a weight column weights the scores by that column when the data holds it.
+A model trained with a weight column weights the scores by that column when the data holds it
+with a number of 0 or more on every row.
 Where the cross-validation measured a metric in another way (weighted rows and data without the
 weight column, or a rating given by cut points), its value is not shown next to it
 (`not_comparable` in `scores`).

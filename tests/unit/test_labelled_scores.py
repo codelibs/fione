@@ -31,14 +31,18 @@ def test_scores_are_weighted_by_the_weight_column_of_the_data():
     assert plain["not_comparable"] == list(plain["metrics"])
 
 
-def test_one_class_gives_no_score_that_needs_both():
+@pytest.mark.parametrize("answer", ["no", "yes"])
+def test_one_class_gives_no_score_that_needs_both(answer):
     model = stub(classes_=["no", "yes"], task="classification")
-    predicted = pd.DataFrame({"predict": ["no"] * 3, "p_no": [0.9] * 3, "p_yes": [0.1] * 3})
+    # nine of ten rows right, so that a score of chance would be 0 and not undefined
+    guesses = [answer] * 9 + ["no" if answer == "yes" else "yes"]
+    share = [0.9 if guess == "yes" else 0.1 for guess in guesses]
+    predicted = pd.DataFrame({"predict": guesses, "p_no": [1 - p for p in share], "p_yes": share})
 
-    scores = labelled_scores(model, pd.Series(["no"] * 3), predicted)
+    scores = labelled_scores(model, pd.Series([answer] * 10), predicted)
 
-    assert scores["metrics"]["accuracy"] == 1.0
-    assert not {"auc", "aucpr", "f1", "mcc", "precision", "recall"} & set(scores["metrics"])
+    assert set(scores["metrics"]) == {"logloss", "accuracy", "misclassification", "brier"}
+    assert scores["metrics"]["accuracy"] == pytest.approx(0.9)
 
 
 def test_a_rating_is_compared_with_cross_validation_by_its_kappa_only():

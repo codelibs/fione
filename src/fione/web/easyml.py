@@ -1098,6 +1098,7 @@ def _scores(conn, ctx: Ctx, job: Job) -> dict | None:
     rows = [
         (name, value, None if name in other else validated.get(name))
         for name, value in found["metrics"].items()
+        if not name.startswith("auc_class[")  # by position: no name to show
     ]
     return {**found, "table": rows}
 

@@ -8,7 +8,11 @@ from fione.engine.model import TrainedModel
 from fione.engine.search import row_copies
 from fione.predict.batch import prediction_columns
 
-_BOTH_CLASSES = ("auc", "aucpr", "mcc", "f1", "precision", "recall", "lift")
+# they rank one class against another or average over the classes
+_NEED_TWO_CLASSES = frozenset(
+    "auc gini aucpr lift_top_group balanced_accuracy mean_per_class_error balanced_logloss "
+    "f1 macro_f1 precision recall mcc kappa qwk".split()
+)
 
 
 def labelled_scores(
@@ -53,7 +57,7 @@ def labelled_scores(
     values = {
         name: float(v)
         for name, v in found.items()
-        if np.isfinite(v) and not (one_class and name in _BOTH_CLASSES)
+        if np.isfinite(v) and not (one_class and name in _NEED_TWO_CLASSES)
     }
     if model.config.weight_column is not None and not weighted:
         other = list(values)

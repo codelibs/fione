@@ -1523,6 +1523,7 @@ def test_the_result_page_shows_the_scores_of_labelled_data(make_client):
     url = world.path("/projects/{p}/jobs/{predict_job}/result")
     assert 'id="scores"' not in world.client.get(url).text
     scores = {"rows": 1500, "rows_left_out": 3, "metrics": {"accuracy": 0.8125, "custom": 2.0}}
+    scores["metrics"]["auc_class[0]"] = 0.5
     with closing(connect(world.client)) as conn:
         job_id = world.ids[world.p]["predict_job"]
         row = conn.execute("SELECT result_json FROM jobs WHERE id = ?", (job_id,)).fetchone()
@@ -1535,7 +1536,7 @@ def test_the_result_page_shows_the_scores_of_labelled_data(make_client):
     page = world.client.get(url).text
     assert 'id="scores"' in page and "1,500" in page and "0.8125" in page and "custom" in page
     assert i18n.t("metric.accuracy", "en") in page and "0.7707" in page
-    assert i18n.t("result.scores.not_comparable", "en") not in page
+    assert i18n.t("result.scores.not_comparable", "en") not in page and "auc_class" not in page
 
     with closing(connect(world.client)) as conn:
         result["scores"]["not_comparable"] = ["accuracy"]
