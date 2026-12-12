@@ -231,8 +231,8 @@ def weighted_folds(folds: Folds, weight: np.ndarray) -> Folds:
         taken = np.repeat(valid, copies[valid])
         if not len(taken):
             raise ConfigError(
-                "the weight column is 0 on every row of a validation part: use fewer folds, or "
-                "leave the rows of weight 0 out of the data"
+                "the weights of a validation part are all 0 or too small to count: use fewer "
+                "folds, or leave the rows of weight 0 out of the data"
             )
         found.append((train, taken))
     return found

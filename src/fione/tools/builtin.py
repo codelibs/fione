@@ -645,7 +645,8 @@ def _event_value(key: str, value, etype: str, allow_samples: bool, depth: int, s
         items = (
             (clean_text(k), _event_value(k, v, etype, allow_samples, depth + 1, settings))
             for k, v in value.items()
-            if not settings or allow_samples or k in _SETTING_KEYS
+            # (the keys of the constraints are column names, which the settings show anyway)
+            if not settings or allow_samples or k in _SETTING_KEYS or key == "monotone_constraints"
         )
         return {k: v for k, v in items if v is not _DROP}
     if isinstance(value, list):
