@@ -633,6 +633,11 @@ class Prep:
         self._fit_linear(base, numbers)
         return self
 
+    @property
+    def input_kinds(self) -> list[tuple[str, str]]:
+        """Each input column the views read and how: numeric, datetime, category or frequency."""
+        return list(self._plan)
+
     def _date_parts(self, column: str) -> tuple[str, ...]:
         """The features of a date column, in order (a Prep fitted before the day and the week of the
         year were added has neither)."""

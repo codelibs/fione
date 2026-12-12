@@ -108,6 +108,19 @@ def _check_int(name: str, value, minimum: int, optional: bool = False) -> None:
 
 MAX_EXTRA_EMBEDDINGS = 3  # (TextEmbedding2 to TextEmbedding4)
 
+# The algorithms a run may be told to search or to leave out; each covers the families of its
+# name (LightGBM: LightGBM_Levels and LightGBM_Extra too), and Linear every linear and text one.
+ALGORITHMS = (
+    "Linear",
+    "LightGBM",
+    "XGBoost",
+    "CatBoost",
+    "RandomForest",
+    "ExtraTrees",
+    "DeepLearning",
+    "TextEmbedding",
+)
+
 
 @dataclass
 class TrainConfig:
@@ -141,6 +154,16 @@ class TrainConfig:
     keep_cv_models: bool = False
     keep_cv_fold_assignment: bool = False
     ignored_columns: list[str] = field(default_factory=list)
+    # The algorithms (``ALGORITHMS``) to search, or those to leave out; one of the two at most.
+    algorithms: list[str] | None = None
+    exclude_algorithms: list[str] = field(default_factory=list)
+    # A column of numbers of 0 or more that says how much each row counts, in training and in the
+    # scores (2: as two rows). It is not a feature.
+    weight_column: str | None = None
+    # ``{column: 1}``: the prediction never falls when the column rises; ``-1``: it never rises.
+    # For a column of numbers, a regression or two classes. Only boosting models that hold to it
+    # are searched, and no derived feature is added.
+    monotone_constraints: dict[str, int] = field(default_factory=dict)
     # Rows that share a value of this column are kept together in one fold, so the validation
     # rows never hold a group the training rows have seen. None: rows are split at random.
     cv_group_column: str | None = None
@@ -286,6 +309,7 @@ class TrainConfig:
             raise ConfigError(
                 "decision 'balanced' and balance_classes both correct for rare classes; use one"
             )
+        self._validate_options()
         ignored = self.ignored_columns
         if not isinstance(ignored, list) or not all(isinstance(c, str) for c in ignored):
             raise ConfigError("ignored_columns must be a list of column names")
@@ -377,6 +401,51 @@ class TrainConfig:
                 raise ConfigError(
                     f"{name} must be auto or one of {list(BASE_METRICS)} with a base_column"
                 )
+
+    def _validate_options(self) -> None:
+        """The algorithms, the row weights and the constraints."""
+        for name in ("algorithms", "exclude_algorithms"):
+            value = getattr(self, name)
+            if value is None and name == "algorithms":
+                continue
+            if (
+                not isinstance(value, list)
+                or not all(v in ALGORITHMS for v in value)
+                or (name == "algorithms" and not value)
+            ):
+                raise ConfigError(f"{name} must be a list of {list(ALGORITHMS)}, got {value!r}")
+        if self.algorithms and self.exclude_algorithms:
+            raise ConfigError("use algorithms or exclude_algorithms, not both")
+        weight = self.weight_column
+        if weight is not None:
+            if not isinstance(weight, str) or not weight:
+                raise ConfigError("weight_column must name a column or be empty")
+            if weight in (self.target, self.event_column, self.base_column):
+                raise ConfigError(
+                    "weight_column cannot be the target, the event column or the base column"
+                )
+        constraints = self.monotone_constraints
+        if not isinstance(constraints, dict) or not all(
+            isinstance(column, str) and _is_int(sign) and sign in (1, -1)
+            for column, sign in constraints.items()
+        ):
+            raise ConfigError(
+                f"monotone_constraints must map columns to 1 or -1, got {constraints!r}"
+            )
+        if constraints:
+            for role, column in (
+                ("the target", self.target),
+                ("the event column", self.event_column),
+                ("the base column", self.base_column),
+                ("the weight column", self.weight_column),
+            ):
+                if column in constraints:
+                    raise ConfigError(f"monotone_constraints cannot name {role}")
+            ignored = self.ignored_columns
+            if isinstance(ignored, list) and set(ignored) & set(constraints):
+                raise ConfigError("monotone_constraints cannot name an ignored column")
+            if self.quantile is not None:
+                raise ConfigError("monotone_constraints cannot be used with a quantile")
 
     @classmethod
     def from_dict(cls, data: dict) -> "TrainConfig":
