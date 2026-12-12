@@ -44,7 +44,7 @@
           {% for row in rows %}
           {% set r = row.record %}
           <tr>
-            <th scope="row" class="cell-name"><a href="/projects/{{ pid }}/models/{{ r.id }}">{{ r.name }}</a>{% if not r.trusted %} <span class="badge badge-warning">{{ t('model.untrusted_badge') }}</span>{% endif %}</th>
+            <th scope="row" class="cell-name"><a href="/projects/{{ pid }}/models/{{ r.id }}">{{ r.name }}</a>{% for name in r.aliases %} <span class="badge badge-info">{{ name }}</span>{% endfor %}{% if not r.trusted %} <span class="badge badge-warning">{{ t('model.untrusted_badge') }}</span>{% endif %}</th>
             <td>{{ stars(t, row.rating, "stars-sm") }}</td>
             <td>{{ t('task.' ~ r.task) if r.task in ("classification", "regression") else r.task }}</td>
             <td class="cell-value">{{ r.best_model }}</td>

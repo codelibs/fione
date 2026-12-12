@@ -214,6 +214,29 @@ class Client:
     def model(self, model_id: int) -> dict:
         return self._json("GET", f"/models/{model_id}")
 
+    def update_model(
+        self, model_id: int, *, name: str | None = None, description: str | None = None
+    ) -> dict:
+        """Rename or describe a model; an argument left out stays as it is."""
+        body = {"name": name, "description": description}
+        return self._json("PATCH", f"/models/{model_id}", json=body)
+
+    def model_aliases(self, project_id: str) -> list[dict]:
+        """The project's model names, such as ``production``, and the model each points at."""
+        return self._json("GET", f"/projects/{project_id}/model-aliases")
+
+    def set_model_alias(self, project_id: str, name: str, model_id: int) -> dict:
+        """Point ``name`` at a model; the one it left is kept as ``previous_model_id``."""
+        path = f"/projects/{project_id}/model-aliases/{name}"
+        return self._json("PUT", path, json={"model_id": model_id})
+
+    def revert_model_alias(self, project_id: str, name: str) -> dict:
+        """Point ``name`` back at the model it pointed at before."""
+        return self._json("POST", f"/projects/{project_id}/model-aliases/{name}/revert")
+
+    def delete_model_alias(self, project_id: str, name: str) -> None:
+        self._request("DELETE", f"/projects/{project_id}/model-aliases/{name}")
+
     def leaderboard(self, model_id: int) -> pd.DataFrame:
         """The models AutoML tried for this model, best first."""
         return pd.DataFrame(self.model(model_id).get("leaderboard") or [])

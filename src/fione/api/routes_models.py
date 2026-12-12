@@ -25,13 +25,13 @@ from fione.api.deps import (
 from fione.api.downloads import attachment, content_disposition, tmp_dir
 from fione.api.errors import ApiError, not_found, service_errors
 from fione.api.routes_jobs import EXPORT_KIND, export_key
-from fione.api.schemas import IdPath, model_out
+from fione.api.schemas import AliasIn, IdPath, ModelUpdateIn, alias_out, model_out
 from fione.auth.roles import ALL_SCOPES, User
 from fione.config import load_secret
 from fione.engine.artifact import UntrustedArtifactError
 from fione.jobs import store
 from fione.jobs.store import JobStatus
-from fione.models import service
+from fione.models import aliases, service
 from fione.models.bundle import BUNDLE_FILES, Bundle, BundleError, make_serving_bundle
 from fione.models.service import ModelRecord
 from fione.models.transfer import MAX_ARCHIVE_BYTES, export_model, import_model
@@ -40,6 +40,7 @@ from fione.projects.service import require_project
 router = APIRouter(tags=["models"])
 
 Reader = Annotated[ProjectContext, Depends(project_access("read"))]
+Writer = Annotated[ProjectContext, Depends(project_access("write"))]
 
 ZIP = "application/zip"
 CHUNK = 1 << 20
@@ -79,6 +80,49 @@ def get_model(model_id: IdPath, user: CurrentUser, conn: Conn) -> dict:
     """The model with its metrics, ``stop_reason`` (``degraded`` when training hit an error),
     config, leaderboard, trials and variable importance."""
     return model_out(_model(conn, user, model_id, "read"), detail=True)
+
+
+@router.patch("/models/{model_id}")
+def update_model(model_id: IdPath, body: ModelUpdateIn, user: CurrentUser, conn: Conn) -> dict:
+    """Rename or describe the model; a field left out stays as it is."""
+    _model(conn, user, model_id, "write")
+    with service_errors():
+        record = service.update_model(
+            conn, user, model_id, name=body.name, description=body.description
+        )
+    return model_out(record)
+
+
+@router.get("/projects/{project_id}/model-aliases")
+def list_aliases(ctx: Reader, conn: Conn) -> list[dict]:
+    """The project's model names, such as ``production``, and the model each points at."""
+    return [alias_out(a) for a in aliases.list_aliases(conn, ctx.project.id)]
+
+
+@router.put("/projects/{project_id}/model-aliases/{name}")
+def set_alias(name: str, body: AliasIn, ctx: Writer, conn: Conn) -> dict:
+    """Point the name at a model of the project; the model it left is kept to go back to."""
+    with service_errors():
+        return alias_out(aliases.set_alias(conn, ctx.user, ctx.project.id, name, body.model_id))
+
+
+@router.post("/projects/{project_id}/model-aliases/{name}/revert")
+def revert_alias(name: str, ctx: Writer, conn: Conn) -> dict:
+    """Point the name back at the model it pointed at before (409 when there is none)."""
+    try:
+        return alias_out(aliases.revert_alias(conn, ctx.user, ctx.project.id, name))
+    except aliases.AliasNotFound:
+        raise not_found("no model has this name") from None
+    except aliases.NoPreviousModel as e:
+        raise ApiError(409, "conflict", str(e)) from e
+
+
+@router.delete("/projects/{project_id}/model-aliases/{name}", status_code=204)
+def delete_alias(name: str, ctx: Writer, conn: Conn) -> None:
+    try:
+        aliases.delete_alias(conn, ctx.user, ctx.project.id, name)
+    except aliases.AliasNotFound:
+        raise not_found("no model has this name") from None
 
 
 @router.get("/models/{model_id}/export")

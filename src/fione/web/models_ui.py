@@ -40,7 +40,7 @@ from fione.engine.automl import MEDIAN_ORDER
 from fione.engine.config import ConfigError, TrainConfig
 from fione.jobs import store
 from fione.jobs.store import JobStatus
-from fione.models import explanations
+from fione.models import aliases, explanations
 from fione.models import service as models
 from fione.models.bundle import BundleError
 from fione.models.explanations import model_columns
@@ -1099,6 +1099,51 @@ def recompute_explanation(
 TABS = ("overview", "leaderboard", "importance", "explain", "history", "metrics")
 
 
+@router.post("/projects/{pid}/models/{mid}/alias")
+def name_model(request: Request, conn: Conn, pid: str, mid: str, form: Posted) -> Response:
+    ctx = action(request, conn, pid, _text(form, "csrf_token"))
+    record = model_in(conn, ctx, mid)
+    try:
+        aliases.set_alias(conn, ctx.auth.user, pid, _text(form, "alias").strip(), record.id)
+    except ValueError:
+        raise UiError(422, "names.error.alias") from None
+    return RedirectResponse(f"/projects/{pid}/models/{record.id}", 303)
+
+
+@router.post("/projects/{pid}/models/{mid}/details")
+def describe_model(request: Request, conn: Conn, pid: str, mid: str, form: Posted) -> Response:
+    ctx = action(request, conn, pid, _text(form, "csrf_token"))
+    record = model_in(conn, ctx, mid)
+    try:
+        models.update_model(
+            conn,
+            ctx.auth.user,
+            record.id,
+            name=_text(form, "name"),
+            description=_text(form, "description"),
+        )
+    except ValueError:
+        raise UiError(422, "names.error.details") from None
+    return RedirectResponse(f"/projects/{pid}/models/{record.id}", 303)
+
+
+@router.post("/projects/{pid}/model-aliases/{name}/{change}")
+def change_alias(
+    request: Request, conn: Conn, pid: str, name: str, change: str, form: Posted
+) -> Response:
+    """Take a name away from a model, or give it back to the one it left."""
+    ctx = action(request, conn, pid, _text(form, "csrf_token"))
+    record = model_in(conn, ctx, _text(form, "model"))
+    changes = {"revert": aliases.revert_alias, "delete": aliases.delete_alias}
+    if change not in changes:
+        raise UiError(404, "error.not_found")
+    try:
+        changes[change](conn, ctx.auth.user, pid, name)
+    except (aliases.AliasNotFound, aliases.NoPreviousModel):
+        raise UiError(409, "names.error.gone") from None
+    return RedirectResponse(f"/projects/{pid}/models/{record.id}", 303)
+
+
 @router.get("/projects/{pid}/models/{mid}")
 def model_page(request: Request, conn: Conn, pid: str, mid: str) -> Response:
     ctx = page(request, conn, pid)
@@ -1160,6 +1205,7 @@ def _model_view(
         ctx,
         record=record,
         tab=tab,
+        names=[a for a in aliases.list_aliases(conn, ctx.project.id) if a.model_id == record.id],
         rating=rating,
         sentence=_score_sentence(record, rating, baseline),
         elapsed=_clock(elapsed) if isinstance(elapsed, int | float) else None,
