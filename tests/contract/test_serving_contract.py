@@ -1149,7 +1149,7 @@ def bearer(key: str) -> dict:
 @pytest.mark.parametrize(
     "headers",
     [{}, bearer("wrong"), bearer(KEY + "x"), {"Authorization": KEY}, bearer(""),
-     {"Authorization": b"Bearer \xff\xfe"}],
+     {"Authorization": f"Basic {KEY}"}, {"Authorization": b"Bearer \xff\xfe"}],
 )  # fmt: skip
 def test_a_request_without_the_api_key_is_401(keyed, headers):
     for response in (

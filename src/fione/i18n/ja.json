@@ -388,7 +388,7 @@
   "summary.serving_run": "展開した場所で次を実行します:",
   "summary.copy": "コピー",
   "summary.copied": "コマンドをコピーしました。",
-  "summary.serving_key": "API キーを必須にするには、実行前に環境変数 FIONE_SERVING_API_KEY を設定します。呼び出し側は Authorization: Bearer <キー> を送ります。",
+  "summary.serving_key": "API キーを必須にするには、実行前に環境変数 FIONE_SERVING_API_KEY を export します。呼び出し側は Authorization: Bearer <キー> を送ります。",
   "summary.serving_unavailable": "このモデルのサービング用ファイルは利用できません。サービングイメージの設定を管理者に確認してもらってください。",
   "predict.title": "新しい予測",
   "predict.lead": "データをアップロードすると、「{name}」が各行の {target} を予測します。",

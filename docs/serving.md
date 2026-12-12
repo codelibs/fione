@@ -67,8 +67,8 @@ export FIONE_SERVING_API_KEY="$(openssl rand -hex 32)"
 docker run --rm -p 8081:8080 -e FIONE_SERVING_API_KEY -v "$PWD/model:/model:ro" ghcr.io/codelibs/fione-serving:dev
 ```
 
-`-e FIONE_SERVING_API_KEY` passes the variable of your shell to the container; if it is not
-set, the API asks for no key. With Compose, set it in the shell or in `docker/.env`.
+`-e FIONE_SERVING_API_KEY` passes the variable of your shell to the container, so `export` it;
+if it is not set, the API asks for no key. With Compose, set it in the shell or in `docker/.env`.
 
 `POST /invocations` and `GET /model` then answer only requests with the header
 `Authorization: Bearer <key>`; others get status 401. `GET /ping` and `GET /` need no key, so

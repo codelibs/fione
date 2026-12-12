@@ -388,7 +388,7 @@
   "summary.serving_run": "Then run this where you unzipped it:",
   "summary.copy": "Copy",
   "summary.copied": "Copied the command.",
-  "summary.serving_key": "To require an API key, set the environment variable FIONE_SERVING_API_KEY before you run this. Callers then send it as Authorization: Bearer <key>.",
+  "summary.serving_key": "To require an API key, export the environment variable FIONE_SERVING_API_KEY before you run this. Callers then send it as Authorization: Bearer <key>.",
   "summary.serving_unavailable": "The serving bundle is not available for this model. Ask an administrator to check the serving image settings.",
   "predict.title": "New prediction",
   "predict.lead": "Upload data and “{name}” will predict {target} for every row.",
