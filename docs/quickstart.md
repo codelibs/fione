@@ -117,21 +117,22 @@ Then, in the directory where you downloaded the bundle:
 
 ```sh
 unzip fione-serving-*.zip
-docker run --rm -p 8081:8080 -v "$PWD/model:/model:ro" ghcr.io/codelibs/fione-serving:dev
+docker run --rm -p 8081:8080 -e FIONE_SERVING_API_KEY -v "$PWD/model:/model:ro" ghcr.io/codelibs/fione-serving:dev
 ```
 
 In another terminal:
 
 ```sh
-curl -s -X POST localhost:8081/invocations -H 'Content-Type: application/json' -d '{"instances":[{"sepal length (cm)":5.1,"sepal width (cm)":3.5,"petal length (cm)":1.4,"petal width (cm)":0.2}]}'
+curl -s -X POST localhost:8081/invocations -H "Authorization: Bearer $FIONE_SERVING_API_KEY" -H 'Content-Type: application/json' -d '{"instances":[{"sepal length (cm)":5.1,"sepal width (cm)":3.5,"petal length (cm)":1.4,"petal width (cm)":0.2}]}'
 ```
 
 ```json
 {"predictions":[{"label":"setosa","index":0,"class_probabilities":[0.9934803442259019,0.003455065889847104,0.0030645898842508773]}]}
 ```
 
-Press Ctrl+C to stop it. The prediction API has no authentication, and `-p 8081:8080` opens it on
-every network interface of this machine; to keep it on this machine only, use
+Press Ctrl+C to stop it. The prediction API asks for no key unless you `export FIONE_SERVING_API_KEY`
+before the `docker run` (see [API key](serving.md#api-key)), and `-p 8081:8080` opens it on every
+network interface of this machine; to keep it on this machine only, use
 `-p 127.0.0.1:8081:8080`. See [Fione Serving](serving.md) for the API.
 
 ## Beyond the wizard

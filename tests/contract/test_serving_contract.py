@@ -994,7 +994,7 @@ def test_the_run_command_names_the_image_tag_and_the_mount(jp_model, stored, tmp
     settings = Settings(data_dir=tmp_path, serving_image="registry.example/fione-serving")
     bundle = make_serving_bundle(storage, record_for(), settings)
     assert bundle.run_command == (
-        'docker run --rm -p 8081:8080 -v "$PWD/model:/model:ro" '
+        'docker run --rm -p 8081:8080 -e FIONE_SERVING_API_KEY -v "$PWD/model:/model:ro" '
         f"registry.example/fione-serving:{TAG}"
     )
     assert Settings(data_dir=tmp_path).serving_image == "ghcr.io/codelibs/fione-serving"
@@ -1009,6 +1009,7 @@ def test_the_example_curl_is_valid_json_with_the_feature_names(jp_model, stored,
     assert payload == {"instances": [{name: "?" for name in jp_model.columns}]}
     assert "幅" in payload["instances"][0]
     assert "Content-Type: application/json" in words
+    assert "Authorization: Bearer $FIONE_SERVING_API_KEY" in words
 
 
 def test_the_example_curl_is_compact_json(jp_model, stored, tmp_path):
@@ -1082,8 +1083,8 @@ def test_a_valid_image_tag_gives_exactly_the_expected_argv(jp_model, stored, tmp
     stored_with_tag(storage, tag)
     bundle = bundle_of(storage, tmp_path)
     assert shlex.split(bundle.run_command) == [
-        "docker", "run", "--rm", "-p", "8081:8080", "-v", "$PWD/model:/model:ro",
-        f"ghcr.io/codelibs/fione-serving:{tag}",
+        "docker", "run", "--rm", "-p", "8081:8080", "-e", "FIONE_SERVING_API_KEY",
+        "-v", "$PWD/model:/model:ro", f"ghcr.io/codelibs/fione-serving:{tag}",
     ]  # fmt: skip
 
 
@@ -1128,3 +1129,71 @@ def test_a_missing_artifact_is_model_not_found(jp_model, stored, tmp_path):
     with pytest.raises(ModelNotFound):
         b"".join(bundle.open())
     assert [p.name for p in tmp_path.glob("fione-serving-*")] == []
+
+
+# --- API key -----------------------------------------------------------------
+
+KEY = "test-serving-key"
+
+
+@pytest.fixture
+def keyed(iris_model, stored, monkeypatch):
+    monkeypatch.setenv("FIONE_SERVING_API_KEY", KEY)
+    return client_for(stored(iris_model)[1])
+
+
+def bearer(key: str) -> dict:
+    return {"Authorization": f"Bearer {key}"}
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [{}, bearer("wrong"), bearer(KEY + "x"), {"Authorization": KEY}, bearer(""),
+     {"Authorization": f"Basic {KEY}"}, {"Authorization": b"Bearer \xff\xfe"}],
+)  # fmt: skip
+def test_a_request_without_the_api_key_is_401(keyed, headers):
+    for response in (
+        keyed.post("/invocations", json={"instances": [SETOSA]}, headers=headers),
+        keyed.get("/model", headers=headers),
+    ):
+        assert response.status_code == 401
+        assert response.headers["www-authenticate"] == "Bearer"
+        assert KEY not in response.text and "names" not in response.text
+
+
+@pytest.mark.parametrize("scheme", ["Bearer", "bearer"])
+def test_the_api_key_opens_the_model(keyed, scheme):
+    headers = {"Authorization": f"{scheme} {KEY}"}
+    response = keyed.post("/invocations", json={"instances": [SETOSA]}, headers=headers)
+    assert response.status_code == 200
+    assert response.json()["predictions"][0]["label"] == "setosa"
+    assert keyed.get("/model", headers=headers).status_code == 200
+
+
+def test_the_health_check_needs_no_api_key(keyed):
+    assert keyed.get("/ping").status_code == 200
+    assert keyed.get("/").status_code == 200
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_without_an_api_key_requests_need_none_and_startup_says_so(
+    iris_model, stored, monkeypatch, caplog, value
+):
+    if value is None:
+        monkeypatch.delenv("FIONE_SERVING_API_KEY", raising=False)
+    else:
+        monkeypatch.setenv("FIONE_SERVING_API_KEY", value)
+    client = client_for(stored(iris_model)[1])
+    assert client.get("/model").status_code == 200
+    assert client.get("/model", headers=bearer("anything")).status_code == 200
+    assert "FIONE_SERVING_API_KEY is not set" in caplog.text
+
+
+@pytest.mark.parametrize("value", [" padded ", "line\n", "鍵", "   "])
+def test_an_api_key_that_no_header_can_carry_stops_the_start(
+    iris_model, stored, monkeypatch, value
+):
+    monkeypatch.setenv("FIONE_SERVING_API_KEY", value)
+    with pytest.raises(ValueError, match="FIONE_SERVING_API_KEY") as e:
+        client_for(stored(iris_model)[1])
+    assert value.strip() == "" or value.strip() not in str(e.value)
