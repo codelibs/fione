@@ -832,8 +832,9 @@ With number and text columns, the built-in uplift modules do it in one job:
   column saying who got the action (`treatment`: 1 and 0). It learns one model from the rows with
   the action and one from the others, and gives each row `uplift`, `outcome_if_treated` and
   `outcome_if_not`. A training row is scored by models that did not learn from it. `columns` are
-  the inputs (all the others when empty): leave out identifiers and every column recorded after
-  the action. Inputs are numbers, or text with at most 1,000 values. Each group needs 20 rows or
+  the inputs (when empty, all the others that can be read; the job names those left out): leave
+  out identifiers and every column recorded after the action. Inputs are numbers, or text with at
+  most 1,000 values. Each group needs 20 rows or
   more. To measure the ranking afterwards, keep the
   `treatment` and `target` columns in the result with `output_columns`.
 - **Uplift (predict)** (`uplift_predict`) scores other rows with those models.

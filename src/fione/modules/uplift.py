@@ -60,6 +60,14 @@ def _is_text(values: pd.Series) -> bool:
     return kind.is_string_dtype(values) or isinstance(values.dtype, pd.CategoricalDtype)
 
 
+def _readable(values: pd.Series) -> bool:
+    """Whether the models can read a column no one named: numbers, or text of few enough
+    values."""
+    if pd.api.types.is_numeric_dtype(values) or pd.api.types.is_bool_dtype(values):
+        return True
+    return _is_text(values) and values.nunique() <= MAX_CATEGORIES
+
+
 def _matrix(df: pd.DataFrame, columns: list[str], categories: dict) -> np.ndarray:
     """The inputs as floats: a text column as the position of its value in ``categories``, and a
     gap or a value not learned as NaN."""
@@ -210,7 +218,16 @@ def uplift_train(df, params, ctx):
     if len(np.unique(y)) < 2:
         raise ModuleError(f"column '{target}' has one value only")
     binary = bool(np.isin(y, (0, 1)).all())
-    columns = params["columns"] or [str(c) for c in df.columns if c not in (target, treatment)]
+    columns, notes = params["columns"], ()
+    if not columns:  # (a named column that cannot be read is refused instead)
+        others = [str(c) for c in df.columns if c not in (target, treatment)]
+        columns = [c for c in others if _readable(df[c])]
+        if left_out := [c for c in others if c not in columns]:
+            message = (
+                f"left out {', '.join(left_out)}: only numbers and text of at most "
+                f"{MAX_CATEGORIES:,} values are read"
+            )
+            notes = ({"message": message, "kind": "columns_left_out", "columns": left_out},)
     pick_columns(df, columns)
     if {target, treatment} & set(columns):
         raise ModuleError("the target and the treatment cannot be inputs")
@@ -246,7 +263,7 @@ def uplift_train(df, params, ctx):
         model = _fit(x[group], y[group], categorical, binary, params["seed"])
         state[key] = _trees(model)
     result = _result(df, scored[True], scored[False], params["output_columns"])
-    return ModuleOutput(result, state)
+    return ModuleOutput(result, state, notes)
 
 
 def _stored(state: dict) -> tuple[list[str], dict, bool, list[list[dict]]]:
