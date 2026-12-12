@@ -6,9 +6,18 @@ from contextlib import closing
 
 import pytest
 
-from api_helpers import PW, add_user, connect, iris_csv, login, make_settings
+from api_helpers import (
+    PW,
+    add_user,
+    connect,
+    connected_client,
+    iris_csv,
+    login,
+    make_settings,
+)
 from fione.api.app import create_app
 from fione.assistant import store as assistant_store
+from fione.auth import oauth
 from fione.auth import service as auth_service
 from fione.auth.roles import Role
 from fione.jobs import store as jobs_store
@@ -238,6 +247,7 @@ ACCOUNT_ROUTES = {
     ("POST", "/account/password"): (401, 303, 303, 303),
     ("POST", "/account/tokens"): (401, 303, 303, 303),
     ("POST", "/account/tokens/{tid}/revoke"): (401, 303, 303, 303),
+    ("POST", "/account/clients/{gid}/revoke"): (401, 303, 303, 303),
 }
 ADMIN_ROUTES = {
     ("GET", "/admin/users"): (303, 403, 403, 200),
@@ -328,7 +338,11 @@ def global_request(world, method, template, csrf, username):
     with closing(connect(client)) as conn:
         ids = dict(conn.execute("SELECT username, id FROM users").fetchall())
         token, _ = auth_service.create_token(conn, ids[username or "st"], "mine")
+        owner = auth_service.get_user(conn, ids[username or "st"])
+        connected_client(conn, owner, "http://localhost")
+        (grant,) = oauth.list_grants(conn, owner.id)
     path = template.replace("{uid}", str(ids["st"])).replace("{tid}", str(token.id))
+    path = path.replace("{gid}", str(grant.id))
     if method == "GET":
         return client.get(path, follow_redirects=False)
     form = next((f for suffix, f in GLOBAL_FORMS.items() if path.endswith(suffix)), {})

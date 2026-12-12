@@ -1,4 +1,5 @@
-"""The account page: who one is, one's password and one's API tokens, with the API's rules.
+"""The account page: who one is, one's password, one's API tokens and the MCP clients one
+has connected (``fione.auth.oauth``), with the API's rules.
 
 The password change goes through the API's own path (``change_own_password``: the login
 throttle, the same policy) and re-issues the session cookie, since every session is bound to
@@ -12,6 +13,7 @@ import threading
 import time
 from collections import OrderedDict
 from datetime import UTC, date, datetime
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
@@ -20,9 +22,11 @@ from fione.api.deps import Auth, Conn, request_host
 from fione.api.errors import ApiError
 from fione.api.routes_auth import change_own_password, start_session
 from fione.api.schemas import MAX_PASSWORD_LENGTH
+from fione.auth import oauth
 from fione.auth import service as auth_service
 from fione.auth.passwords import MIN_PASSWORD_LENGTH
 from fione.auth.roles import Role, Scope
+from fione.switches import mcp_switches
 from fione.web.access import SmallForm, field, form_auth, parse_id, signed_in
 from fione.web.views import UiError, render
 
@@ -33,7 +37,7 @@ MAX_TOKEN_NAME = 100  # as the API's token name
 HANDOFF_SECS = 120  # how long a new token's secret waits for its one page view
 HANDOFF_SIZE = 1024
 HANDOFF_PER_USER = 8  # one user's sessions cannot push out other users' secrets
-DONE = ("password", "revoked")  # ?done=: the confirmation shown after a change
+DONE = ("password", "revoked", "disconnected")  # ?done=: the confirmation shown after a change
 
 
 class SecretHandoff:
@@ -100,6 +104,12 @@ def _view(
         conn, auth.user.id, limit=TOKENS_PER_PAGE, offset=(number - 1) * TOKENS_PER_PAGE
     )
     done = request.query_params.get("done")
+    grants = oauth.list_grants(conn, auth.user.id)
+    clients = [{"grant": g, "host": urlsplit(g.redirect_uri).netloc} for g in grants]
+    settings = request.app.state.settings
+    issuer = oauth.issuer(settings.public_url)
+    if issuer and not mcp_switches(conn, settings).enabled:
+        issuer = None
     response = render(
         request,
         "account.html",
@@ -109,6 +119,9 @@ def _view(
         roles=[r.value for r in Role],
         tokens=tokens,
         total=total,
+        clients=clients,
+        # the address MCP clients connect to, where they can sign in without a token
+        mcp_url=oauth.resource(issuer) if issuer else None,
         page_number=number,
         pages=pages,
         created=created,
@@ -222,3 +235,12 @@ def revoke_token(request: Request, conn: Conn, tid: str, form: SmallForm) -> Res
         raise UiError(404, "error.not_found")
     auth_service.revoke_token(conn, record.id)
     return RedirectResponse("/account?done=revoked", 303)
+
+
+@router.post("/account/clients/{gid}/revoke")
+def revoke_client(request: Request, conn: Conn, gid: str, form: SmallForm) -> Response:
+    """Disconnect one of one's own clients: its tokens stop working at once."""
+    auth = form_auth(request, conn, form)
+    if not oauth.revoke_grant(conn, auth.user.id, parse_id(gid)):
+        raise UiError(404, "error.not_found")
+    return RedirectResponse("/account?done=disconnected", 303)

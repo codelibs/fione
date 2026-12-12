@@ -488,6 +488,7 @@ def install(app: FastAPI) -> None:
         easyml,
         models_ui,
         modules_ui,
+        oauth_ui,
         sharing_ui,
     )
 
@@ -501,6 +502,7 @@ def install(app: FastAPI) -> None:
     app.include_router(admin_ui.router)
     app.include_router(sharing_ui.router)
     app.include_router(assistant_ui.router)
+    app.include_router(oauth_ui.router)
     app.add_exception_handler(UiError, _ui_error)
     api_http_error = app.exception_handlers[StarletteHTTPException]
 

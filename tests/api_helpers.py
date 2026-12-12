@@ -1,5 +1,7 @@
 """Helpers shared by the API tests (fixtures are in conftest.py)."""
 
+import base64
+import hashlib
 import time
 import uuid
 from functools import cache
@@ -7,8 +9,9 @@ from functools import cache
 from sklearn.datasets import load_iris
 
 from fione import db
+from fione.auth import oauth
 from fione.auth import service as auth
-from fione.auth.roles import Role
+from fione.auth.roles import ALL_SCOPES, Role
 from fione.config import Settings
 from fione.engine.artifact import save_model
 from fione.engine.automl import AutoML
@@ -70,6 +73,27 @@ def bearer(client, user_id, name="test") -> dict:
         return {"Authorization": f"Bearer {auth.issue_token(conn, user_id, name)}"}
     finally:
         conn.close()
+
+
+def connected_client(conn, user, issuer, scopes=ALL_SCOPES, name="client") -> dict:
+    """The token response of an MCP client that registered and that ``user`` approved."""
+    uri = "http://127.0.0.1:9999/callback"
+    client = oauth.register_client(conn, {"redirect_uris": [uri], "client_name": name})
+    verifier = "v" * 43
+    digest = hashlib.sha256(verifier.encode()).digest()
+    code = oauth.create_code(
+        conn,
+        client,
+        user,
+        issuer_url=issuer,
+        redirect_uri=uri,
+        code_challenge=base64.urlsafe_b64encode(digest).rstrip(b"=").decode(),
+        scopes=scopes,
+    )
+    tokens = oauth.exchange_code(
+        conn, code=code, client_id=client.id, redirect_uri=uri, code_verifier=verifier
+    )
+    return {**tokens, "client_id": client.id}
 
 
 def upload(client, project_id, data=CSV, *, name="train", type="train", filename="d.csv", **kw):
