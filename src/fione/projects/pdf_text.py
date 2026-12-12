@@ -7,7 +7,8 @@ one line of JSON for each: ``{"status": "ok", "text": ...}``, or a status saying
 read (``too_large`` for one over its limit, ``over`` when the text of all of them passes theirs,
 which ends the run). A crafted PDF can loop or take much memory, which here ends one file, or this
 process, and not the server. It
-imports only the standard library and pypdf, as it runs where ``fione`` cannot be imported.
+imports only the standard library and pypdf (which uses cryptography for AES), as it runs where
+``fione`` cannot be imported.
 """
 
 import json
