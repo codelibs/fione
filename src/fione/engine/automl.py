@@ -2077,6 +2077,7 @@ class AutoML:
         if (
             original is np.expm1
             and c.quantile is None
+            and not c.additive  # a factor on exp(sum) - 1 leaves no scale the inputs add up on
             # only when asked for by name: "auto" is what the proposal leaves with its log1p,
             # chosen for the relative and absolute errors that a factor makes larger
             and c.sort_metric != "auto"

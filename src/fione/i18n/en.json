@@ -643,7 +643,7 @@
   "train.weight.none": "None (every row counts equally)",
   "train.error.weight_column": "Choose a column of the data other than the target.",
   "train.f.additive": "Each input on its own (additive model)",
-  "train.h.additive": "The model is a sum of one curve per input, so the effect of each can be read by itself on the Explain tab. Only LightGBM is searched and no derived feature is added, so the score can be lower.",
+  "train.h.additive": "The model is a sum of one curve per input (for classes in log-odds), so no input changes how another one acts on it. Only LightGBM is searched and no derived feature is added, so the score can be lower.",
   "train.f.monotone_constraints": "Monotone constraints",
   "train.f.monotone": "Monotone constraints",
   "train.f.monotone_up": "Prediction never falls as these rise",

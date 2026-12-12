@@ -53,6 +53,16 @@ def test_classes_are_additive_in_log_odds():
     assert np.ptp(found - found[0], axis=1).max() < 1e-6
 
 
+def test_a_log_target_stays_additive_under_a_squared_error():
+    df = rows()
+    noise = np.random.default_rng(1).normal(0, 0.8, len(df))
+    df["y"] = 20 * np.exp(df["a"] + df["b"] + noise) + 10  # no prediction is held at 0
+    model = fit(df, target_transform="log1p", sort_metric="rmse")
+
+    found = curves(lambda frame: np.log1p(model.predict(frame).to_numpy()), df)
+    assert np.ptp(found - found[0], axis=1).max() < 1e-6
+
+
 @pytest.mark.parametrize(
     "settings",
     [{"algorithms": ["XGBoost"]}, {"exclude_algorithms": ["LightGBM"]}, {"additive": "yes"}],

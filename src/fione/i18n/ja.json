@@ -643,7 +643,7 @@
   "train.weight.none": "なし(すべての行を同じに数える)",
   "train.error.weight_column": "予測する列以外のデータの列を選んでください。",
   "train.f.additive": "入力ごとに独立して効くモデル（加法モデル）",
-  "train.h.additive": "モデルは入力ごとの曲線の足し合わせになるので、各入力の効き方を説明タブで単独で読み取れます。探索は LightGBM だけで、派生した列は追加しないため、スコアは下がることがあります。",
+  "train.h.additive": "モデルは入力ごとの曲線の足し合わせになり（分類では対数オッズの上で）、ある入力の効き方がほかの入力で変わることはありません。探索は LightGBM だけで、派生した列は追加しないため、スコアは下がることがあります。",
   "train.f.monotone_constraints": "単調制約",
   "train.f.monotone": "単調制約",
   "train.f.monotone_up": "増えても予測が下がらない列",

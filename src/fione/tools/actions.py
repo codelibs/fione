@@ -158,7 +158,7 @@ for _tool in (
         "`exclude_algorithms` (names among " + ", ".join(ALGORITHMS) + "), `weight_column` "
         "(how much each row counts) and `monotone_constraints` ({column: 1 or -1}: the "
         "prediction never falls, or never rises, with the column; regression or two classes). "
-        "`additive`: true makes each input act on its own, so that its effect can be read. "
+        "`additive`: true lets no two inputs meet in the model, a sum of one curve per input. "
         "`extra_dataset_ids` lists other train datasets "
         "of the project (with the target and the same columns) whose rows are only learned "
         "from, never validated.",
