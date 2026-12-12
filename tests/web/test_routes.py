@@ -193,6 +193,7 @@ ADMIN_PAGE = (303, 403, 403, 403, 403, 200)
 ADMIN_POST = (401, 403, 403, 403, 403, 303)
 MODEL_ROUTES = {
     ("GET", P + "/models"): READ,
+    ("GET", P + "/models/compare"): READ,
     ("POST", P + "/models/export"): (401, 303, 303, 303, 404, 303),  # readers may export
     ("GET", P + "/models/import"): ADMIN_PAGE,
     ("POST", P + "/models/import"): ADMIN_POST,
@@ -204,6 +205,7 @@ MODEL_ROUTES = {
 }
 MODEL_PATHS = {
     "/projects/{pid}/models": P + "/models",
+    "/projects/{pid}/models/compare": P + "/models/compare",
     "/projects/{pid}/models/export": P + "/models/export",
     "/projects/{pid}/models/import": P + "/models/import",
     "/projects/{pid}/models/{mid}": P + "/models/{model}",
