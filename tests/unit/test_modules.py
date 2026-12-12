@@ -1156,6 +1156,54 @@ def low_rank(n=40, seed=0):
     return pd.DataFrame(w @ h, columns=list("abcdef"))
 
 
+def test_an_isolation_forest_too_large_to_keep_is_refused():
+    df = pd.DataFrame(np.random.default_rng(0).uniform(size=(20_000, 2)), columns=["a", "b"])
+    with pytest.raises(ModuleError, match="lower n_estimators or sample_size"):
+        run_op("isolation_train", df, {"n_estimators": 500, "sample_size": 10_000})
+
+
+def test_isolation_forest_scores_are_those_of_the_library():
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame(rng.normal(size=(600, 3)), columns=["a", "b", "c"])
+    df.loc[0, ["a", "b"]] = [9.0, -9.0]
+    df["name"] = "x"
+    params = {"n_estimators": 30, "sample_size": 128, "seed": 7, "output_columns": ["a"]}
+    out, state = run_op("isolation_train", df, params)
+    assert list(out.columns) == ["anomaly_score", "a"]
+    matrix = df[["a", "b", "c"]].to_numpy()
+    library = IsolationForest(n_estimators=30, max_samples=128, random_state=7).fit(matrix)
+    np.testing.assert_allclose(out["anomaly_score"], -library.score_samples(matrix), rtol=1e-9)
+    assert out["anomaly_score"].idxmax() == 0 and out["anomaly_score"][0] > 0.7
+
+    state = json.loads(json.dumps(state))
+    other = pd.DataFrame({"a": [0.0, 20.0, None], "b": [0.0, 20.0, 0.0], "c": [0.0, 20.0, 0.0]})
+    scores, _ = run_op("isolation_predict", other, {"module_model_id": 1}, state=state)
+    assert scores["anomaly_score"][1] > scores["anomaly_score"][0]
+    state["trees"][0]["left"][0] = 0  # a walk that would never end
+    with pytest.raises(ModuleError, match="damaged"):
+        run_op("isolation_predict", other, {"module_model_id": 1}, state=state)
+
+
+def test_a_stored_forest_beyond_the_limits_of_a_fit_is_refused():
+    df = pd.DataFrame({"a": [1.0, 2.0, 3.0]})
+    _, state = run_op("isolation_train", df, {"n_estimators": 1})
+
+    def refused(**changed):
+        with pytest.raises(ModuleError, match="damaged"):
+            run_op("isolation_predict", df, {"module_model_id": 1}, state=state | changed)
+
+    def chain(n):
+        down = [i + 1 for i in range(n - 1)] + [-1]
+        tree = {"feature": [0] * n, "threshold": [9.0] * n, "size": [1] * n}
+        return tree | {"left": down, "right": down}
+
+    refused(trees=[chain(40)])  # deeper than any fit
+    refused(trees=state["trees"] * 501)
+    refused(trees=[chain(3) | {"left": [[-1]] * 3}])  # would broadcast
+    refused(trees=[chain(3) | {"threshold": [10**400] * 3}])
+    refused(sample_size=10**400)
+
+
 @pytest.mark.parametrize("method", ["svd", "nmf"])
 def test_lowrank_projection_is_rebuilt_from_the_json_state(method):
     df = low_rank()
@@ -3582,51 +3630,3 @@ def test_group_leaves_the_counts_out_with_a_note_when_they_would_pass_the_cell_c
     out, notes = _group_with_notes(readings, {"key": "id", "stats": "mean,min,max,sum,counts"})
     assert "kind_a" not in out.columns and "kind_nunique" in out.columns
     assert [n["kind"] for n in notes] == ["join_counts_left_out"]
-
-
-def test_an_isolation_forest_too_large_to_keep_is_refused():
-    df = pd.DataFrame(np.random.default_rng(0).uniform(size=(20_000, 2)), columns=["a", "b"])
-    with pytest.raises(ModuleError, match="lower n_estimators or sample_size"):
-        run_op("isolation_train", df, {"n_estimators": 500, "sample_size": 10_000})
-
-
-def test_isolation_forest_scores_are_those_of_the_library():
-    rng = np.random.default_rng(0)
-    df = pd.DataFrame(rng.normal(size=(600, 3)), columns=["a", "b", "c"])
-    df.loc[0, ["a", "b"]] = [9.0, -9.0]
-    df["name"] = "x"
-    params = {"n_estimators": 30, "sample_size": 128, "seed": 7, "output_columns": ["a"]}
-    out, state = run_op("isolation_train", df, params)
-    assert list(out.columns) == ["anomaly_score", "a"]
-    matrix = df[["a", "b", "c"]].to_numpy()
-    library = IsolationForest(n_estimators=30, max_samples=128, random_state=7).fit(matrix)
-    np.testing.assert_allclose(out["anomaly_score"], -library.score_samples(matrix), rtol=1e-9)
-    assert out["anomaly_score"].idxmax() == 0 and out["anomaly_score"][0] > 0.7
-
-    state = json.loads(json.dumps(state))
-    other = pd.DataFrame({"a": [0.0, 20.0, None], "b": [0.0, 20.0, 0.0], "c": [0.0, 20.0, 0.0]})
-    scores, _ = run_op("isolation_predict", other, {"module_model_id": 1}, state=state)
-    assert scores["anomaly_score"][1] > scores["anomaly_score"][0]
-    state["trees"][0]["left"][0] = 0  # a walk that would never end
-    with pytest.raises(ModuleError, match="damaged"):
-        run_op("isolation_predict", other, {"module_model_id": 1}, state=state)
-
-
-def test_a_stored_forest_beyond_the_limits_of_a_fit_is_refused():
-    df = pd.DataFrame({"a": [1.0, 2.0, 3.0]})
-    _, state = run_op("isolation_train", df, {"n_estimators": 1})
-
-    def refused(**changed):
-        with pytest.raises(ModuleError, match="damaged"):
-            run_op("isolation_predict", df, {"module_model_id": 1}, state=state | changed)
-
-    def chain(n):
-        down = [i + 1 for i in range(n - 1)] + [-1]
-        tree = {"feature": [0] * n, "threshold": [9.0] * n, "size": [1] * n}
-        return tree | {"left": down, "right": down}
-
-    refused(trees=[chain(40)])  # deeper than any fit
-    refused(trees=state["trees"] * 501)
-    refused(trees=[chain(3) | {"left": [[-1]] * 3}])  # would broadcast
-    refused(trees=[chain(3) | {"threshold": [10**400] * 3}])
-    refused(sample_size=10**400)
