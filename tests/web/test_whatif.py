@@ -1,7 +1,11 @@
 from contextlib import closing
 
+import numpy as np
+import pytest
+
 from api_helpers import connect
 from fione import i18n
+from fione.web.whatif import _typed
 from web_helpers import make_world
 
 
@@ -81,3 +85,23 @@ def test_a_model_whose_training_data_is_gone_has_an_empty_form(make_client):
 def test_the_summary_links_to_the_page(make_client):
     world, _, url = opened(make_client)
     assert url in world.client.get(world.path("/projects/{p}/models/{model}/summary")).text
+
+
+@pytest.mark.parametrize(
+    ("text", "original", "numeric", "value"),
+    [
+        ("first linesecond", "first line\r\nsecond", False, "first line\r\nsecond"),
+        ("false", np.True_, False, False),
+        ("TRUE", np.False_, False, True),
+        ("2.5", 1.0, True, 2.5),
+        ("", "a", False, None),
+    ],
+)
+def test_what_a_field_stands_for(text, original, numeric, value):
+    assert _typed(text, original, numeric) == value
+
+
+@pytest.mark.parametrize("text", ["inf", "nan", "1e400", "wide"])
+def test_a_number_field_takes_finite_numbers_only(text):
+    with pytest.raises(ValueError):
+        _typed(text, 1.0, True)

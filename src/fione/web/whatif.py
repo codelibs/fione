@@ -24,6 +24,14 @@ PATH = "/projects/{pid}/models/{mid}/what-if"
 PREFIX = "c."  # a column's field, apart from the form's own (a column may have any name)
 MAX_COLUMNS = 200  # a form with more fields is not one to type into
 MAX_CLASSES = 10  # probabilities shown, the largest first
+_REFUSALS = {  # the explanations' refusals in this page's words
+    "explain.failed": "whatif.failed",
+    "explain.busy": "whatif.busy",
+    "explain.too_large": "whatif.unavailable",
+    "explain.untrusted": "whatif.unavailable",
+    "explain.model_gone": "whatif.unavailable",
+    "explain.broken": "whatif.unavailable",
+}
 
 
 def _missing(value) -> bool:
@@ -36,15 +44,20 @@ def _shown(value) -> str:
 
 def _typed(text: str, original, numeric: bool):
     """The value a field stands for; the row's own value while the field still shows it."""
-    if text == _shown(original) and original is not None:
+    # a browser drops line breaks from the value of a text field
+    shown = _shown(original).replace("\r", "").replace("\n", "")
+    if original is not None and text.replace("\r", "").replace("\n", "") == shown:
         return original
     if numeric:
         if not text.strip():
             return math.nan
-        return float(text)
+        number = float(text)
+        if not math.isfinite(number):  # the model would read it as a gap without a word
+            raise ValueError
+        return number
     if not text:
         return None
-    if isinstance(original, bool) and text.strip().lower() in ("true", "false"):
+    if pd.api.types.is_bool(original) and text.strip().lower() in ("true", "false"):
         return text.strip().lower() == "true"
     return text
 
@@ -108,8 +121,7 @@ def _view(request: Request, conn, ctx: Ctx, record: ModelRecord, number: int, po
                     else:
                         view["after"] = _predicted(model, row)
     except Refused as e:
-        key = "whatif.failed" if e.key == "explain.failed" else e.key
-        error, status = (key, e.detail), 422
+        error, status = (_REFUSALS.get(e.key, e.key), e.detail), 422
     return render(request, "whatif.html", ctx.auth, status=status, ctx=ctx, error=error, **view)
 
 
