@@ -449,7 +449,7 @@ def test_a_column_learned_as_thousands_separated_text_but_read_as_numbers_is_ref
     with pytest.raises(PredictInputError) as e:
         batch_predict(model, numbers)
     assert str(e.value) == (
-        "column 'color' was learned as text with thousands separators (such as '1,200'), but "
+        "column 'color' was learned as text with thousands separators, but "
         "the file now reads it as numbers: train the model again on the current upload"
     )
 
@@ -462,7 +462,7 @@ def test_a_column_learned_as_text_with_blanks_around_numbers_but_read_as_numbers
     with pytest.raises(PredictInputError) as e:
         batch_predict(model, numbers)
     assert str(e.value) == (
-        "column 'color' was learned as text with blanks around its numbers (such as ' 12'), but "
+        "column 'color' was learned as text with blanks around its numbers, but "
         "the file now reads it as numbers: train the model again on the current upload"
     )
 
