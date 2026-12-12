@@ -270,3 +270,15 @@ def test_public_url_is_a_bare_origin_in_normal_form(tmp_path):
     )
     with pytest.raises(ValueError, match="FIONE_PUBLIC_URL must be"):
         Settings(data_dir=tmp_path, public_url="https://fione.example.com/app")
+
+
+def test_migration_gives_existing_tokens_every_scope_and_no_expiry(conn, monkeypatch):
+    before = next(i for i, sql in enumerate(db.MIGRATIONS) if "COLUMN scopes" in sql)
+    with monkeypatch.context() as m:
+        m.setattr(db, "MIGRATIONS", db.MIGRATIONS[:before])
+        db.migrate(conn)
+    conn.execute("INSERT INTO users (username, password_hash, role) VALUES ('u', 'x', 'admin')")
+    conn.execute("INSERT INTO api_tokens (user_id, name, token_sha256) VALUES (1, 't', 'h')")
+    assert db.migrate(conn) == len(db.MIGRATIONS)
+    row = conn.execute("SELECT scopes, expires_at, last_used_at FROM api_tokens").fetchone()
+    assert tuple(row) == ("read write train", None, None)

@@ -13,8 +13,8 @@ Compose stack publishes Fione on `127.0.0.1` only.
 ## On and off
 
 MCP is **on by default**, with the tools that change things. Nothing answers without an API token,
-which each person creates for themselves, and a token has the same rights as its owner in the
-REST API. An administrator switches MCP, or only the tools that change things, off and on again on
+which each person creates for themselves, and a token never has more rights than its owner in
+the REST API ([scopes and expiry](#token-scopes-and-expiry) limit it further). An administrator switches MCP, or only the tools that change things, off and on again on
 the **System** page; the change applies to the next call, outstanding upload URLs included. The
 server's settings set the limit: `FIONE_MCP_ENABLED=false` keeps MCP off and
 `FIONE_MCP_WRITE_ENABLED=false` keeps the tools that change things off, whatever the System page
@@ -35,7 +35,31 @@ The client acts as the token's owner and sees the projects that person can read:
 projects, datasets and models and read their descriptions, results and explanations, and it can
 get a proposed training configuration or Join back, which is not saved. With the tools that
 change things off, it cannot start or change anything. It never receives example values. A token
-has the same rights as you, so keep it secret. At most two tool calls run at once.
+acts as you, so keep it secret. At most two tool calls run at once.
+
+## Token scopes and expiry
+
+A token has a set of scopes, chosen when it is created (on the **Account** page, or with
+`POST /api/v1/tokens`); it has all of them unless some are left out. The same scopes apply to the
+REST API, the [Python SDK](../sdk/README.md) and MCP. Scopes only take away: what a token may do
+is also limited by its user's role and project access.
+
+| Scope | What it allows |
+|---|---|
+| `read` | Looking at things, predictions that store nothing included. Every token has it. |
+| `write` | Changing data: uploading, creating, deleting, running modules, batch prediction, explanation and export jobs, cancelling jobs, managing tokens. |
+| `train` | Starting a training. `train_and_predict` needs `write` too. |
+
+Creating or changing an account, uploading a Python module and importing a model need every
+scope. A token that creates a token can give it no more scopes and no later expiry than its own.
+
+Over MCP, a client is listed only the tools its token may call, and calling another one is
+refused. The REST API answers 403 with the code `insufficient_scope`.
+
+A token can be given an expiry (a date on the Account page, `expires_at` with a time zone in the
+API); it is rejected from then on. The Account page and `GET /api/v1/tokens` show when each token
+was last used, to within a minute. A one-time URL that a client got before its token expired or
+was revoked keeps working for its own time limit.
 
 ## Claude Code
 
@@ -76,8 +100,8 @@ access:
 
 They delete nothing, and no tool returns example values. Fione cannot ask a person to confirm, so the
 client's own approval step is the only one: the tools are marked as changing things so that a
-client asks. A token has the rights of its user; for a client that must not start jobs, use the
-token of a user who can only read.
+client asks. For a client that must not start a training, use a token without the `train`
+scope; for one that must not change anything, a token with only `read`.
 
 **Training and predicting in one command.** A client that has a shell and two CSV files, one
 with the answers and one to predict, needs only `train_and_predict`: it takes the `target`

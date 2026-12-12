@@ -10,7 +10,14 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Request
 
 from fione import db
-from fione.api.deps import Conn, CurrentUser, ProjectContext, authorize, project_access
+from fione.api.deps import (
+    Conn,
+    CurrentUser,
+    ProjectContext,
+    authorize,
+    project_access,
+    token_scopes,
+)
 from fione.api.errors import ApiError, not_found, service_errors
 from fione.api.schemas import (
     MAX_ID,
@@ -23,7 +30,7 @@ from fione.api.schemas import (
     job_out,
 )
 from fione.assistant import store as assistant_store
-from fione.auth.roles import Role, User
+from fione.auth.roles import Role, Scope, User
 from fione.jobs import store
 from fione.jobs.store import TERMINAL, Job, JobStatus
 from fione.models import explanations
@@ -59,6 +66,7 @@ def _job(conn, user: User, job_id: int, need) -> Job:
 
 
 @router.post("/projects/{project_id}/jobs/automl", status_code=201)
+@token_scopes(Scope.TRAIN)
 def submit_automl(body: AutomlIn, ctx: Writer, conn: Conn, request: Request) -> dict:
     """Queue AutoML training on a train dataset; an invalid config, or a target column the
     engine would refuse (gaps, one value, too few rows...), is a 422 and nothing is queued.

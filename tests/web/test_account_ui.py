@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from api_helpers import PW, add_user, connect, login
 from fione.auth import service as auth_service
-from fione.auth.roles import Role
+from fione.auth.roles import Role, Scope
 from fione.auth.tokens import hash_token
 from fione.web import account_ui
 from web_helpers import make_world
@@ -301,3 +301,37 @@ def test_world_personas_reach_their_account(make_client):
     for who in ("ed", "co", "vi", "st", "admin"):
         world.login(who)
         assert world.client.get("/account").status_code == 200
+
+
+def test_a_token_takes_the_scopes_and_expiry_of_the_form(client):
+    csrf = login(client, "ed")
+    page = client.get("/account").text
+    for scope, state in (("read", "checked disabled"), ("write", "checked"), ("train", "checked")):
+        assert re.search(rf'name="{scope}" value="on" {state}>', page), scope
+    form = {"csrf_token": csrf, "name": "trainer", "train": "on", "expires_on": "2999-01-31"}
+    client.post("/account/tokens", data=form, follow_redirects=False)
+    (record,) = tokens_of(client, "ed")
+    assert record.scopes == {Scope.READ, Scope.TRAIN}
+    assert record.expires_at == "2999-01-31 23:59:59"
+    page = client.get("/account").text
+    assert "2999-01-31 23:59" in page and "Not yet" in page
+    with closing(connect(client)) as conn:
+        conn.execute(
+            "UPDATE api_tokens SET expires_at = CURRENT_TIMESTAMP,"
+            " last_used_at = '2001-02-03 04:05:06'"
+        )
+    page = client.get("/account").text
+    assert "Expired" in page and "Not yet" not in page and "2001-02-03 04:05" in page
+    client.cookies.set("fione_lang", "ja")
+    assert "期限切れ" in client.get("/account").text
+
+
+@pytest.mark.parametrize("day", ["2000-01-01", "soon"])
+def test_a_token_cannot_expire_in_the_past(client, day):
+    csrf = login(client, "ed")
+    form = {"csrf_token": csrf, "name": "t", "write": "on", "expires_on": day}
+    r = client.post("/account/tokens", data=form)
+    assert r.status_code == 422 and "Choose today or a later day." in r.text
+    assert re.search(r'name="write" value="on" checked>', r.text)  # the form keeps the choice
+    assert re.search(r'name="train" value="on">', r.text)
+    assert tokens_of(client, "ed") == []

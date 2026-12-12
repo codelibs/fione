@@ -1,14 +1,18 @@
 import re
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from functools import cache
 
 from fione import db
 from fione.auth.passwords import hash_password, verify_password
-from fione.auth.roles import Role, User
+from fione.auth.roles import ALL_SCOPES, Role, Scope, User
 from fione.auth.tokens import hash_token, new_token
 
 _USERNAME_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
+# A token's last use is written at most this often, so that most requests only read.
+LAST_USED_INTERVAL = timedelta(minutes=1)
 
 
 class UserNotFound(KeyError):
@@ -46,6 +50,10 @@ class ApiToken:
     name: str
     created_at: str
     revoked: bool
+    scopes: frozenset[Scope]
+    expires_at: str | None  # UTC, as created_at; None: it does not expire
+    expired: bool
+    last_used_at: str | None  # to within LAST_USED_INTERVAL
 
 
 @cache
@@ -219,18 +227,49 @@ def _api_token(row: sqlite3.Row) -> ApiToken:
         name=row["name"],
         created_at=row["created_at"],
         revoked=row["revoked_at"] is not None,
+        scopes=frozenset(Scope(s) for s in row["scopes"].split()),
+        expires_at=row["expires_at"],
+        expired=bool(row["expired"]),
+        last_used_at=row["last_used_at"],
     )
 
 
-_TOKEN_COLUMNS = "id, user_id, name, created_at, revoked_at"
+_TOKEN_COLUMNS = (
+    "id, user_id, name, created_at, revoked_at, scopes, expires_at, last_used_at,"
+    " IFNULL(expires_at <= CURRENT_TIMESTAMP, 0) AS expired"
+)
 
 
-def create_token(conn: sqlite3.Connection, user_id: int, name: str) -> tuple[ApiToken, str]:
-    """Create an API token: its record and its plaintext; only the sha256 is stored."""
+def _stamp(when: datetime) -> str:
+    """``when`` in UTC in the form of ``CURRENT_TIMESTAMP``, so that SQL can compare them."""
+    return when.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def create_token(
+    conn: sqlite3.Connection,
+    user_id: int,
+    name: str,
+    *,
+    scopes: Iterable[Scope] = ALL_SCOPES,
+    expires_at: datetime | None = None,
+) -> tuple[ApiToken, str]:
+    """Create an API token: its record and its plaintext; only the sha256 is stored. It has
+    ``read`` and ``scopes``, and works until ``expires_at`` (aware; ``ValueError`` when that
+    is not in the future)."""
+    held = {Scope.READ, *(Scope(s) for s in scopes)}
+    expires = None
+    if expires_at is not None:
+        if expires_at <= datetime.now(UTC):
+            raise ValueError("the expiry must be in the future")
+        try:
+            expires = _stamp(expires_at)
+        except OverflowError:
+            raise ValueError("the expiry is out of range") from None
     token = new_token()
     cur = conn.execute(
-        "INSERT INTO api_tokens (user_id, name, token_sha256) VALUES (?, ?, ?)",
-        (user_id, name, hash_token(token)),
+        "INSERT INTO api_tokens (user_id, name, token_sha256, scopes, expires_at)"
+        " VALUES (?, ?, ?, ?, ?)",
+        (user_id, name, hash_token(token), " ".join(s for s in Scope if s in held), expires),
     )
     record = get_token(conn, cur.lastrowid)
     assert record is not None
@@ -273,13 +312,29 @@ def count_tokens(conn: sqlite3.Connection, user_id: int) -> int:
     return row.fetchone()[0]
 
 
-def user_from_token(conn: sqlite3.Connection, token: str) -> User | None:
+def authenticate_token(conn: sqlite3.Connection, token: str) -> tuple[User, ApiToken] | None:
+    """The user and the record of a token that is neither revoked nor expired, else None;
+    notes that the token was used."""
     row = conn.execute(
-        "SELECT u.id, u.username, u.role FROM api_tokens t JOIN users u ON u.id = t.user_id"
-        " WHERE t.token_sha256 = ? AND t.revoked_at IS NULL",
-        (hash_token(token),),
+        f"SELECT {_TOKEN_COLUMNS} FROM api_tokens WHERE token_sha256 = ?", (hash_token(token),)
     ).fetchone()
-    return _user(row) if row else None
+    if row is None:
+        return None
+    record = _api_token(row)
+    user = None if record.revoked or record.expired else get_user(conn, record.user_id)
+    if user is None:
+        return None
+    stale = _stamp(datetime.now(UTC) - LAST_USED_INTERVAL)
+    if record.last_used_at is None or record.last_used_at <= stale:
+        conn.execute(
+            "UPDATE api_tokens SET last_used_at = CURRENT_TIMESTAMP WHERE id = ?", (record.id,)
+        )
+    return user, record
+
+
+def user_from_token(conn: sqlite3.Connection, token: str) -> User | None:
+    found = authenticate_token(conn, token)
+    return found[0] if found else None
 
 
 def revoke_token(conn: sqlite3.Connection, token_id: int) -> None:

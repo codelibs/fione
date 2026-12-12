@@ -408,7 +408,9 @@ def test_token_lifecycle(client):
     headers = {"Authorization": f"Bearer {token}"}
     assert client.get(ME, headers=headers).json()["user"]["username"] == "alice"
     listing = client.get("/api/v1/tokens", headers=headers)
-    assert listing.json() == [created]
+    (listed,) = listing.json()
+    assert listed.pop("last_used_at") and created.pop("last_used_at") is None
+    assert listed == created
     assert token not in listing.text
     assert hashlib.sha256(token.encode()).hexdigest() not in listing.text
     assert client.delete(f"/api/v1/tokens/{created['id']}", headers=headers).status_code == 204

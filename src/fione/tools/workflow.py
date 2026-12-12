@@ -10,7 +10,7 @@ import shlex
 import time
 from typing import Literal
 
-from fione.auth.roles import Role, can_access_project
+from fione.auth.roles import Role, Scope, can_access_project
 from fione.engine.artifact import UntrustedArtifactError, read_manifest
 from fione.engine.events import jsonable
 from fione.jobs import store
@@ -455,6 +455,7 @@ for _tool in (
         ),
         False,
         _train_and_predict,
+        frozenset({Scope.WRITE, Scope.TRAIN}),
     ),
     Tool(
         "create_project",
@@ -526,6 +527,7 @@ for _tool in (
         ),
         False,
         _predict,
+        frozenset({Scope.READ}),  # nothing is stored
     ),
     Tool(
         "get_predictions",
