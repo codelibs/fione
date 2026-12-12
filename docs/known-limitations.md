@@ -79,9 +79,8 @@ What this release does not do, or does with a catch. Japanese summary at the end
   counted. Limits: 10,000 files; 100 MiB a PDF or Word file (20 MiB for the XML of a Word body);
   10 MiB of text a document; 2,000 pages and 60 seconds a PDF; 4 minutes for the whole ZIP; and
   both the unpacked documents (by the size each declares) and their text within the upload limit.
-  Two ZIP files of documents are read at a time; a third is refused until one ends. Only stored and deflated entries are unpacked. A PDF encrypted with AES is not read, not even
-  one that opens without a password (only printing or copying restricted): save it without
-  encryption. The rows of PDFs
+  Two ZIP files of documents are read at a time; a third is refused until one ends. Only stored and deflated entries are unpacked. A PDF that needs a password to open is not read;
+  one that only restricts printing or copying is. The rows of PDFs
   come after those of the other documents. The upload request stays open while the documents are
   read, so a reverse proxy may give up first (raise its read timeout).
 - **PDFs are parsed in a separate process**, with a time limit for each file and, on Linux only,
