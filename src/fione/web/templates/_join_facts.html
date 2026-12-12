@@ -16,5 +16,9 @@
     <dd>{{ t('assistant.proposal.join_summarize_yes' if c.summarize else 'assistant.proposal.join_summarize_no') }}</dd>
     <dt>{{ t('assistant.proposal.join_columns') }}</dt>
     <dd>{% if c.columns %}{{ c.columns | join(", ") }}{% else %}{{ t('assistant.proposal.join_columns_all') }}{% endif %}</dd>
+    {% if c.get("time") %}
+    <dt>{{ t('assistant.proposal.join_rows') }}</dt>
+    <dd>{{ t('assistant.proposal.join_rows_before', time=c.time, other_time=c.other_time) }}{% if c.span %} {{ t('assistant.proposal.join_rows_span', span="%g"|format(c.span)) }}{% endif %}</dd>
+    {% endif %}
   </dl>
   <p class="text-muted text-sm">{{ t('assistant.proposal.join_result') }}</p>

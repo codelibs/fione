@@ -140,7 +140,10 @@ takes, call `upload_dataset` with type `predict`, `start_batch_predict`, `wait_f
 `get_predictions` with the result `dataset_id`.
 
 The result of `propose_join` has the keys `proposal` (`true`), `kind` (`join`), `config` (the
-parameters of the Join module), `warnings` and `rationale`, with the warnings as below.
+parameters of the Join module), `warnings` and `rationale`, with the warnings as below. Given
+`time` and `other_time` (with `summarize`, and optionally `span`), `config` has them too, and
+each row is then summarized from the other dataset's earlier rows only (see
+[Joining datasets](quickstart.md#joining-datasets)).
 `propose_first_join` takes the project and `target`, the column to predict, and has the same
 keys and `dataset_id`, the base dataset it chose.
 
