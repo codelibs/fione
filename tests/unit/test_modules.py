@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pytest
+from sklearn.ensemble import IsolationForest
 
 from fione import db
 from fione.auth import service as auth
@@ -69,6 +70,8 @@ def test_the_built_in_ids_and_kinds():
     assert ids == sorted(frame_ops.split()) + [
         "gmm_predict",
         "gmm_train",
+        "isolation_predict",
+        "isolation_train",
         "kmeans_predict",
         "kmeans_train",
         "lowrank_predict",
@@ -79,6 +82,8 @@ def test_the_built_in_ids_and_kinds():
     assert {m.id: m.kind for m in modules if m.id.endswith(("_train", "_predict"))} == {
         "gmm_train": "train",
         "gmm_predict": "predict",
+        "isolation_train": "train",
+        "isolation_predict": "predict",
         "kmeans_train": "train",
         "kmeans_predict": "predict",
         "lowrank_train": "train",
@@ -979,7 +984,7 @@ def test_kmeans_fills_gaps_with_the_column_mean_and_handles_constant_columns():
     json.dumps(state, allow_nan=False)
 
 
-@pytest.mark.parametrize("op", ["kmeans_train", "gmm_train", "lowrank_train"])
+@pytest.mark.parametrize("op", ["kmeans_train", "gmm_train", "lowrank_train", "isolation_train"])
 def test_without_columns_an_id_and_a_column_of_one_value_are_left_out_and_named(op):
     df = blobs().drop(columns="label").assign(id=range(60), one=5.0, step=lambda d: d["id"] % 3)
     module = get_builtin(op)
@@ -1002,7 +1007,7 @@ def test_kmeans_needs_numbers_and_says_which_columns_are_not():
     assert len(out) == len(df)
 
 
-@pytest.mark.parametrize("op", ["kmeans_train", "gmm_train", "lowrank_train"])
+@pytest.mark.parametrize("op", ["kmeans_train", "gmm_train", "lowrank_train", "isolation_train"])
 def test_without_columns_only_the_number_columns_are_used_beside_text_flags_and_dates(op):
     names = [f"n{i}" for i in range(60)]
     df = blobs().assign(flag=True, when=pd.Timestamp("2024-01-01"), name=names)
@@ -3577,3 +3582,31 @@ def test_group_leaves_the_counts_out_with_a_note_when_they_would_pass_the_cell_c
     out, notes = _group_with_notes(readings, {"key": "id", "stats": "mean,min,max,sum,counts"})
     assert "kind_a" not in out.columns and "kind_nunique" in out.columns
     assert [n["kind"] for n in notes] == ["join_counts_left_out"]
+
+
+def test_an_isolation_forest_too_large_to_keep_is_refused():
+    df = pd.DataFrame(np.random.default_rng(0).uniform(size=(20_000, 2)), columns=["a", "b"])
+    with pytest.raises(ModuleError, match="lower n_estimators or sample_size"):
+        run_op("isolation_train", df, {"n_estimators": 500, "sample_size": 10_000})
+
+
+def test_isolation_forest_scores_are_those_of_the_library():
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame(rng.normal(size=(600, 3)), columns=["a", "b", "c"])
+    df.loc[0, ["a", "b"]] = [9.0, -9.0]
+    df["name"] = "x"
+    params = {"n_estimators": 30, "sample_size": 128, "seed": 7, "output_columns": ["a"]}
+    out, state = run_op("isolation_train", df, params)
+    assert list(out.columns) == ["anomaly_score", "a"]
+    matrix = df[["a", "b", "c"]].to_numpy()
+    library = IsolationForest(n_estimators=30, max_samples=128, random_state=7).fit(matrix)
+    np.testing.assert_allclose(out["anomaly_score"], -library.score_samples(matrix), rtol=1e-9)
+    assert out["anomaly_score"].idxmax() == 0 and out["anomaly_score"][0] > 0.7
+
+    state = json.loads(json.dumps(state))
+    other = pd.DataFrame({"a": [0.0, 20.0, None], "b": [0.0, 20.0, 0.0], "c": [0.0, 20.0, 0.0]})
+    scores, _ = run_op("isolation_predict", other, {"module_model_id": 1}, state=state)
+    assert scores["anomaly_score"][1] > scores["anomaly_score"][0]
+    state["trees"][0]["left"][0] = 0  # a walk that would never end
+    with pytest.raises(ModuleError, match="damaged"):
+        run_op("isolation_predict", other, {"module_model_id": 1}, state=state)

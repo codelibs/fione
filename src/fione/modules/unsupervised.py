@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 from sklearn.cluster import KMeans
 from sklearn.decomposition import NMF, TruncatedSVD
+from sklearn.ensemble import IsolationForest
 from sklearn.exceptions import ConvergenceWarning
 from sklearn.mixture import BayesianGaussianMixture, GaussianMixture
 from sklearn.preprocessing import PowerTransformer
@@ -413,6 +414,102 @@ def lowrank_predict(df, params, ctx):
     return ModuleOutput(_projection(df, ctx.state, params["output_columns"], params["error"]))
 
 
+# --- isolation forest ------------------------------------------------------------------------
+
+_TREE_KEYS = ("feature", "threshold", "left", "right", "size")
+_MAX_NODES = 200_000  # of all trees together: more would not fit the size limit of a model
+
+
+def _path_length(n: np.ndarray) -> np.ndarray:
+    """The mean number of splits it takes to single out one of ``n`` points by random splits."""
+    n = np.asarray(n, dtype=float)
+    out = np.where(n == 2, 1.0, 0.0)
+    many = np.maximum(n, 3.0)
+    return np.where(n > 2, 2 * (np.log(many - 1) + np.euler_gamma) - 2 * (many - 1) / many, out)
+
+
+def _tree(tree: dict, width: int) -> tuple[np.ndarray, ...]:
+    """A tree of the state as arrays; a child comes after its parent, so a walk always ends."""
+    feature, threshold, left, right, size = (np.asarray(tree[key]) for key in _TREE_KEYS)
+    nodes = np.arange(len(left))
+    inner = left != -1
+    if not (
+        len(nodes) > 0
+        and all(a.shape == nodes.shape for a in (feature, threshold, right, size))
+        and all(np.issubdtype(a.dtype, np.integer) for a in (feature, left, right, size))
+        and ((left > nodes) & (left < len(nodes)))[inner].all()
+        and ((right > nodes) & (right < len(nodes)))[inner].all()
+        and ((feature >= 0) & (feature < width))[inner].all()
+    ):
+        raise ValueError
+    return feature, threshold.astype(float), left, right, size
+
+
+def _isolation(df: pd.DataFrame, state: dict, output_columns: list[str]) -> pd.DataFrame:
+    """``anomaly_score`` of each row, from 0 to 1: the sooner random splits single a row out,
+    the higher; most rows of ordinary data are near 0.5 or below."""
+    columns, means = _state_arrays(state, "isolation", "isolation forest", "means")
+    try:
+        trees = [_tree(tree, len(columns)) for tree in state["trees"]]
+        sample = int(state["sample_size"])
+        if not trees or sample < 2:
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        raise ModuleError("the model state is damaged") from None
+    x = _model_matrix(df, columns, means).astype(np.float32)  # the trees split single precision
+    total = np.zeros(len(x))
+    for feature, threshold, left, right, size in trees:
+        node = np.zeros(len(x), dtype=np.int64)
+        rows = np.flatnonzero(left[node] != -1)
+        while len(rows):
+            at = node[rows]
+            node[rows] = np.where(x[rows, feature[at]] <= threshold[at], left[at], right[at])
+            total[rows] += 1
+            rows = rows[left[node[rows]] != -1]
+        total += _path_length(size[node])
+    score = 2.0 ** (-total / (len(trees) * _path_length(sample)))
+    return _with_columns(df, pd.DataFrame({"anomaly_score": score}), output_columns)
+
+
+def isolation_train(df, params, ctx):
+    columns, matrix, notes = _chosen(df, params["columns"])
+    filled, means = _fill_gaps(columns, matrix)
+    if len(df) < 2:
+        raise ModuleError("an isolation forest needs at least 2 rows")
+    forest = IsolationForest(
+        n_estimators=params["n_estimators"],
+        max_samples=min(params["sample_size"], len(df)),
+        random_state=params["seed"],
+    ).fit(filled)
+    if sum(e.tree_.node_count for e in forest.estimators_) > _MAX_NODES:
+        raise ModuleError("the forest is too large to keep: lower n_estimators or sample_size")
+    trees = []
+    for estimator, features in zip(forest.estimators_, forest.estimators_features_, strict=True):
+        tree = estimator.tree_
+        inner = tree.children_left != -1
+        trees.append(
+            {
+                "feature": np.where(inner, features[np.maximum(tree.feature, 0)], -1).tolist(),
+                "threshold": tree.threshold.tolist(),
+                "left": tree.children_left.tolist(),
+                "right": tree.children_right.tolist(),
+                "size": tree.n_node_samples.tolist(),
+            }
+        )
+    state = {
+        "type": "isolation",
+        "columns": columns,
+        "means": means.tolist(),
+        "sample_size": int(forest.max_samples_),
+        "trees": trees,
+    }
+    return ModuleOutput(_isolation(df, state, params["output_columns"]), state, notes)
+
+
+def isolation_predict(df, params, ctx):
+    return ModuleOutput(_isolation(df, ctx.state, params["output_columns"]))
+
+
 def _train_params(**extra) -> dict:
     return {"columns": _NAMES, "output_columns": _NAMES, "seed": _SEED, **extra}
 
@@ -497,6 +594,25 @@ for module in (
             ("module_model_id",),
         ),
         lowrank_predict,
+    ),
+    Module(
+        "isolation_train",
+        "Isolation forest (train)",
+        "train",
+        _schema(
+            _train_params(
+                n_estimators={"type": "integer", "minimum": 1, "maximum": 500, "default": 100},
+                sample_size={"type": "integer", "minimum": 2, "maximum": 10000, "default": 256},
+            )
+        ),
+        isolation_train,
+    ),
+    Module(
+        "isolation_predict",
+        "Isolation forest (score)",
+        "predict",
+        _schema({"module_model_id": _MODEL, "output_columns": _NAMES}, ("module_model_id",)),
+        isolation_predict,
     ),
 ):
     register(module)
