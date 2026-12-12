@@ -64,7 +64,7 @@ def test_the_built_in_ids_and_kinds():
     frame_ops = (
         "calc cbind concat cor cslice fillna floor group join lag pivot rank rbind rename replace"
         " rolling rslice"
-        " sort split tokenize unpivot cooccurrence term_frequency"
+        " sort split tokenize unpivot cooccurrence term_frequency forecast_rows"
     )
     assert ids == sorted(frame_ops.split()) + [
         "gmm_predict",

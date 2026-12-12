@@ -488,6 +488,42 @@ later year too; if they will not come back, leave those rows out of the training
 **Slice rows**, one per stretch (`shop != 7 | date < 2021-03-01 | date > 2021-04-15` keeps every
 row but those of shop 7 in that stretch).
 
+## Forecasting several periods ahead
+
+To forecast a number for several periods at once (the sales of every shop over the next 12
+months, say), use the built-in **Rows to forecast several periods ahead** module
+(`forecast_rows`). It reads a table with one row per date of each series: name the column of
+dates (`time`, a date column or text such as `2015-07-01`), the number to forecast (`target`),
+the columns that identify a series (`by`, such as the shop; none for a single series) and the
+number of periods to forecast (`horizon`). Other columns are left out.
+
+1. Run it with `mode` `train`. Each row of the result is what was known of a series at one date,
+   a number of periods ahead (`steps_ahead`), the date so reached (under the name of the date
+   column) and the value of that date (under the name of the target). What was known is the
+   latest values (`sales_last1` to `sales_last7`; `lags` sets how many) and their mean. With a
+   cycle (`season`: 7 periods for daily dates, 52 for weekly, 12 for monthly, 6 for two-monthly,
+   4 for quarterly) it also holds the mean of the last cycle and the latest value a whole number of
+   cycles before the date (`sales_season12` for monthly dates).
+2. Train a model on that dataset: choose **View: Detailed** in the account menu, open the
+   dataset, press **Train a model on this dataset**, choose the target as the column to predict
+   and the date column in **Order of the rows in time** (`time_column`). Do not leave that out:
+   the value of one date is in several rows, so shuffled validation parts score far too well.
+   The training screen may say that `sales_season12` nearly gives the answer away; it holds
+   only earlier values, so keep it.
+3. Run the module on the same history again, with `mode` `forecast` and every other setting as
+   before. The result has one row for each period to forecast of each series, without the target.
+4. Press **Make predictions** on the model, choose that dataset (**Use this dataset**), keep the
+   series and date columns, and press **Predict**.
+
+The dates must be evenly spaced, the same way in every series: daily, weekly, monthly by
+calendar month (on one day of the month, or at month ends), or another fixed number of days or
+months. The smallest step between two dates is the period ([Known
+limitations](known-limitations.md#forecasting-several-periods-ahead) says which series are
+refused). A period with no row, or with an empty target, stays empty: the values read from it are
+empty, no row learns it, and it is not skipped over. Each series is forecast from its own last
+value, so rows at the end with an empty target are among the periods forecast. To see how good
+the forecast is, leave the latest periods out of the history, forecast them and compare.
+
 ## Statistics of nearby values
 
 For a signal or a sensor, the rows next to a row often say more than the row: a level that

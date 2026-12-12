@@ -299,3 +299,17 @@ def test_column_of_is_checked_on_upload(lab):
     bad = UPLOADED.replace(b'"column_of": "dataset"', b'"column_of": "model"')
     with pytest.raises(modules.ModuleError, match="invalid column_of"):
         lab.upload_module(source=bad)
+
+
+def test_forecast_rows_run_from_its_form(running):
+    dates = pd.date_range("2024-01-01", periods=20, freq="D").strftime("%Y-%m-%d")
+    history = pd.DataFrame({"day": dates, "sales": range(20)})
+    did = ingest(running.client, running.pid, "history", history)
+    running.points = did  # the dataset the form runs on
+    job = running.run(
+        "forecast_rows", time="day", target="sales", by="", horizon="5",
+        mode="forecast", lags="2", season="0",
+    )  # fmt: skip
+    rows = running.made(job)
+    assert rows["day"].astype(str).tolist() == [f"2024-01-{d}" for d in range(21, 26)]
+    assert rows["sales_season7"].tolist() == [13.0, 14.0, 15.0, 16.0, 17.0]
