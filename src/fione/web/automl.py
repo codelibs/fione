@@ -214,7 +214,7 @@ def _datasets_view(
         kinds=[t.value for t in DatasetType],
         limit=size_text(request.app.state.settings.max_upload_bytes),
         problem=problem,
-        connections=databases.names(request.app.state.settings, ctx.project.id),
+        connections=databases.names(conn, request.app.state.settings, ctx.project.id),
         database=database or {},
         database_open=database is not None or request.query_params.get("import") == "database",
         query_limit=databases.MAX_QUERY_CHARS,

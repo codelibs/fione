@@ -13,7 +13,7 @@ def _import_from_database(ctx: ToolContext, args: dict) -> dict:
     if ctx.settings is None:
         raise ToolError("database imports are not available")
     if "connection" not in args:
-        return {"connections": databases.names(ctx.settings, project_id)}
+        return {"connections": databases.names(ctx.conn, ctx.settings, project_id)}
     if missing := [k for k in ("query", "name", "type") if k not in args]:
         raise ToolError(f"missing argument '{missing[0]}'")
     try:

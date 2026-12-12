@@ -35,7 +35,7 @@ Documentation: [fione.codelibs.org](https://fione.codelibs.org/) (English) and
 - **Fione Serving**: a small prediction API (`/invocations`, `/model`, `/ping`) for any trained
   model, as one shared Docker image and the model files.
 - **Database import**: make a dataset from a query on a PostgreSQL, MySQL or MariaDB database
-  the server's operator has defined.
+  an administrator has added (or the server's configuration has).
 - **Users and sharing**: administrators, editors and viewers; projects are shared per user.
   API tokens and a REST API (`/api/v1`) for scripts.
 - **Python modules** for data operations (built-in frame operations, k-means, Gaussian

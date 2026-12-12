@@ -1,0 +1,80 @@
+{% from "_macros.html" import field_error %}
+
+{% macro described(name, errors, hint=true) -%}
+{%- if hint or errors[name] %} aria-describedby="{% if hint %}c-{{ name }}-hint{% endif %}{% if errors[name] %} c-{{ name }}-error{% endif %}"{% endif %}{% if errors[name] %} aria-invalid="true"{% endif %}
+{%- endmacro %}
+
+{# The fields of a database connection; ``edit`` leaves the name out and keeps a blank
+   password. The stored password is never put into the form. #}
+{% macro fields(t, values, errors, kinds, tls_modes, choices, edit, max_name=none) %}
+<div class="form-grid">
+  {% if not edit %}
+  <div class="field">
+    <label class="field__label" for="c-name">{{ t('connections.name') }}</label>
+    <input class="input input-md" type="text" id="c-name" name="name" value="{{ values.name }}" required maxlength="{{ max_name }}" autocomplete="off"{{ described("name", errors) }}>
+    <p class="field__hint" id="c-name-hint">{{ t('connections.name_hint', n=max_name) }}</p>
+    {{ field_error(t, "c-name-error", errors.name) }}
+  </div>
+  {% endif %}
+  <div class="field">
+    <label class="field__label" for="c-kind">{{ t('connections.kind') }}</label>
+    <select class="input input-md" id="c-kind" name="kind"{{ described("kind", errors, false) }}>
+      {% for kind in kinds %}<option value="{{ kind }}"{% if kind == values.kind %} selected{% endif %}>{{ t('connections.kind.' ~ kind) }}</option>{% endfor %}
+    </select>
+    {{ field_error(t, "c-kind-error", errors.kind) }}
+  </div>
+  <div class="field">
+    <label class="field__label" for="c-host">{{ t('connections.host') }}</label>
+    <input class="input input-md" type="text" id="c-host" name="host" value="{{ values.host }}" required autocomplete="off" autocapitalize="none" spellcheck="false"{{ described("host", errors, false) }}>
+    {{ field_error(t, "c-host-error", errors.host) }}
+  </div>
+  <div class="field">
+    <label class="field__label" for="c-port">{{ t('connections.port') }}</label>
+    <input class="input input-md" type="number" id="c-port" name="port" value="{{ values.port }}" min="1" max="65535"{{ described("port", errors) }}>
+    <p class="field__hint" id="c-port-hint">{{ t('connections.port_hint') }}</p>
+    {{ field_error(t, "c-port-error", errors.port) }}
+  </div>
+  <div class="field">
+    <label class="field__label" for="c-database">{{ t('connections.database') }}</label>
+    <input class="input input-md" type="text" id="c-database" name="database" value="{{ values.database }}" required autocomplete="off" autocapitalize="none" spellcheck="false"{{ described("database", errors, false) }}>
+    {{ field_error(t, "c-database-error", errors.database) }}
+  </div>
+  <div class="field">
+    <label class="field__label" for="c-user">{{ t('connections.user') }}</label>
+    <input class="input input-md" type="text" id="c-user" name="user" value="{{ values.user }}" required autocomplete="off" autocapitalize="none" spellcheck="false"{{ described("user", errors, false) }}>
+    {{ field_error(t, "c-user-error", errors.user) }}
+  </div>
+  <div class="field">
+    <label class="field__label" for="c-password">{{ t('connections.password') }}</label>
+    <input class="input input-md" type="password" id="c-password" name="password" autocomplete="new-password"{{ described("password", errors, edit) }}>
+    {% if edit %}<p class="field__hint" id="c-password-hint">{{ t('connections.password_keep') }}</p>{% endif %}
+    {{ field_error(t, "c-password-error", errors.password) }}
+  </div>
+  <div class="field">
+    <label class="field__label" for="c-tls">{{ t('connections.tls') }}</label>
+    <select class="input input-md" id="c-tls" name="tls"{{ described("tls", errors) }}>
+      {% for mode in tls_modes %}<option value="{{ mode }}"{% if mode == values.tls %} selected{% endif %}>{{ t('connections.tls.' ~ mode) }}</option>{% endfor %}
+    </select>
+    <p class="field__hint" id="c-tls-hint">{{ t('connections.tls_hint') }}</p>
+    {{ field_error(t, "c-tls-error", errors.tls) }}
+  </div>
+  <div class="field">
+    <label class="field__label" for="c-timeout_secs">{{ t('connections.timeout') }}</label>
+    <input class="input input-md" type="number" id="c-timeout_secs" name="timeout_secs" value="{{ values.timeout_secs }}" min="1" max="3600"{{ described("timeout_secs", errors, false) }}>
+    {{ field_error(t, "c-timeout_secs-error", errors.timeout_secs) }}
+  </div>
+</div>
+<fieldset class="card card-padded fieldset"{{ described("projects", errors) }}>
+  <legend class="fieldset__legend">{{ t('connections.projects') }}</legend>
+  <p class="field__hint" id="c-projects-hint">{{ t('connections.projects_hint') }}</p>
+  {% for pid, name in choices %}
+  <label class="cluster-tight">
+    <input class="checkbox" type="checkbox" name="projects" value="{{ pid }}"{% if pid in values.projects %} checked{% endif %}>
+    <span>{% if name is none %}{{ t('connections.project_deleted', id=pid) }}{% else %}{{ name }} <span class="text-muted text-sm">{{ pid }}</span>{% endif %}</span>
+  </label>
+  {% else %}
+  <p class="text-muted text-sm">{{ t('connections.no_projects') }}</p>
+  {% endfor %}
+  {{ field_error(t, "c-projects-error", errors.projects) }}
+</fieldset>
+{% endmacro %}

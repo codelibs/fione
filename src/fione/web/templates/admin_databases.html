@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% from "_database_form.html" import fields %}
+{% block title %}{{ t('connections.title') }}{% endblock %}
+{% block scripts %}<script src="{{ static('js/easyml.js') }}" defer></script>{% endblock %}
+{% block content %}
+<div class="container page">
+  <header class="page-header">
+    <h1 class="page-header__title">{{ t('connections.title') }}</h1>
+    <p class="page-header__lead text-muted">{{ t('connections.lead') }}</p>
+  </header>
+  {% if done %}
+  <div class="alert alert-success" role="status">{{ icon("check") }}<span>{{ t('connections.done.' ~ done) }}</span></div>
+  {% endif %}
+  {% if tested %}
+  {% if tested.key or tested.message %}
+  <div class="alert alert-danger" role="alert" tabindex="-1" autofocus>{{ icon("alert") }}<div class="stack-tight"><p><strong>{{ t('connections.test_failed', name=tested.name) }}</strong></p><p>{% if tested.key %}{{ t(tested.key) }}{% else %}{{ tested.message }}{% endif %}</p></div></div>
+  {% else %}
+  <div class="alert alert-success" role="status">{{ icon("check") }}<span>{{ t('connections.test_ok', name=tested.name) }}</span></div>
+  {% endif %}
+  {% endif %}
+
+  <details class="card card-padded details"{% if errors %} open{% endif %}>
+    <summary>{{ icon("plus") }} {{ t('connections.add') }}</summary>
+    <form class="stack" method="post" action="/admin/databases" data-busy-form>
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <p class="text-muted text-sm">{{ t('connections.account_hint') }}</p>
+      {{ fields(t, values, errors, kinds, tls_modes, choices, false, max_name) }}
+      <div class="form-actions form-actions-end">
+        <button type="submit" class="btn btn-primary"><span class="spinner" aria-hidden="true"></span>{{ icon("plus") }}{{ t('connections.add_submit') }}</button>
+      </div>
+    </form>
+  </details>
+
+  <section class="stack-tight" aria-labelledby="connections-list-title">
+    <h2 class="section-header__title" id="connections-list-title">{{ t('connections.list') }}</h2>
+    {% if rows %}
+    <div class="table-wrap" tabindex="0" role="region" aria-labelledby="connections-list-title">
+      <table class="table table-wide table-stack">
+        <thead>
+          <tr>
+            <th scope="col">{{ t('connections.name') }}</th>
+            <th scope="col">{{ t('connections.destination') }}</th>
+            <th scope="col">{{ t('connections.projects') }}</th>
+            <th scope="col">{{ t('connections.source') }}</th>
+            <th scope="col">{{ t('datasets.col.actions') }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in rows %}
+          <tr>
+            <th scope="row" class="cell-value">{{ row.name }}
+              {% if row.shadowed %}<p class="text-muted text-sm">{{ t('connections.shadowed') }}</p>{% endif %}
+              {% if row.unreadable %}<p class="field__error">{{ t('connections.unreadable') }}</p>{% endif %}
+            </th>
+            <td data-label="{{ t('connections.destination') }}" class="cell-value">{{ t('connections.kind.' ~ row.kind) }}<br>{{ row.user }} @ {{ row.host }}{% if row.port %}:{{ row.port }}{% endif %} / {{ row.database }}<br><span class="text-muted text-sm">{{ t('connections.tls') }}: {{ row.tls }}</span></td>
+            <td data-label="{{ t('connections.projects') }}">
+              {% if row.projects is none %}{{ t('connections.projects_all') }}{% else %}
+              {% for pid, name in row.projects %}<div>{% if name is none %}{{ t('connections.project_deleted', id=pid) }}{% else %}{{ name }}{% endif %}</div>{% else %}{{ t('connections.projects_none') }}{% endfor %}
+              {% endif %}
+            </td>
+            <td data-label="{{ t('connections.source') }}">{{ t('connections.source.config' if row.id is none else 'connections.source.page') }}</td>
+            <td data-label="{{ t('datasets.col.actions') }}">
+              <div class="row-actions">
+                {% if not row.shadowed %}
+                <form method="post" action="/admin/databases/test" data-busy-form>
+                  <input type="hidden" name="csrf_token" value="{{ csrf }}">
+                  <input type="hidden" name="name" value="{{ row.name }}">
+                  <button type="submit" class="btn btn-secondary btn-sm"><span class="spinner" aria-hidden="true"></span>{{ t('connections.test') }}<span class="visually-hidden">: {{ row.name }}</span></button>
+                </form>
+                {% endif %}
+                {% if row.id is not none %}
+                <a class="btn btn-ghost btn-sm" href="/admin/databases/{{ row.id }}">{{ t('connections.edit') }}<span class="visually-hidden">: {{ row.name }}</span></a>
+                <details class="confirm confirm-inline" data-confirm-panel>
+                  <summary class="btn btn-ghost btn-sm">{{ t('datasets.delete') }}<span class="visually-hidden">: {{ row.name }}</span></summary>
+                  <div class="confirm__panel" role="group" aria-labelledby="del-c-{{ row.id }}">
+                    <p id="del-c-{{ row.id }}"><strong>{{ t('connections.delete_question', name=row.name) }}</strong></p>
+                    <p class="text-muted text-sm">{{ t('connections.delete_effect') }}</p>
+                    <form class="cluster" method="post" action="/admin/databases/{{ row.id }}/delete" data-busy-form>
+                      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+                      <button type="submit" class="btn btn-danger btn-sm"><span class="spinner" aria-hidden="true"></span>{{ t('datasets.delete_yes') }}</button>
+                      <button type="button" class="btn btn-ghost btn-sm" data-confirm-close>{{ t('action.keep') }}</button>
+                    </form>
+                  </div>
+                </details>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="text-muted text-sm">{{ t('connections.config_hint') }}</p>
+    {% else %}
+    <p class="text-muted">{{ t('connections.none') }}</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

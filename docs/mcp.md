@@ -68,7 +68,7 @@ access:
 | `create_project` | Creates a project the user owns and returns its `project_id`. |
 | `upload_dataset` | Adds a dataset (type `train`, `test` or `predict`) from CSV text (or JSON Lines) sent inline, at most 512 KiB of UTF-8. |
 | `create_upload_url` | Returns a one-time URL for a CSV, JSON, Excel (`.xlsx`) or Parquet file, as it is or compressed with gzip, of any size up to `FIONE_MAX_UPLOAD_BYTES`, counted unpacked (a JSON array up to 200 MB). |
-| `import_from_database` | Queues a job that makes a dataset from one `SELECT` on a database the server's operator [defined](configuration.md#importing-from-a-database); without `connection` it returns the names of the connections the project can use. The finished job's result has the `dataset_id`; a failed one's database message is on its job page, as job messages are not sent over MCP. |
+| `import_from_database` | Queues a job that makes a dataset from one `SELECT` on a database of a [configured connection](configuration.md#importing-from-a-database); without `connection` it returns the names of the connections the project can use. The finished job's result has the `dataset_id`; a failed one's database message is on its job page, as job messages are not sent over MCP. |
 | `start_training`, `start_batch_predict`, `run_module` | Queue a job and return its `job_id`. `list_modules` gives each module's parameters. |
 | `get_job`, `wait_for_job`, `list_jobs` | Show a job's status and, once finished, its result (`model_id` of a training, `dataset_id` of a batch prediction); the newest 50 jobs. |
 | `cancel_job` | Cancels a queued or running job. |
