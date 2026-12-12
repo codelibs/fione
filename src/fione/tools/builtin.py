@@ -166,6 +166,7 @@ _SETTING_KEYS = frozenset(
         "iterations",
         "criterion",
         "boosting_type",
+        "tweedie_variance_power",
     }
 )
 _DROP = object()

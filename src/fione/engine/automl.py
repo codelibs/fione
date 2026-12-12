@@ -256,8 +256,8 @@ LATE_WEIGHTS = {
     "LinearValues": 1 / 16,
     **{name: weight * 15 / 16 for name, weight in _WITHOUT_VALUES.items()},
 }
-# Of the Tweedie variants, beside LATE_WEIGHTS (summing to 1) and only where they apply: a
-# quarter of the late time between them.
+# Of the Tweedie variants, only where they apply: beside the LATE_WEIGHTS of the other late
+# families searched, these times the sum of those, so a quarter of the late time between them.
 TWEEDIE_WEIGHTS = {
     "LightGBM_Tweedie": 1 / 6,
     "XGBoost_Tweedie": 1 / 12,
@@ -2534,6 +2534,8 @@ class AutoML:
         references = {
             FAMILIES[f].reference for f in families if f in LATE_ORDER and FAMILIES[f].keeps_share
         }
+        others = sum(LATE_WEIGHTS.get(f, 0.0) for f in families) or 1.0
+        late_weights = {**LATE_WEIGHTS, **{f: w * others for f, w in TWEEDIE_WEIGHTS.items()}}
         for i, name in enumerate(families):
             if self.should_stop():
                 reasons[name] = "cancelled"
@@ -2552,7 +2554,7 @@ class AutoML:
             weights = (
                 EXTRA_WEIGHTS
                 if extra
-                else {**LATE_WEIGHTS, **TWEEDIE_WEIGHTS}
+                else late_weights
                 if late
                 else {**FAMILY_WEIGHTS, **OPT_IN_WEIGHTS}
             )

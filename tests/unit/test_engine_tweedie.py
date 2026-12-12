@@ -68,6 +68,20 @@ def test_the_tweedie_variants_leave_linear_spline_its_time():
     assert max(map(order.index, TWEEDIE_ORDER)) < order.index("LinearSpline")
 
 
+@pytest.mark.parametrize(
+    "others",
+    [("LinearBoost", "LinearOpen", "LinearSpline"), ("LinearBoost",), ("LinearValues",)],
+)
+def test_the_tweedie_variants_take_a_quarter_of_the_late_time(monkeypatch, others):
+    from test_engine_late import _schedule
+
+    late = (*TWEEDIE_ORDER, *others)
+    calls = _schedule(monkeypatch, reference_secs=1e-6, late=late)
+    shares = {name: share for name, share, _ in calls}
+    # Nothing is used, so 100 s are left: a quarter is 25 s, half of it the first one's.
+    assert shares["LightGBM_Tweedie"] == pytest.approx(100 / 8, rel=0.01)
+
+
 def test_a_named_tweedie_variant_is_not_compared_with_log1p():
     events = []
     config = TrainConfig(target="y", target_transform="auto", max_models=1, max_runtime_secs=600)

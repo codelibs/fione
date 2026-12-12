@@ -196,8 +196,8 @@ With a regression target of 0 or more that is exactly 0 in at least 30 % of the 
 amounts, spend, usage), ranked by anything but `mae`, `medae` or `smape`, the search also tries
 LightGBM_Tweedie, XGBoost_Tweedie and CatBoost_Tweedie: the boosting models with a Tweedie
 objective, which suits many zeros and a long tail above them. Their predictions are never
-negative. They are not tried with a quantile, an event column, a base column or
-`target_transform` `log1p`. Their contributions are shared out in the target's own units in
+negative. They are not tried with a quantile, an event column, a base column,
+`monotone_constraints` or `target_transform` `log1p`. Their contributions are shared out in the target's own units in
 proportion to their log-scale values, an approximation, and still add up to the prediction.
 
 - Classification: log loss, AUC, accuracy, average precision (`aucpr`), Gini, lift of the top 10%
