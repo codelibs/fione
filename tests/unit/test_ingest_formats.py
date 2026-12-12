@@ -1,0 +1,238 @@
+import datetime
+import decimal
+import gzip
+import io
+import uuid
+import zipfile
+
+import openpyxl
+import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+
+from fione import db
+from fione.auth import service as auth
+from fione.auth.roles import Role
+from fione.projects import ingest, service
+from fione.projects.ingest import IngestError
+from fione.projects.service import DatasetType
+from fione.storage import LocalStorage
+
+CSV = (
+    "n,x,s,d,t,b\n"
+    "1,1.5,alice,2024-01-02,2024-01-02 03:04:05,true\n"
+    "2,2,bob,2024-02-03,2024-02-03 00:00:00,false\n"
+    ",,,,,\n"
+    "3,,carol,,,true\n"
+)
+
+
+@pytest.fixture
+def conn(tmp_path):
+    c = db.connect(tmp_path / "fione.db")
+    db.migrate(c)
+    yield c
+    c.close()
+
+
+@pytest.fixture
+def storage(tmp_path):
+    return LocalStorage(tmp_path / "storage")
+
+
+@pytest.fixture
+def project(conn):
+    owner = auth.create_user(conn, "owner", "pw-owner-1", Role.EDITOR)
+    return service.create_project(conn, owner, "demo")
+
+
+def load(conn, storage, project, data: bytes, **kw):
+    ds = ingest.ingest_csv(
+        storage, conn, project.id, "data", DatasetType.TRAIN, io.BytesIO(data), **kw
+    )
+    return ds, ingest.read_dataset(storage, ds, nullable_dtypes=True)
+
+
+def parquet_bytes(table: pa.Table) -> bytes:
+    out = io.BytesIO()
+    pq.write_table(table, out)
+    return out.getvalue()
+
+
+def xlsx_bytes(*rows, extra_sheet=False) -> bytes:
+    book = openpyxl.Workbook()
+    for row in rows:
+        book.active.append(list(row))
+    if extra_sheet:
+        book.create_sheet("other").append(["not", "read"])
+    out = io.BytesIO()
+    book.save(out)
+    return out.getvalue()
+
+
+def rezip(data: bytes, name: str, edit) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as source, zipfile.ZipFile(out, "w") as target:
+        for info in source.infolist():
+            content = source.read(info)
+            target.writestr(info.filename, edit(content) if info.filename == name else content)
+    return out.getvalue()
+
+
+# Parquet
+
+
+def test_parquet_types_become_the_types_an_upload_has(conn, storage, project):
+    table = pa.table(
+        {
+            "small": pa.array([1, None], pa.int8()),
+            "float": pa.array([1.5, None], pa.float32()),
+            "money": pa.array([decimal.Decimal("1.25"), None], pa.decimal128(10, 2)),
+            "text": pa.array(["a", ""], pa.large_string()),
+            "level": pa.array(["x", "y"]).dictionary_encode(),
+            "raw": pa.array([b"ok", None], pa.binary()),
+            "day": pa.array([datetime.date(2024, 1, 2), None], pa.date64()),
+            "empty": pa.nulls(2),
+            "items": pa.array([[1, 2], None], pa.list_(pa.int64())),
+            "id": pa.ExtensionArray.from_storage(
+                pa.uuid(), pa.array([uuid.UUID(int=1).bytes, None], pa.binary(16))
+            ),
+        }
+    )
+    ds, df = load(conn, storage, project, parquet_bytes(table))
+    assert dict(ds.schema) == {
+        "small": "int64",
+        "float": "double",
+        "money": "double",
+        "text": "string",
+        "level": "string",
+        "raw": "string",
+        "day": "date32[day]",
+        "empty": "string",
+        "items": "string",
+        "id": "string",
+    }
+    assert df["items"][0] == "[1,2]" and df["id"][0] == str(uuid.UUID(int=1))
+    assert df["text"].isna().tolist() == [False, True]
+
+
+def test_parquet_from_pandas_drops_the_unnamed_index_only(conn, storage, project):
+    out = io.BytesIO()
+    pd.DataFrame({"a": [1, 2]}, index=[5, 9]).to_parquet(out)
+    ds, _ = load(conn, storage, project, out.getvalue())
+    assert ds.schema == [("a", "int64")]
+    out = io.BytesIO()
+    pd.DataFrame({"a": [1, 2]}, index=pd.Index([5, 9], name="key")).to_parquet(out)
+    ds, _ = load(conn, storage, project, out.getvalue())
+    assert [name for name, _ in ds.schema] == ["a", "key"]
+
+
+def test_parquet_duplicate_names_are_made_unique(conn, storage, project):
+    table = pa.Table.from_arrays([pa.array([1]), pa.array([2])], names=["a", "a"])
+    ds, _ = load(conn, storage, project, parquet_bytes(table))
+    assert [name for name, _ in ds.schema] == ["a", "a_2"]
+
+
+def test_parquet_over_the_limit_once_decoded(conn, storage, project):
+    data = parquet_bytes(pa.table({"s": ["x" * 1000] * 5000}))
+    assert len(data) < 100_000
+    with pytest.raises(ValueError, match="too large once unpacked"):
+        load(conn, storage, project, data, max_bytes=100_000)
+
+
+def test_parquet_damaged_and_empty(conn, storage, project):
+    data = parquet_bytes(pa.table({"a": [1, 2, 3]}))
+    with pytest.raises(IngestError, match="could not read the Parquet file"):
+        load(conn, storage, project, data[:4] + b"\0" * 20 + data[-8:])
+    with pytest.raises(IngestError, match="no data rows"):
+        load(conn, storage, project, parquet_bytes(pa.table({"a": pa.array([], pa.int64())})))
+
+
+def test_csv_starting_with_the_parquet_magic_stays_csv(conn, storage, project):
+    ds, _ = load(conn, storage, project, b"PAR1,b\n1,2\n")
+    assert ds.schema == [("PAR1", "int64"), ("b", "int64")]
+
+
+def test_parquet_compressed_with_gzip(conn, storage, project):
+    data = gzip.compress(parquet_bytes(pa.table({"a": [1, 2]})))
+    ds, _ = load(conn, storage, project, data)
+    assert ds.n_rows == 2
+
+
+# Excel
+
+
+def test_workbook_reads_like_the_csv_of_the_same_table(conn, storage, project):
+    day, stamp = datetime.date, datetime.datetime
+    book = xlsx_bytes(
+        ["n", "x", "s", "d", "t", "b"],
+        [1, 1.5, "alice", day(2024, 1, 2), stamp(2024, 1, 2, 3, 4, 5), True],
+        [2, 2, "bob", day(2024, 2, 3), stamp(2024, 2, 3), False],
+        [],
+        [3, None, "carol", None, None, True],
+        extra_sheet=True,
+    )
+    ds, df = load(conn, storage, project, book)
+    csv_ds, csv_df = load(conn, storage, project, CSV.replace(",,,,,\n", "").encode())
+    assert ds.schema == csv_ds.schema
+    pd.testing.assert_frame_equal(df, csv_df)
+
+
+def test_workbook_text_with_line_breaks_commas_and_leading_blank_rows(conn, storage, project):
+    book = xlsx_bytes([], ["a", "b"], ['one,\n"two"', "12,500"], ["three", "7"])
+    ds, df = load(conn, storage, project, book)
+    assert ds.schema == [("a", "string"), ("b", "int64")]
+    assert df["a"][0] == 'one,\n"two"' and df["b"].tolist() == [12500, 7]
+
+
+def test_workbook_error_cells_are_missing(conn, storage, project):
+    book = xlsx_bytes(["a", "b"], [1, "#DIV/0!"], [2, 3])
+    ds, _ = load(conn, storage, project, book)
+    assert ds.schema == [("a", "int64"), ("b", "int64")]
+
+
+@pytest.mark.parametrize("dimension", [b'<dimension ref="A1"/>', b""])
+def test_workbook_with_a_wrong_or_missing_dimension_is_read_whole(
+    conn, storage, project, dimension
+):
+    book = xlsx_bytes(["a", "b"], [1, 2], [3, 4])
+    broken = rezip(
+        book,
+        "xl/worksheets/sheet1.xml",
+        lambda xml: xml.replace(b'<dimension ref="A1:B3"/>', dimension),
+    )
+    assert broken != book
+    ds, _ = load(conn, storage, project, broken)
+    assert (ds.n_rows, ds.n_cols) == (2, 2)
+
+
+def test_workbook_value_past_the_header_is_refused(conn, storage, project):
+    with pytest.raises(IngestError, match="row 3 has a value past the last column name"):
+        load(conn, storage, project, xlsx_bytes(["a", None], [1], [2, "note"]))
+
+
+def test_workbook_without_rows(conn, storage, project):
+    for book in (xlsx_bytes(), xlsx_bytes(["a", "b"])):
+        with pytest.raises(IngestError, match="no data rows"):
+            load(conn, storage, project, book)
+
+
+def test_workbook_over_the_limit(conn, storage, project):
+    book = xlsx_bytes(["s"], *[["x" * 1000]] * 2000)
+    with pytest.raises(ValueError, match="too large once unpacked"):
+        load(conn, storage, project, book, max_bytes=200_000)
+
+
+def test_other_binary_files_are_refused(conn, storage, project):
+    with pytest.raises(IngestError, match="save it as .xlsx"):
+        load(conn, storage, project, bytes.fromhex("d0cf11e0a1b11ae1") + b"\0" * 100)
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        archive.writestr("a.csv", "a\n1\n")
+    with pytest.raises(IngestError, match="not an Excel workbook"):
+        load(conn, storage, project, out.getvalue())
+    with pytest.raises(IngestError, match="could not read the Excel file"):
+        load(
+            conn, storage, project, rezip(xlsx_bytes(["a"], [1]), "xl/workbook.xml", lambda _: b"<")
+        )

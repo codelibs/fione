@@ -1,7 +1,7 @@
 # Fione
 
 Fione is an open-source AutoML server that makes predictions your AI can use. Train a model from a
-CSV, then use its predictions from AI tools such as Claude or Codex over MCP, from your own
+CSV, Excel or Parquet file, then use its predictions from AI tools such as Claude or Codex over MCP, from your own
 service through the REST API or Fione Serving, or in the browser. It runs on your own server with
 one `docker compose up`, and no machine-learning expertise is needed.
 

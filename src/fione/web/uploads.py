@@ -38,6 +38,10 @@ INGEST_ERRORS = (
     ("the JSON is not valid UTF-8", "upload.error.json_parse"),
     ("the JSON array is over", "upload.error.json_large"),
     ("the JSON is one object", "upload.error.json_keyed"),
+    ("an .xls file", "upload.error.xls"),
+    ("could not read the Excel file", "upload.error.excel"),
+    ("the zip file is not an Excel workbook", "upload.error.zip"),
+    ("could not read the Parquet file", "upload.error.parquet"),
 )
 
 
@@ -96,12 +100,12 @@ async def upload_context(request: Request, conn, pid: str) -> Ctx:
 
 
 def dataset_name(filename: str) -> str:
-    """The dataset name for an uploaded file: its base name without ``.csv``, ``.json``,
-    ``.jsonl`` or ``.ndjson``, and without a ``.gz`` after it."""
+    """The dataset name for an uploaded file: its base name without the suffix of its format
+    (``.csv``, ``.json``, ``.xlsx``...), and without a ``.gz`` after it."""
     base = PureWindowsPath(PurePosixPath(filename).name).name.strip()
     if base.lower().endswith(".gz"):
         base = base[: -len(".gz")].strip()
-    for suffix in (".csv", ".json", ".jsonl", ".ndjson"):
+    for suffix in (".csv", ".json", ".jsonl", ".ndjson", ".parquet", ".xlsx", ".xlsm"):
         if base.lower().endswith(suffix):
             base = base[: -len(suffix)].strip()
             break
@@ -112,7 +116,8 @@ def _ingest_problem(error: IngestError) -> UploadProblem:
     text = redact(str(error))
     for start, key in INGEST_ERRORS:
         if text.startswith(start):
-            shown = key in ("upload.error.parse", "upload.error.json_parse")  # a position, no data
+            # a position, no data
+            shown = key in ("upload.error.parse", "upload.error.json_parse", "upload.error.excel")
             return UploadProblem(422, key, text if shown else None)
     if "not valid UTF-8" in text:
         return UploadProblem(422, "upload.error.encoding")

@@ -51,9 +51,14 @@ twice). Press **Create administrator**; you are signed in.
 Do this soon after the first start: until an administrator exists, anyone who can read the
 log can do it.
 
-## 4. Get a CSV to try
+## 4. Get a file to try
 
-Any CSV with a header row works, in UTF-8, Shift_JIS, EUC-JP or Windows-1252 (a file that none of
+An Excel workbook (`.xlsx` or `.xlsm`), a Parquet file, a CSV or JSON file works. Of a workbook
+the first sheet is read: its first row that holds anything is the header, empty rows are skipped, a
+formula is read as the value saved with it, and a value to the right of the last column name is
+refused. `.xls` files and workbooks with a password are refused. A Parquet file keeps its column
+types; lists and objects become their JSON text. For both, the upload limit applies to the
+unpacked size. Any CSV with a header row works, in UTF-8, Shift_JIS, EUC-JP or Windows-1252 (a file that none of
 the first three reads, such as one saved by Excel in a Western language), and a quoted cell may hold
 line breaks, as a text of several paragraphs does. A row with fewer fields than the header gets
 empty cells at its end, as a spreadsheet reads it (and empty names at the header's end are

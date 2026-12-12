@@ -41,3 +41,12 @@ def test_delete_dataset(fione, dataset):
     with pytest.raises(FioneError) as err:
         fione.dataset(pid, ds["id"])
     assert err.value.status == 404
+
+
+@pytest.mark.parametrize("path_type", [str, lambda p: p])
+def test_uploads_a_file_as_it_is(fione, tmp_path, path_type):
+    path = tmp_path / "table.parquet"
+    pd.DataFrame({"a": [1, 2]}).to_parquet(path)
+    project = fione.create_project("p")
+    ds = fione.upload(project["id"], path_type(path), "table")
+    assert (ds["n_rows"], ds["n_cols"]) == (2, 1)

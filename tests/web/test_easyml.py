@@ -248,7 +248,7 @@ def test_an_upload_without_a_file_is_refused(owner):
     r = client.post(
         f"/projects/{pid}/upload", data={"csrf_token": csrf}, files={"other": ("x", b"")}
     )
-    assert r.status_code == 422 and "Choose a CSV or JSON file" in r.text
+    assert r.status_code == 422 and "Choose a CSV, JSON, Excel or Parquet file" in r.text
 
 
 def test_a_gzip_upload_is_unpacked_and_named_after_the_file(owner):
@@ -259,6 +259,35 @@ def test_a_gzip_upload_is_unpacked_and_named_after_the_file(owner):
     assert page.status_code == 200
     assert "iris" in page.text and "iris.csv" not in page.text
     assert "petal length (cm)" in page.text
+
+
+@pytest.mark.parametrize("suffix", [".xlsx", ".parquet"])
+def test_an_excel_or_parquet_upload_is_named_after_the_file(owner, suffix):
+    client, pid, csrf = owner
+    frame = pd.read_csv(io.BytesIO(iris_csv()))
+    out = io.BytesIO()
+    frame.to_excel(out, index=False) if suffix == ".xlsx" else frame.to_parquet(out)
+    r = upload(client, f"/projects/{pid}/upload", csrf, out.getvalue(), filename=f"iris{suffix}")
+    page = client.get(location(r))
+    assert page.status_code == 200
+    assert "iris" in page.text and f"iris{suffix}" not in page.text
+    assert "petal length (cm)" in page.text
+
+
+@pytest.mark.parametrize(
+    ("content", "filename", "message"),
+    [
+        (bytes.fromhex("d0cf11e0a1b11ae1") + bytes(100), "a.xls", "cannot read .xls files"),
+        (b"PAR1" + bytes(40) + b"PAR1", "a.parquet", "could not read this Parquet file"),
+    ],
+)
+def test_an_unreadable_excel_or_parquet_file_is_refused_in_plain_words(
+    owner, content, filename, message
+):
+    client, pid, csrf = owner
+    r = upload(client, f"/projects/{pid}/upload", csrf, content, filename=filename)
+    assert r.status_code == 422, r.text
+    assert message in r.text and dataset_count(client) == 0
 
 
 @pytest.fixture
