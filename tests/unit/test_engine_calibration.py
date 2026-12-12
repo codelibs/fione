@@ -16,6 +16,7 @@ from fione.engine.calibration import (
     log_loss,
 )
 from fione.engine.config import ConfigError, TrainConfig
+from fione.engine.metrics import shift_to_equal_priors
 
 
 def _logloss(y, proba):
@@ -120,6 +121,25 @@ def test_contributions_of_a_calibrated_model_add_up_to_its_probabilities():
     total = found.values.sum(axis=2) + found.bias
     assert np.allclose(total[:, 0], model.predict_proba(rows).to_numpy()[:, 1], atol=1e-6)
     assert np.allclose(found.prediction, total)
+
+
+@pytest.mark.parametrize("sort_metric", ["auto", "balanced_logloss"])
+def test_contributions_of_a_calibrated_multiclass_model_add_up(sort_metric):
+    rng = np.random.default_rng(0)
+    X = pd.DataFrame({f"x{i}": rng.normal(size=900) for i in range(4)})
+    cut = X["x0"] + rng.normal(size=900)
+    df = X.assign(y=np.where(cut > 1.2, "c", np.where(cut > 0.3, "b", "a")))
+    config = TrainConfig(target="y", sort_metric=sort_metric, max_models=2, max_runtime_secs=600)
+    model = AutoML(config, families=["LightGBM", "Linear"]).fit(df)
+    model.temperature = 2.0  # whatever the gate chose
+    rows = X.head(40)
+    found = explain.contributions(model, rows)
+    total = found.values.sum(axis=2) + found.bias
+    if (
+        sort_metric == "balanced_logloss"
+    ):  # delivered shifted to equal class priors, after the temperature
+        total = shift_to_equal_priors(total, model.proba_shift)
+    assert np.allclose(total, model.predict_proba(rows).to_numpy(), atol=1e-6)
 
 
 @pytest.mark.parametrize("config", [{"time_column": "when"}, {"decision": "balanced"}])
