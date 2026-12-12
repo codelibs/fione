@@ -161,6 +161,8 @@ def set_password(conn: sqlite3.Connection, user_id: int, password: str) -> None:
     )
     if cur.rowcount == 0:
         raise UserNotFound(user_id)
+    # connected MCP clients were let in by a sign-in: they end as the sessions do
+    conn.execute("DELETE FROM oauth_grants WHERE user_id = ?", (user_id,))
 
 
 def _check_not_last_admin(conn: sqlite3.Connection, row: sqlite3.Row) -> None:

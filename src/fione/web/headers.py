@@ -20,7 +20,7 @@ def ui_headers(headers: MutableHeaders, *, page: bool = True) -> None:
     headers["X-Content-Type-Options"] = "nosniff"
     headers["Referrer-Policy"] = "same-origin"
     if page:
-        headers["Content-Security-Policy"] = CONTENT_SECURITY_POLICY
+        headers.setdefault("Content-Security-Policy", CONTENT_SECURITY_POLICY)  # or the page's
         headers["Cache-Control"] = "no-store"
 
 

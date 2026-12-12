@@ -149,5 +149,63 @@
       <pre class="code-block" aria-labelledby="curl-label">curl -H "Authorization: Bearer YOUR_TOKEN" {{ api_base }}/api/v1/auth/me</pre>
     </div>
   </section>
+
+  {% if clients or mcp_url %}
+  <section class="card card-padded stack" aria-labelledby="clients-title">
+    <h2 class="section-header__title" id="clients-title">{{ t('account.clients_title') }}</h2>
+    <p class="text-muted text-sm">{{ t('account.clients_lead') }}</p>
+    {% if clients %}
+    <div class="table-wrap" tabindex="0" role="region" aria-labelledby="clients-title">
+      <table class="table">
+        <thead>
+          <tr>
+            <th scope="col">{{ t('account.col.name') }}</th>
+            <th scope="col">{{ t('account.col.redirect') }}</th>
+            <th scope="col">{{ t('account.col.access') }}</th>
+            <th scope="col">{{ t('account.col.connected') }}</th>
+            <th scope="col">{{ t('account.col.last_used') }}</th>
+            <th scope="col"><span class="visually-hidden">{{ t('datasets.col.actions') }}</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for client in clients %}
+          {% set grant = client.grant %}
+          {% set name = grant.client_name or t('oauth.unnamed') %}
+          <tr>
+            <th scope="row" class="cell-value"><bdi>{{ name }}</bdi></th>
+            <td class="cell-value">{{ client.host }}</td>
+            <td>{% for scope in all_scopes if scope in grant.scopes %}<span class="badge badge-neutral">{{ t('account.scope.' ~ scope) }}</span> {% endfor %}</td>
+            <td><time datetime="{{ grant.created_at|iso }}">{{ t('time.utc', time=grant.created_at|utc) }}</time></td>
+            <td>{% if grant.last_used_at %}<time datetime="{{ grant.last_used_at|iso }}">{{ t('time.utc', time=grant.last_used_at|utc) }}</time>{% else %}{{ t('account.token_unused') }}{% endif %}</td>
+            <td>
+              <details class="confirm confirm-inline" data-confirm-panel>
+                <summary class="btn btn-ghost btn-sm">{{ t('account.disconnect') }}<span class="visually-hidden">: {{ name }}</span></summary>
+                <div class="confirm__panel" role="group" aria-labelledby="disconnect-q-{{ grant.id }}">
+                  <p id="disconnect-q-{{ grant.id }}"><strong>{{ t('account.disconnect_question', name=name) }}</strong></p>
+                  <p class="text-muted text-sm">{{ t('account.disconnect_effect') }}</p>
+                  <form class="cluster" method="post" action="/account/clients/{{ grant.id }}/revoke" data-busy-form>
+                    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+                    <button type="submit" class="btn btn-danger btn-sm"><span class="spinner" aria-hidden="true"></span>{{ t('account.disconnect_yes') }}</button>
+                    <button type="button" class="btn btn-ghost btn-sm" data-confirm-close>{{ t('action.keep') }}</button>
+                  </form>
+                </div>
+              </details>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="empty-line text-muted">{{ t('account.clients_empty') }}</p>
+    {% endif %}
+    {% if mcp_url %}
+    <div class="copy-box">
+      <p class="field__label" id="mcp-url-label">{{ t('account.mcp_url') }}</p>
+      <pre class="code-block" aria-labelledby="mcp-url-label">{{ mcp_url }}</pre>
+    </div>
+    {% endif %}
+  </section>
+  {% endif %}
 </div>
 {% endblock %}

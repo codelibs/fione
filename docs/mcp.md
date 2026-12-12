@@ -12,8 +12,9 @@ Compose stack publishes Fione on `127.0.0.1` only.
 
 ## On and off
 
-MCP is **on by default**, with the tools that change things. Nothing answers without an API token,
-which each person creates for themselves, and a token never has more rights than its owner in
+MCP is **on by default**, with the tools that change things. Nothing answers without a token:
+an API token, which each person creates for themselves, or one that a client gets when its user
+[signs in with OAuth](#connecting-with-oauth). A token never has more rights than its owner in
 the REST API ([scopes and expiry](#token-scopes-and-expiry) limit it further). An administrator switches MCP, or only the tools that change things, off and on again on
 the **System** page; the change applies to the next call, outstanding upload URLs included. The
 server's settings set the limit: `FIONE_MCP_ENABLED=false` keeps MCP off and
@@ -21,6 +22,9 @@ server's settings set the limit: `FIONE_MCP_ENABLED=false` keeps MCP off and
 says (in `docker/.env` for Compose).
 
 ## Connecting a client
+
+A client connects with an API token, as here, or lets its user
+[sign in](#connecting-with-oauth) instead.
 
 1. Create an API token on the **Account** page.
 2. Give the client the URL and the header `Authorization: Bearer <the token>`. Many clients take
@@ -36,6 +40,68 @@ projects, datasets and models and read their descriptions, results and explanati
 get a proposed training configuration or Join back, which is not saved. With the tools that
 change things off, it cannot start or change anything. It never receives example values. A token
 acts as you, so keep it secret. At most two tool calls run at once.
+
+## Connecting with OAuth
+
+With OAuth a client needs only the address: the person who connects it signs in to Fione in a
+browser and allows it, and no token is copied by hand. It follows the MCP authorization
+specification; Fione is both the authorization server and the resource server.
+
+1. Set `FIONE_PUBLIC_URL` to the address people and clients use, and restart. OAuth is off
+   without it. It must be `https`, for example `https://fione.example.com`; plain `http` works
+   only for `http://localhost:…` and `http://127.0.0.1:…`, for a client on the same machine
+   (with Compose, `FIONE_PUBLIC_URL=http://127.0.0.1:8080` in `docker/.env`).
+2. Give the client the URL `<FIONE_PUBLIC_URL>/mcp`, with no header. Use exactly that address
+   (`localhost` and `127.0.0.1` are different ones): a client may refuse to sign in when the URL
+   it was given differs from `FIONE_PUBLIC_URL`. The Account page shows it.
+3. The client opens the browser. Sign in, check the name it gives itself and the address it
+   returns to, choose what it may do, and select **Allow access**.
+
+For Claude Code, add the server without a header and sign in:
+
+```
+claude mcp add --transport http fione https://fione.example.com/mcp
+claude mcp login fione
+```
+
+For Codex, add the server to `~/.codex/config.toml` without a token and sign in:
+
+```toml
+[mcp_servers.fione]
+url = "https://fione.example.com/mcp"
+```
+
+```
+codex mcp login fione
+```
+
+On a machine without a browser, both `login` commands take `--no-browser`.
+
+On the consent page, `write` and `train` can be unchecked ([scopes](#token-scopes-and-expiry);
+`read` is always granted), and nobody grants more than their role allows. Fione cannot check a
+client's name: allow only a connection you have just started yourself. The **Account** page
+lists the connected clients and disconnects them. Changing or resetting a password disconnects
+all of the user's clients, as it ends their sessions (API tokens keep working), and deleting
+the user does too. A client of a user whose role is lowered can do no more than the new role.
+
+The token a client gets this way opens `/mcp` only, never the REST API or the web pages. The
+one-time upload URLs that its tools return work as they do with an API token.
+
+For the authors of clients:
+
+| | |
+|---|---|
+| Protected resource metadata (RFC 9728) | `/.well-known/oauth-protected-resource/mcp` (and without `/mcp`); a 401 of `/mcp` names it in `WWW-Authenticate` |
+| Authorization server metadata (RFC 8414) | `/.well-known/oauth-authorization-server` |
+| Registration (RFC 7591) | `/oauth/register`, public clients only (`token_endpoint_auth_method` `none`), up to 5 redirect URIs, `https` or `http` on `localhost`, `127.0.0.1` or `[::1]` |
+| Authorization | `/oauth/authorize`: authorization code, PKCE with `S256` required; redirect URIs match exactly, but the port of an `http` loopback one may differ |
+| Tokens | `/oauth/token`: a code lives 2 minutes and works once; an access token 1 hour; a refresh token 30 days and works once, returning the next one |
+| Resource (RFC 8707) | `<FIONE_PUBLIC_URL>/mcp`; also assumed when a client names none |
+| Scopes | `read`, `write`, `train`; a request without `scope` asks for all three |
+
+A code or refresh token that is used a second time ends the whole connection, and the client has
+to be connected again. A client that registers and is never allowed is forgotten after a day.
+One address can register 20 clients an hour.
 
 ## Token scopes and expiry
 
