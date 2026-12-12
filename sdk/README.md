@@ -38,6 +38,9 @@ print(fione.profile(project["id"], dataset["id"]))
 frame = fione.read(project["id"], dataset["id"])
 ```
 
+`upload` also takes the path of a file, a ZIP of documents included: one row per document
+(`path`, `folder`, `text`), and `skipped` in the answer counts the files that were not read.
+
 ## Train, wait, predict
 
 `train` queues AutoML training and returns a `Job`; `wait` blocks until it ends.

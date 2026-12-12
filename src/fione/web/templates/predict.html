@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icon, steps, breadcrumb, upload_field, upload_problem, guide with context %}
+{% from "_macros.html" import icon, steps, breadcrumb, upload_field, upload_problem, guide, skipped_documents with context %}
 {% block title %}{{ t('predict.title') }} · {{ record.name }}{% endblock %}
 {% block scripts %}<script src="{{ static('js/easyml.js') }}" defer></script>{% endblock %}
 {% block content %}
@@ -58,6 +58,7 @@
   <div class="alert alert-danger" role="alert" tabindex="-1" autofocus>{{ icon("alert") }}<div class="stack-tight"><p><strong>{{ t('predict.error.run') }}</strong></p><p class="alert__detail">{{ t('upload.error.detail', detail=detail) }}</p></div></div>
   {% endif %}
   {{ guide(t, t('predict.ready', name=dataset.name, rows="{:,}".format(dataset.n_rows))) }}
+  {{ skipped_documents(t, skipped) }}
   {% if extra %}
   <div class="alert alert-info" role="note">{{ icon("info") }}<span>{{ t('predict.extra', n=extra|length) }}</span></div>
   {% endif %}

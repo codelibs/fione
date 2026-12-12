@@ -93,6 +93,7 @@ CORRELATED = "near-perfect correlation with target"
 PREDICTS_ALONE = "predicts the target on its own"
 ORDERED_BY_TARGET = "row order follows the target"
 ONE_CLASS = "its values come with one class only"
+IN_PATH = "a path under a folder named as the target"
 # reasons that only warn: a legitimate strong column can score as high as a leak
 SCORE_REASONS = frozenset({CORRELATED, PREDICTS_ALONE, ORDERED_BY_TARGET, ONE_CLASS})
 _LEAK_CODES = {
@@ -102,6 +103,7 @@ _LEAK_CODES = {
     PREDICTS_ALONE: "predicts_alone",
     ORDERED_BY_TARGET: "ordered",
     ONE_CLASS: "one_class",
+    IN_PATH: "in_path",
 }
 LEAK_STRONG = 0.99
 # A number target that is a column times a rate that a few categories fix (an amount in a currency
@@ -457,6 +459,18 @@ def _one_class_share(s: pd.Series, t: pd.Series) -> float | None:
     return share if _ONE_CLASS_SHARE <= share < 1 else None
 
 
+def _under_target(sp: pd.Series, tp: pd.Series) -> bool:
+    """Whether the column is a path whose top folder names the target on (nearly) every row, as
+    the ``path`` of a ZIP of documents does for its ``folder``."""
+    if len(sp) < _LEAK_MIN_ROWS or pdt.infer_dtype(sp) != "string":
+        return False
+    under = (path.startswith(f"{folder}/") for path, folder in zip(sp, tp, strict=True))
+    first = list(itertools.islice(under, _LEAK_MIN_ROWS))
+    if not any(first):  # the usual column: not every row is read
+        return False
+    return tp.nunique() >= 2 and np.mean(first + list(under)) >= LEAK_STRONG
+
+
 def _leak_reason(
     col: ColumnProfile, s: pd.Series, t: pd.Series, t_float: np.ndarray | None
 ) -> tuple[str, float] | None:
@@ -538,14 +552,22 @@ def exact_suspects(
 def _value_suspects(
     df: pd.DataFrame, columns: list[ColumnProfile], target: str
 ) -> list[LeakSuspect]:
-    """The checks on the values: identical, determines and the Pearson correlation."""
+    """The checks on the values: a path under the target's folder (the only one made of an id
+    column too: paths are unique), identical, determines and the Pearson correlation."""
     t = df[target]
     t_float = _as_float(t) if _is_plain_numeric(t.dtype) else None
     suspects = []
     for col in columns:
-        if col.name == target or col.kind in ("id", "constant"):
+        if col.name == target or col.kind == "constant":
             continue
-        found = _leak_reason(col, df[col.name], t, t_float)
+        s = df[col.name]
+        both = (s.notna() & t.notna()).to_numpy()
+        if _under_target(s[both], t[both]):
+            suspects.append(LeakSuspect(col.name, IN_PATH, 1.0))
+            continue
+        if col.kind == "id":
+            continue
+        found = _leak_reason(col, s, t, t_float)
         if found:
             suspects.append(LeakSuspect(col.name, found[0], found[1]))
     return suspects

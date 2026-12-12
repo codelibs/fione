@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import threading
 import time
+import zipfile
 from contextlib import closing
 from urllib.parse import urlsplit
 
@@ -624,3 +625,28 @@ def test_the_class_labels_stay_out_of_what_an_mcp_client_reads_of_the_model(writ
     assert "auc_class[" in seen or "metrics" in seen
     for label in ("Alice", "Bob", "Carol"):
         assert label not in seen
+
+
+def zips():
+    """Documents in two folders to train on, and three unsorted ones with an image to predict."""
+    train, predict = io.BytesIO(), io.BytesIO()
+    with zipfile.ZipFile(train, "w") as archive:
+        for i in range(30):
+            for folder, word in (("invoices", "amount"), ("minutes", "agenda")):
+                archive.writestr(f"{folder}/{i}.txt", f"the {word} of note {i} is to be read")
+    with zipfile.ZipFile(predict, "w") as archive:
+        for i in range(3):
+            archive.writestr(f"{i}.txt", f"an amount of {i} to be read")
+        archive.writestr("a.png", b"x")
+    return train.getvalue(), predict.getvalue()
+
+
+def test_zips_of_documents_train_without_the_path_and_count_what_was_not_read(writes):  # noqa: F811
+    client, user = writes
+    token, project_id = new_run(client, user, spec={"target": "folder"})
+    r = send(client, token, *zips())
+    assert r.status_code == 202, r.text
+    assert r.text == "received; training; the file 'predict': documents not read: 1\n"
+    with closing(connect(client)) as conn:
+        (job,) = jobs(conn)
+    assert job.payload["config"]["ignored_columns"] == ["path"]

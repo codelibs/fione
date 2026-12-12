@@ -1,8 +1,10 @@
 """The one-time upload URL: ``PUT /api/v1/uploads/{token}`` ingests a CSV as the token's user,
 needs no credentials, and answers one 404 for every token it will not use."""
 
+import io
 import logging
 import time
+import zipfile
 from contextlib import closing
 
 import pytest
@@ -312,3 +314,28 @@ def test_creating_a_token_prunes_only_the_ones_that_cannot_be_used(setup):
         assert upload_tokens.claim(conn, claimed) is not None
         assert upload_tokens.claim(conn, live) is not None
         assert upload_tokens.claim(conn, fresh) is not None
+
+
+def test_put_reads_a_zip_of_documents_and_says_what_was_not_read(setup):
+    client, user, project_id = setup
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        archive.writestr("reports/a.md", "# A")
+        archive.writestr("b.png", b"x")
+    r = put(client, make_token(client, user, project_id), out.getvalue())
+    assert r.status_code == 201, r.text
+    record = r.json()
+    assert [c["name"] for c in record["schema"]] == ["path", "folder", "text"]
+    assert record["n_rows"] == 1 and record["skipped"] == {"unsupported": 1}
+    assert "skipped" not in put(client, make_token(client, user, project_id)).json()
+
+
+def test_put_refuses_a_zip_that_unpacks_over_the_limit(make_client):
+    client = make_client(mcp_enabled=True, mcp_write_enabled=True, max_upload_bytes=100_000)
+    user, project_id = new_project(client)
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("a.txt", "x" * 200_000)
+    r = put(client, make_token(client, user, project_id), out.getvalue())
+    assert r.status_code == 413 and "once unpacked" in r.text
+    assert datasets(client, project_id) == []

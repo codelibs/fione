@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icon, breadcrumb, dataset_type, kind_badge, chart, pager with context %}
+{% from "_macros.html" import icon, breadcrumb, dataset_type, kind_badge, chart, pager, skipped_documents with context %}
 {% block title %}{{ dataset.name }} · {{ t('datasets.title') }}{% endblock %}
 {% block scripts %}
 <script src="{{ static('vendor/echarts/echarts.min.js') }}" defer></script>
@@ -17,6 +17,7 @@
     </div>
     {{ dataset_type(t, dataset.type.value) }}
   </header>
+  {{ skipped_documents(t, skipped) }}
   <div class="cluster">
     {% if ctx.can_write and dataset.type.value == "train" %}
     {% if mode == "detailed" %}<a class="btn btn-primary" href="{{ base }}/train">{{ icon("play") }}{{ t('dataset.train') }}</a>{% endif %}
