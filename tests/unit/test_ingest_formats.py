@@ -329,7 +329,39 @@ def test_workbook_with_oversized_styles_is_refused(conn, storage, project):
     book = rezip(
         xlsx_bytes(["a"], [1]),
         "xl/styles.xml",
-        lambda xml: xml.replace(b"</styleSheet>", b" " * (9 * 2**20) + b"</styleSheet>"),
+        lambda xml: xml.replace(b"</styleSheet>", b" " * (5 * 2**20) + b"</styleSheet>"),
     )
     with pytest.raises(IngestError, match="styles or other parts are too large"):
         load(conn, storage, project, book)
+
+
+@pytest.mark.parametrize(
+    "above", [[["Sales report"]], [["Sales report"], [], ["as of May"]], [["Sales report"], []]]
+)
+def test_workbook_title_rows_above_the_header_are_skipped(conn, storage, project, above):
+    ds, _ = load(conn, storage, project, xlsx_bytes(*above, ["a", "b"], [1, 2]))
+    assert ds.schema == [("a", "int64"), ("b", "int64")] and ds.n_rows == 1
+
+
+def test_workbook_row_of_one_cell_stays_the_header_of_a_table_of_one_column(conn, storage, project):
+    ds, _ = load(conn, storage, project, xlsx_bytes(["name"], ["x"], ["y"]))
+    assert ds.schema == [("name", "string")] and ds.n_rows == 2
+
+
+def test_workbook_header_with_an_unnamed_first_column_is_kept(conn, storage, project):
+    ds, _ = load(conn, storage, project, xlsx_bytes([None, "a"], ["r1", "x"]))
+    assert ds.schema == [("column_1", "string"), ("a", "string")] and ds.n_rows == 1
+
+
+def test_workbook_numbers_under_a_lone_name_are_not_taken_for_the_header(conn, storage, project):
+    with pytest.raises(IngestError, match="past the last column name"):
+        load(conn, storage, project, xlsx_bytes(["name"], [1, 2]))
+
+
+@pytest.mark.parametrize("encoding", ["DELTA_BYTE_ARRAY", "DELTA_LENGTH_BYTE_ARRAY"])
+def test_parquet_texts_in_delta_encodings(conn, storage, project, encoding):
+    out = io.BytesIO()
+    table = pa.table({"s": [f"row {i}" for i in range(200)]})
+    pq.write_table(table, out, use_dictionary=False, column_encoding={"s": encoding})
+    ds, df = load(conn, storage, project, out.getvalue())
+    assert ds.n_rows == 200 and df["s"][199] == "row 199"
