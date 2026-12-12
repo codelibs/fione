@@ -1138,6 +1138,8 @@ def retrain_model(request: Request, conn: Conn, pid: str, mid: str, form: Posted
         )
     except ValueError:  # a ConfigError or a target the engine refuses
         raise UiError(422, "retrain.error") from None
+    except DatasetNotFound:  # its file is gone
+        raise UiError(404, "error.not_found") from None
     return RedirectResponse(f"/projects/{pid}/jobs/{job.id}", 303)
 
 
