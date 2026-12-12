@@ -997,18 +997,20 @@ def _filled_rows(rows: Iterable[tuple], max_bytes: int) -> Iterator[tuple[int, l
 
 
 def _title_rows(first: list[tuple[int, list[str], bool]]) -> int:
-    """How many of the ``first`` rows are a title above the header: at most ``_TITLE_ROWS`` rows
-    of one cell in the first column, then a row of two cells or more that are all text, and no
-    row of one cell under it. Anything else is read from the first row, and refused where a
-    later row is wider."""
+    """How many of the ``first`` rows are a title above the header: one row of one cell in the
+    first column, or up to ``_TITLE_ROWS`` of them with an empty row among or under them (rows
+    that follow each other are more likely a column of data), then a row of two cells or more
+    that are all text. Anything else is read from the first row, and refused where a later row
+    is wider."""
     for index, (_, cells, text) in enumerate(first):
         if len(cells) > 1:
-            below = first[index + 1 : index + 2]
+            numbers = [number for number, _, _ in first[: index + 1]]
+            apart = index == 1 or numbers[-1] - numbers[0] > index  # an empty row was left out
             clear = (
                 index <= _TITLE_ROWS
+                and apart
                 and text
                 and sum(bool(cell.strip()) for cell in cells) > 1
-                and all(len(row) > 1 for _, row, _ in below)
             )
             return index if clear else 0
     return 0  # a table of one column
@@ -1019,7 +1021,7 @@ def _write_sheet(rows: Iterable[tuple], out: Path, max_bytes: int) -> bool:
     any title (see ``_title_rows``), and return whether a cell holds a line break. Empty rows are
     skipped."""
     filled = _filled_rows(rows, max_bytes)
-    first = list(itertools.islice(filled, _TITLE_ROWS + 2))
+    first = list(itertools.islice(filled, _TITLE_ROWS + 1))
     width, multiline = None, False
     with out.open("w", encoding="utf-8", newline="") as target:
         writer = csv.writer(target)

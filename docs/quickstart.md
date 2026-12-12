@@ -54,8 +54,8 @@ log can do it.
 ## 4. Get a file to try
 
 An Excel workbook (`.xlsx` or `.xlsm`), a Parquet file, a CSV or JSON file works. Of a workbook
-the first sheet is read: its first row that holds anything is the header (up to three title rows above it,
-with text in the first cell only, are skipped), empty rows are skipped, a
+the first sheet is read: its first row that holds anything is the header (a title row above it, with text
+in the first cell only, is skipped, and so are up to three with an empty row among or under them), empty rows are skipped, a
 formula is read as the value saved with it, and a value to the right of the last column name is
 refused. `.xls` files and workbooks with a password are refused. A Parquet file keeps its column
 types; lists and objects become their JSON text. For both, the upload limit applies to the

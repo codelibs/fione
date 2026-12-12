@@ -391,13 +391,24 @@ def test_parquet_maps_with_text_keys(conn, storage, project):
 @pytest.mark.parametrize(
     "rows",
     [
+        # a column of data with a note beside a later value
         [["comment"], ["good"], ["bad"], ["fine"], ["great", "see note"], ["ok", "x"]],
         [["comment"], ["good"], ["great", "see note"], ["ok"]],
+        [["name"], ["a"], ["b"], ["c", "d"], ["e", "f"]],
+        # more than one title row with nothing to set them apart, or too many of them
+        [["Sales"], ["as of May"], ["a", "b"], [1, 2]],
+        [["1"], [], ["2"], ["3"], ["4"], ["a", "b"], [1, 2]],
     ],
 )
-def test_workbook_data_of_one_column_is_never_dropped_as_a_title(conn, storage, project, rows):
+def test_workbook_rows_that_may_be_data_are_never_dropped_as_a_title(conn, storage, project, rows):
     with pytest.raises(IngestError, match="past the last column name"):
         load(conn, storage, project, xlsx_bytes(*rows))
+
+
+def test_workbook_title_above_a_header_and_a_row_of_one_value(conn, storage, project):
+    book = xlsx_bytes(["Sales 2026"], ["id", "name"], [1], [2, "b"])
+    ds, _ = load(conn, storage, project, book)
+    assert ds.schema == [("id", "int64"), ("name", "string")] and ds.n_rows == 2
 
 
 def test_parquet_dropped_index_of_many_texts_is_counted_once(conn, storage, project):
