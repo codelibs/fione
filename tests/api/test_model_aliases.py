@@ -95,6 +95,16 @@ def test_deleting_a_name_or_its_model(world):
     assert client.get(base, headers=world["ed"]).json() == []
 
 
+def test_deleting_the_model_a_name_left_leaves_nothing_to_go_back_to(world):
+    client, base = world["client"], f"/api/v1/projects/{world['p']}/model-aliases"
+    put(world, world["first"])
+    put(world, world["second"])
+    assert client.delete(f"/api/v1/models/{world['first']}", headers=world["ed"]).status_code == 204
+    [alias] = client.get(base, headers=world["ed"]).json()
+    assert (alias["model_id"], alias["previous_model_id"]) == (world["second"], None)
+    assert client.post(base + "/production/revert", headers=world["ed"]).status_code == 409
+
+
 def test_who_may_name_which_model(world):
     assert put(world, world["first"], who="vi").status_code == 403
     assert put(world, world["other"]).status_code == 404  # a model of another project
