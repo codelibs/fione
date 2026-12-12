@@ -103,11 +103,6 @@ lies outside the range of the training rows (below their least or above their gr
 names each such column, the share of rows and the training range; the time column of a time split,
 whose later rows lie beyond by design, is not checked.
 
-**Keep a report.** **Download a report** at the foot of the summary saves one HTML file about the
-model: the columns of the training data and how each was used, the metrics and how they were
-measured, the training settings, the leaderboard, the importance of the inputs and the warnings of
-the training. It opens in a browser without the server.
-
 ## 7. Serve the model
 
 The summary's card *Serve it from your own system* offers **Download the serving bundle** and
@@ -138,6 +133,11 @@ curl -s -X POST localhost:8081/invocations -H 'Content-Type: application/json' -
 Press Ctrl+C to stop it. The prediction API has no authentication, and `-p 8081:8080` opens it on
 every network interface of this machine; to keep it on this machine only, use
 `-p 127.0.0.1:8081:8080`. See [Fione Serving](serving.md) for the API.
+
+**Keep a report.** **Download a report** at the foot of the summary saves one HTML file about the
+model: the columns of the training data and how each was used, the metrics and how they were
+measured, the training settings, the leaderboard, the importance of the inputs and the warnings of
+the training. It opens in a browser without the server.
 
 ## Beyond the wizard
 
