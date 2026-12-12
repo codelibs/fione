@@ -1,6 +1,8 @@
 """The Tweedie variants of the boosting families: late candidates for a target that is 0 or more
 and often exactly 0."""
 
+import json
+
 import joblib
 import numpy as np
 import pandas as pd
@@ -106,6 +108,24 @@ def test_a_tweedie_variant_predicts_a_mean_of_0_or_more(name):
     pred = spec.predict(model, X[400:])
     assert pred.min() >= 0
     assert 0.3 * y.mean() < pred.mean() < 3 * y.mean()
+
+
+def _objective(name, model):
+    """The loss the fitted booster says it learned."""
+    if name == "LightGBM_Tweedie":
+        return model.booster_.params["objective"]
+    if name == "XGBoost_Tweedie":
+        return json.loads(model.get_booster().save_config())["learner"]["objective"]["name"]
+    return model.get_all_params()["loss_function"]
+
+
+@pytest.mark.parametrize("name", TWEEDIE_ORDER)
+def test_a_tweedie_variant_learns_with_the_tweedie_loss(name):
+    df = _claims(300)
+    X, y = df[["a", "b"]], df["y"].to_numpy()
+    spec = FAMILIES[name]("regression", 0)
+    model = spec.fit(spec.defaults, X[:200], y[:200], X[200:], y[200:], Deadline(60))
+    assert "tweedie" in _objective(name, model).lower()
 
 
 def test_contributions_of_a_model_with_tweedie_members_add_up_to_its_prediction(tmp_path):
