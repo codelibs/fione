@@ -4248,9 +4248,10 @@ def _list_models(ctx: ToolContext, args: dict) -> dict:
             "target": clean_text(m.target),
             "dataset_id": m.dataset_id,
             "best_model": clean_text(m.best_model),
-            "aliases": list(m.aliases),
-            "description": clean_text(m.description, max_len=200),
         }
+        # only when set: a chat's context is small
+        | ({"aliases": list(m.aliases)} if m.aliases else {})
+        | ({"description": clean_text(m.description, max_len=200)} if m.description else {})
         for m in result["models"]
     ]
     return result
@@ -4449,8 +4450,7 @@ for _tool in (
     Tool(
         "list_models",
         "The trained models of a project, newest first: id, name, task, target, the dataset "
-        "they were trained on, the best model, the names such as `production` that point at it "
-        "and its description.",
+        "they were trained on and the best model.",
         _schema({"project_id": _PROJECT}, ["project_id"]),
         True,
         _list_models,

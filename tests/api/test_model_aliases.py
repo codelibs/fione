@@ -126,7 +126,7 @@ def test_the_tools_see_and_set_names(world):
     assert not result["isError"], result
     listed = call(client, headers, "list_models", {"project_id": world["p"]})
     found = json.loads(listed["content"][0]["text"])["models"]
-    assert {m["name"]: m["aliases"] for m in found} == {"first": ["production"], "second": []}
+    assert {m["name"]: m.get("aliases") for m in found} == {"first": ["production"], "second": None}
     arguments["model_id"] = world["other"]
     assert call(client, headers, "set_model_alias", arguments)["isError"]
     assert call(client, world["vi"], "set_model_alias", arguments | {"model_id": world["second"]})[
@@ -191,5 +191,5 @@ def test_the_tools_show_two_hundred_characters_of_a_description(world):
     world["client"].patch(path, json={"description": "d" * 300}, headers=world["ed"])
     listed = call(world["client"], world["ed"], "list_models", {"project_id": world["p"]})
     found = json.loads(listed["content"][0]["text"])["models"]
-    shown = {m["name"]: m["description"] for m in found}["first"]
+    shown = {m["name"]: m.get("description") for m in found}["first"]
     assert 195 <= len(shown) <= 201, len(shown)
