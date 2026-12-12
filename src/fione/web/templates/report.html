@@ -52,6 +52,7 @@ progress { width: 14rem; }
 
 {% if leaderboard %}
 <h2>{{ t('model.tab.leaderboard') }}</h2>
+<p class="muted">{{ t('model.board_hint', metric=t('metric.' ~ sort_metric) if sort_metric else "—") }}</p>
 <table>
   <tr><th scope="col">{{ t('model.col.model') }}</th><th scope="col" class="num">{{ t('model.col.score') }}</th><th scope="col" class="num">{{ t('model.col.spread') }}</th><th scope="col" class="num">{{ t('model.col.weight') }}</th></tr>
   {% for row in leaderboard %}

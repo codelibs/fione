@@ -8,13 +8,19 @@ from fastapi.responses import Response
 from fione.api.deps import Conn
 from fione.api.schemas import event_out
 from fione.engine import metrics as engine_metrics
-from fione.engine.artifact import UntrustedArtifactError, read_manifest
 from fione.jobs import store
 from fione.models.service import ModelRecord
 from fione.projects import service as projects
 from fione.projects.service import DatasetNotFound
 from fione.web.access import model_in, page
-from fione.web.models_ui import IMPORTANCE_ROWS, _config, _leaderboard, _number, _share
+from fione.web.models_ui import (
+    IMPORTANCE_ROWS,
+    _config,
+    _leaderboard,
+    _number,
+    _share,
+    _sort_metric,
+)
 from fione.web.views import render
 
 router = APIRouter(include_in_schema=False)
@@ -34,17 +40,12 @@ def _events(conn, record: ModelRecord) -> list | None:
     return [event_out(i, e, admin=False)["data"] for i, e in events if e.type == "notice"]
 
 
-def _columns(record: ModelRecord, dataset, inputs: list[str], notices: list) -> list[tuple]:
-    """``(column, use key, detail)`` of every column of the training data; without the data,
-    of what the model and its settings name."""
+def _columns(record: ModelRecord, dataset, inputs: list[str]) -> list[tuple]:
+    """``(column, use key, role)`` of every column of the training data; without the data, of
+    what the model and its settings name. Training leaves a column of the data out by itself
+    only where it has one value or none."""
     config = record.config if isinstance(record.config, dict) else {}
     left_out = config.get("ignored_columns") or []
-    constant = {
-        column
-        for notice in notices
-        if notice.get("kind") == "columns_left_out"
-        for column in notice.get("columns", [])
-    }
     roles: dict[str, str] = {}
     for key, value in config.items():
         if key.endswith("_column") and isinstance(value, str):
@@ -62,10 +63,8 @@ def _columns(record: ModelRecord, dataset, inputs: list[str], notices: list) -> 
             use = "input"
         elif name in left_out:
             use = "excluded"
-        elif name in constant:
-            use = "constant"
         else:
-            use = "role" if name in roles else "unused"
+            use = "role" if name in roles else "constant"
         found.append((name, f"report.use.{use}", roles.get(name)))
     return found
 
@@ -74,11 +73,6 @@ def _columns(record: ModelRecord, dataset, inputs: list[str], notices: list) -> 
 def report(request: Request, conn: Conn, pid: str, mid: str) -> Response:
     ctx = page(request, conn, pid)
     record = model_in(conn, ctx, mid)
-    try:
-        manifest = read_manifest(request.app.state.storage, record.storage_prefix)
-        inputs = manifest.columns
-    except UntrustedArtifactError:
-        inputs = []
     dataset = None
     if record.dataset_id is not None:
         try:
@@ -88,6 +82,7 @@ def report(request: Request, conn: Conn, pid: str, mid: str) -> Response:
     notices = _events(conn, record)
     importance = record.importance if isinstance(record.importance, dict) else {}
     metrics = record.metrics if isinstance(record.metrics, dict) else {}
+    sort_metric = _sort_metric(record)
     response = render(
         request,
         "report.html",
@@ -97,7 +92,7 @@ def report(request: Request, conn: Conn, pid: str, mid: str) -> Response:
         created=record.created_at,
         made=time.time(),
         dataset=dataset,
-        columns=_columns(record, dataset, inputs, notices or []),
+        columns=_columns(record, dataset, list(importance)),  # it names every input
         config=_config(record),
         metric_rows=[
             (str(name), _number(value))
@@ -106,6 +101,7 @@ def report(request: Request, conn: Conn, pid: str, mid: str) -> Response:
         ],
         known_metrics=engine_metrics.REGISTRY,
         leaderboard=_leaderboard(record),
+        sort_metric=sort_metric,
         importance=sorted(
             ((str(k), _share(v)) for k, v in importance.items()), key=lambda kv: (-kv[1], kv[0])
         )[:IMPORTANCE_ROWS],

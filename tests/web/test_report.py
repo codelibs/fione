@@ -1,10 +1,12 @@
 from contextlib import closing
+from types import SimpleNamespace
 
 from api_helpers import connect
 from fione import i18n
 from fione.engine.events import Event
 from fione.jobs import store
 from fione.jobs.store import JobStatus
+from fione.web.report import _columns
 from web_helpers import make_world
 
 
@@ -32,7 +34,7 @@ def test_the_report_is_one_file_about_the_model(make_client):
         owner = conn.execute("SELECT id FROM users WHERE username = 'ed'").fetchone()[0]
         job = store.enqueue(conn, "automl", world.p, owner, {})
         store.claim_job(conn, job.id, "t")
-        notice = {"message": "look at <b>this</b>", "kind": "columns_left_out", "columns": ["flat"]}
+        notice = {"message": "look at <b>this</b>", "kind": "columns_left_out"}
         store.append_event(conn, job.id, Event("notice", 0.0, notice))
         store.finish_job(conn, job.id, JobStatus.DONE, result={})
     update(world, job_id=job.id, dataset_id=world.ids[world.p]["train"])
@@ -62,3 +64,18 @@ def test_the_report_of_a_model_whose_data_and_job_are_gone(make_client):
     assert page.status_code == 200, page.text
     assert t("report.data_gone") in page.text and t("report.no_log") in page.text
     assert "petal width (cm)" in page.text
+
+
+def test_every_column_training_left_out_by_itself_is_said_to_be_constant():
+    config = {"ignored_columns": ["id"], "weight_column": "w"}
+    record = SimpleNamespace(config=config, target="y")
+    names = ["x", "y", "id", "w", *[f"flat{i}" for i in range(8)]]
+    dataset = SimpleNamespace(schema=[(name, "int") for name in names])
+
+    uses = {
+        name: use.removeprefix("report.use.") for name, use, _ in _columns(record, dataset, ["x"])
+    }
+
+    assert uses == {"x": "input", "y": "target", "id": "excluded", "w": "role"} | {
+        f"flat{i}": "constant" for i in range(8)
+    }

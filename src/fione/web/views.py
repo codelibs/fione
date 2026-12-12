@@ -480,8 +480,7 @@ def wants_html(request: Request) -> bool:
 def install(app: FastAPI) -> None:
     """Serve the UI's pages at ``/`` and its assets under ``/static``, and show errors of
     browser requests outside the API (unknown paths, oversized uploads) as HTML pages."""
-    from fione.web import (
-        # they import this module
+    from fione.web import (  # they import this module
         account_ui,
         admin_ui,
         assistant_ui,
