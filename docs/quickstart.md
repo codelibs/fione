@@ -79,10 +79,11 @@ only, no OCR) and Word (`.docx`, the body) are read. Other files, images and arc
 ZIP among them, and files that cannot be read (damaged, encrypted, without text such as a scanned
 PDF, or too large) are left out: the upload says how many for each reason, and a ZIP with nothing
 to read is refused. To learn which folder a document belongs to, sort the documents into one folder
-per answer and compress those folders themselves (not a folder that holds them, which would then be
-everyone's `folder`), and choose `folder` as the column to predict. `path` starts with the answer,
+per answer and compress them (or the folder that holds them: a folder that holds every file is not
+part of the paths), and choose `folder` as the column to predict. `path` starts with the answer,
 so it is left unchecked then; with the REST API or the SDK, put it in `ignored_columns`. A file at
-the root has no `folder`, and training needs one on every row.
+the root has no `folder`, and training needs one on every row: the training screen says how to set
+those rows aside and predict them.
 
 To try with the classic iris flowers, export the copy that
 ships with scikit-learn from the running container:

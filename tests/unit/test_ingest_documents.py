@@ -141,8 +141,8 @@ def test_one_row_per_document(load):
 @pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "cp932", "euc_jp"])
 def test_japanese_encodings(load, encoding):
     text = "これは日本語の文書です。表とソースを含みます。"
-    rows, _ = load(zip_bytes({"議事録/一.txt": text.encode(encoding)}))
-    assert rows == [("議事録/一.txt", "議事録", text)]
+    rows, _ = load(zip_bytes({"議事録/一.txt": text.encode(encoding), "a.txt": "a"}))
+    assert rows == [("議事録/一.txt", "議事録", text), ("a.txt", None, "a")]
 
 
 @pytest.mark.parametrize("encoding", ["cp932", "utf-8"])
@@ -150,9 +150,9 @@ def test_names_not_marked_as_utf8(load, encoding):
     # written by Japanese Windows (cp932) and macOS (UTF-8): no flag, so zipfile reads cp437
     name = "表示/予定.txt".encode(encoding)
     placeholder = b"x" * len(name)
-    data = zip_bytes({placeholder.decode(): "text"}).replace(placeholder, name)
+    data = zip_bytes({placeholder.decode(): "text", "a.txt": "a"}).replace(placeholder, name)
     rows, _ = load(data)
-    assert rows == [("表示/予定.txt", "表示", "text")]
+    assert rows == [("表示/予定.txt", "表示", "text"), ("a.txt", None, "a")]
 
 
 def test_what_is_not_read_is_counted_by_reason(load):
@@ -191,15 +191,26 @@ def test_system_files_are_ignored(load):
                 "a/.DS_Store": b"\x00",
                 "a/~$draft.docx": b"\x00",
                 "Thumbs.db": b"\x00",
+                "y.txt": "y",
             }
         )
     )
-    assert rows == [("a/x.txt", "a", "x")] and skipped == {}
+    assert rows == [("a/x.txt", "a", "x"), ("y.txt", None, "y")] and skipped == {}
 
 
 def test_windows_separators_and_parent_references(load):
     rows, _ = load(zip_bytes({"a\\b.txt": "one", "../../c.txt": "two", "/d/e.txt": "three"}))
     assert [r[:2] for r in rows] == [("a/b.txt", "a"), ("c.txt", None), ("d/e.txt", "d")]
+
+
+def test_a_folder_that_holds_every_file_is_not_part_of_the_paths(load):
+    files = {"batch/paid/a.txt": "x", "batch/unpaid/b.txt": "y", "batch/c.txt": "z"}
+    rows, _ = load(zip_bytes({**files, "__MACOSX/batch/._c.txt": "junk"}))
+    assert [r[:2] for r in rows] == [
+        ("paid/a.txt", "paid"),
+        ("unpaid/b.txt", "unpaid"),
+        ("c.txt", None),
+    ]
 
 
 def test_a_gzipped_zip(load):
