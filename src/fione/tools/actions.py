@@ -6,7 +6,7 @@ write access to the project, the same job. The chat assistant never lists or cal
 
 import pyarrow as pa
 
-from fione.auth.roles import can_access_project
+from fione.auth.roles import Scope, can_access_project
 from fione.engine.config import TargetError
 from fione.jobs.store import Job
 from fione.models import service as models
@@ -173,6 +173,7 @@ for _tool in (
         ),
         False,
         _start_training,
+        frozenset({Scope.TRAIN}),
     ),
     Tool(
         "start_batch_predict",

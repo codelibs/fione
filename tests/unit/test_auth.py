@@ -333,10 +333,11 @@ def test_create_token_returns_record_and_list_tokens(conn):
     assert token.startswith("fione_")
     assert (record.user_id, record.name, record.revoked) == (alice.id, "ci", False)
     assert record.created_at
-    assert service.user_from_token(conn, token) == alice
     service.issue_token(conn, bob.id, "other")
     assert service.list_tokens(conn, alice.id) == [record]
     assert service.get_token(conn, record.id) == record
+    assert service.user_from_token(conn, token) == alice
+    assert service.get_token(conn, record.id).last_used_at
     assert service.get_token(conn, 999) is None
     service.revoke_token(conn, record.id)
     assert service.list_tokens(conn, alice.id)[0].revoked is True

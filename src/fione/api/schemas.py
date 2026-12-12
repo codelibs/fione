@@ -10,6 +10,7 @@ from typing import Annotated, Any, Literal
 import numpy as np
 from fastapi import Path
 from pydantic import (
+    AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
@@ -19,7 +20,7 @@ from pydantic import (
 )
 
 from fione.auth.passwords import MIN_PASSWORD_LENGTH
-from fione.auth.roles import ProjectAccess, Role, User
+from fione.auth.roles import ProjectAccess, Role, Scope, User
 from fione.auth.service import ApiToken
 from fione.engine.diagnostics import _label
 from fione.engine.events import Event
@@ -79,6 +80,8 @@ class UserPatch(Body):
 
 class TokenIn(Body):
     name: Name
+    scopes: list[Scope] | None = None  # ``read`` is always added; None: all the caller has
+    expires_at: AwareDatetime | None = None
 
 
 class ProjectIn(Body):
@@ -171,6 +174,10 @@ def token_out(token: ApiToken) -> dict:
         "name": token.name,
         "created_at": token.created_at,
         "revoked": token.revoked,
+        "scopes": [s.value for s in Scope if s in token.scopes],
+        "expires_at": token.expires_at,
+        "expired": token.expired,
+        "last_used_at": token.last_used_at,
     }
 
 

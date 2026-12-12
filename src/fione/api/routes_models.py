@@ -20,12 +20,13 @@ from fione.api.deps import (
     ProjectContext,
     authorize,
     project_access,
+    token_scopes,
 )
 from fione.api.downloads import attachment, content_disposition, tmp_dir
 from fione.api.errors import ApiError, not_found, service_errors
 from fione.api.routes_jobs import EXPORT_KIND, export_key
 from fione.api.schemas import IdPath, model_out
-from fione.auth.roles import User
+from fione.auth.roles import ALL_SCOPES, User
 from fione.config import load_secret
 from fione.engine.artifact import UntrustedArtifactError
 from fione.jobs import store
@@ -154,6 +155,7 @@ def _too_large() -> ApiError:
 
 
 @router.post("/projects/{project_id}/models/import", status_code=201, openapi_extra=_IMPORT_SCHEMA)
+@token_scopes(*ALL_SCOPES)  # a trusted model file runs code with the server's rights
 async def import_(project_id: str, admin: AdminUser, request: Request, conn: Conn) -> dict:
     """Import a model export zip (multipart ``file``). Admin only: the file holds a pickle.
 
