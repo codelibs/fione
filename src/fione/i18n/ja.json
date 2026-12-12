@@ -646,7 +646,7 @@
   "train.f.monotone": "単調制約",
   "train.f.monotone_up": "増えても予測が下がらない列",
   "train.f.monotone_down": "増えても予測が上がらない列",
-  "train.h.monotone": "回帰か2クラス分類で使えます。制約を守れるブースティングのモデルだけを探索し、派生特徴量は追加しません。",
+  "train.h.monotone": "回帰か2クラス分類で使えます。2クラス分類では、クラス名を順に並べて2番目のクラスの確率に対する制約になります。制約を守れるブースティングのモデルだけを探索し、派生特徴量は追加しません。",
   "train.error.monotone": "各列はどちらか一方の一覧だけで選んでください。",
   "train.f.feature_engineering": "派生特徴量を追加",
   "train.f.stopping_rounds": "停止ラウンド数",

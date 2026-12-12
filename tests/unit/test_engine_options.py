@@ -182,6 +182,28 @@ def test_the_scores_are_weighted():
     assert model.metrics["rmse"] < 0.1
 
 
+def test_kept_predictions_stay_with_their_rows_under_weights():
+    rng = np.random.default_rng(0)
+    x, w = rng.uniform(-2, 2, 300), rng.integers(0, 4, 300)
+    df = pd.DataFrame({"x": x, "w": w, "y": 10 * x + rng.normal(0, 0.1, 300)})
+    model = fit(
+        df, target="y", weight_column="w", algorithms=["LightGBM"], keep_cv_predictions=True
+    )
+    kept = np.asarray(model.cv_predictions, dtype="float64")
+    assert np.isnan(kept[w == 0]).all()  # validated no time at all
+    assert np.isfinite(kept[w > 1]).all()
+    assert np.nanmedian(np.abs(kept - df["y"])) < 3.0  # (about 10 when the rows are mixed up)
+
+
+def test_a_constraint_on_two_classes_holds_for_the_second_in_sorted_order():
+    rng = np.random.default_rng(0)
+    x = rng.uniform(-2, 2, 300)
+    y = np.where(x + rng.normal(0, 0.7, 300) > 0, "churn", "stay")  # "churn" rises with x
+    model = fit(pd.DataFrame({"x": x, "y": y}), target="y", monotone_constraints={"x": 1})
+    proba = model.predict_proba(pd.DataFrame({"x": np.linspace(-2, 2, 21)}))
+    assert (np.diff(proba["stay"]) >= -1e-9).all()
+
+
 def test_every_repeat_validates_the_same_weighted_rows():
     y = np.arange(100) % 2
     folds = search.repeat_folds(y, "classification", 5, repeats=3)
