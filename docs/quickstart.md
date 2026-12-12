@@ -1088,8 +1088,9 @@ The training form, `start_training` and the REST API take these settings.
   `ExtraTrees`, `DeepLearning`, `TextEmbedding`.
 - **Row weight column** (`weight_column`): numbers of 0 or more that say how much each row counts
   (2: as two rows; 0: not at all). It is not an input. Rows are weighted in training, and a
-  validation row counts in the scores about as often as its weight. It cannot be used with extra
-  training data.
+  validation row counts in the scores about as often as its weight over the mean weight (a row
+  of far less than the mean may count in none, and then has no kept prediction). It cannot be
+  used with extra training data.
 - **Monotone constraints** (`monotone_constraints`, such as `{"price": -1, "quality": 1}`): with 1
   the prediction never falls when the column rises, with -1 it never rises. For number columns, in
   a regression or with two classes. Only the boosting models that hold to them are searched, and

@@ -7,6 +7,7 @@ import pytest
 from fione.engine import search
 from fione.engine.automl import AutoML
 from fione.engine.config import ConfigError, TrainConfig
+from fione.tools import builtin
 
 
 def fit(df, **config):
@@ -195,3 +196,16 @@ def test_weighted_folds_take_rows_of_equal_weight_once():
     assert search.weighted_folds(folds, np.full(5, 3.0))[0][1].tolist() == [2, 3, 4]
     taken = search.weighted_folds(folds, np.array([1, 1, 0.0, 2.0, 1.0]))[0][1].tolist()
     assert taken == [3, 3, 4]
+
+
+def test_prediction_needs_no_weight_column():
+    df, _ = weighted_data()
+    model = fit(df, target="y", weight_column="w", algorithms=["LightGBM"])
+    assert "w" not in model.columns
+    assert len(model.predict(df.drop(columns=["w", "y"]))) == len(df)
+
+
+def test_job_events_name_the_constrained_columns():
+    config = {"monotone_constraints": {"price": -1}}
+    shown = builtin._event_value("config", config, "config", False, 0, False)
+    assert shown == {"monotone_constraints": {"price": -1}}
