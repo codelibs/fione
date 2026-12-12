@@ -1673,6 +1673,73 @@ def test_propose_groups_by_a_category_whose_test_values_are_new(env, test_titles
     assert {"repeated_id", "group_column_for_test"}.isdisjoint(codes(result))  # it is no id
 
 
+def _visits(repeating: float, rows=600, seed=0):
+    """Rows of visits: a share of the rows are of a person who comes back (5 rows each), the
+    rest of a person seen once, so a value is on 1.2 rows on average, whatever ``repeating``."""
+    rng = np.random.default_rng(seed)
+    n_back = int(rows * repeating) // 5
+    person = np.concatenate([np.repeat(np.arange(n_back), 5), np.arange(n_back, n_back + rows)])
+    person = person[:rows]
+    rng.shuffle(person)
+    frame = _table(rows, seed)
+    frame["person"] = 100_000 + 2 * person  # whole numbers, the odd ones between them unused
+    return frame
+
+
+@pytest.mark.parametrize(("repeating", "grouped"), [(0.4, True), (0.02, False)])
+def test_propose_groups_by_a_number_whose_test_values_are_new_and_some_rows_share(
+    env, repeating, grouped
+):
+    # persons seen once and persons who come back: on 1.5 rows a value on average, below the
+    # two rows the id rule asks, yet the visits of one person sit in both halves of a shuffled
+    # validation. The test is about other persons.
+    frame = _visits(repeating)
+    test = pd.DataFrame({"x": 0.0, "z": 0.0, "c": "a", "person": 100_001 + 2 * np.arange(30)})
+    result = _propose_train_and_test(env, frame, test)
+    assert result["config"]["cv_group_column"] == ("person" if grouped else None)
+    assert ("group_column_new_values" in codes(result)) is grouped
+    assert ("person" in result["config"]["ignored_columns"]) is grouped
+
+
+def test_propose_does_not_group_by_a_number_whose_test_values_are_seen(env):
+    frame = _visits(0.4)
+    test = pd.DataFrame({"x": 0.0, "z": 0.0, "c": "a", "person": frame["person"].iloc[:30].values})
+    result = _propose_train_and_test(env, frame, test)
+    assert result["config"]["cv_group_column"] is None
+
+
+@pytest.mark.parametrize("shape", ["wide", "heavy_tail", "few_values"])
+def test_propose_does_not_group_by_a_whole_number_measurement_of_the_same_rows(env, shape):
+    # an area, an amount or a duration in whole units: the test rows come from the same
+    # distribution as the training rows, so whatever repeats there is met in the test rows too
+    # and the rest is spread over the same range; a column that is a feature, not a group
+    rng = np.random.default_rng(3)
+    rows = 1000
+    if shape == "wide":
+        area = rng.integers(500, 50_000, rows)
+    elif shape == "heavy_tail":
+        area = np.round(np.exp(rng.normal(6, 1.5, rows))).astype(int)
+    else:
+        area = rng.integers(0, 120, rows)
+    frame = _table(rows, 3)
+    frame["area"] = area
+    test = pd.DataFrame(
+        {"x": 0.0, "z": 0.0, "c": "a", "area": np.random.default_rng(4).choice(area, 200)}
+        if shape == "few_values"
+        else {"x": 0.0, "z": 0.0, "c": "a", "area": _like(area, 200, 4)}
+    )
+    result = _propose_train_and_test(env, frame, test)
+    assert result["config"]["cv_group_column"] is None
+    assert "area" not in result["config"]["ignored_columns"]
+
+
+def _like(area, rows, seed):
+    """New rows of a measurement drawn as ``area`` was: resampled with a little noise, so most
+    of their values are not among the training ones."""
+    rng = np.random.default_rng(seed)
+    return np.maximum(0, rng.choice(area, rows) + rng.integers(-3, 4, rows))
+
+
 def test_a_category_of_few_values_or_of_one_row_each_is_no_group_for_new_test_values(env):
     frame = _table()
     frame["shade"] = [f"shade {i % 5}" for i in range(len(frame))]  # 5 values: too few
@@ -5495,3 +5562,57 @@ def test_no_derived_target_warning_for_a_target_that_the_columns_do_not_give(env
     )
     result = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "revenue"})
     assert "leak_derived" not in codes(result) and "leak_derived_pair" not in codes(result)
+
+
+def test_propose_groups_by_new_persons_beside_a_code_that_repeats_in_the_test(env):
+    # a column named like an id that is a code (60 values on many rows, all in the test too) is
+    # the repeated id of the table, and no group; the persons, not in the test, are the group
+    frame = _visits(0.4)
+    frame["source_id"] = [i % 60 for i in range(len(frame))]
+    test = pd.DataFrame(
+        {
+            "x": 0.0,
+            "z": 0.0,
+            "c": "a",
+            "person": 100_001 + 2 * np.arange(30),
+            "source_id": np.arange(30) % 60,
+        }
+    )
+    result = _propose_train_and_test(env, frame, test)
+    assert result["config"]["cv_group_column"] == "person"
+    assert "group_column_new_values" in codes(result)
+
+
+def test_propose_does_not_group_by_a_date_written_as_a_whole_number(env):
+    # a day as 20240115 on 5 rows each, the test on the days between: values the training rows
+    # lack, repeated over rows and inside their range, but a time and no person: no group
+    frame = _table()
+    days = pd.date_range("2024-01-01", periods=240).strftime("%Y%m%d").astype(int).to_numpy()
+    frame["day"] = np.repeat(days[::2], 5)[: len(frame)]  # every other day, 5 rows each
+    test = pd.DataFrame({"x": 0.0, "z": 0.0, "c": "a", "day": np.repeat(days[1:30:2], 2)})
+    result = _propose_train_and_test(env, frame, test)
+    assert result["config"]["cv_group_column"] != "day"
+    assert "day" not in result["config"]["ignored_columns"]
+
+
+def test_propose_does_not_group_by_a_number_the_test_has_beyond_the_training_range(env):
+    # new values above every training value (an order number that goes on) are later rows, not
+    # other people between the training ones
+    frame = _visits(0.4)
+    test = pd.DataFrame({"x": 0.0, "z": 0.0, "c": "a", "person": 10_000_000 + np.arange(30)})
+    result = _propose_train_and_test(env, frame, test)
+    assert result["config"]["cv_group_column"] is None
+
+
+def test_propose_finds_the_group_category_among_the_many_whole_number_columns(env):
+    # five whole-number measures with many values (about 450 each), and a category of new titles
+    frame = _table()
+    rng = np.random.default_rng(1)
+    for i in range(5):
+        frame[f"amount{i}"] = rng.integers(0, 400, len(frame))
+    frame["title"] = [f"title {i % 60}" for i in range(len(frame))]
+    test = pd.DataFrame({"x": 0.0, "z": 0.0, "c": "a", "title": np.repeat(["new 1", "new 2"], 15)})
+    for i in range(5):
+        test[f"amount{i}"] = rng.integers(0, 400, len(test))
+    result = _propose_train_and_test(env, frame, test)
+    assert result["config"]["cv_group_column"] == "title"
