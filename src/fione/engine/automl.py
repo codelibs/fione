@@ -194,6 +194,8 @@ FAMILY_WEIGHTS = {
 }
 # The families that hold to monotone_constraints, the only ones searched with them.
 MONOTONE_FAMILIES = ("LightGBM", "CatBoost", "XGBoost", "LightGBM_Extra")
+# The families that can keep every tree to one input, the only ones searched for ``additive``.
+ADDITIVE_FAMILIES = ("LightGBM", "LightGBM_Extra", "LightGBM_L1")
 # The families that can learn a quantile, the only ones searched for a ``quantile``.
 QUANTILE_FAMILIES = tuple(f for f in FAMILY_ORDER if FAMILIES[f].quantile_objective)
 # Run after the others, in the search time they leave (see the module docstring); each only
@@ -510,6 +512,7 @@ def _allowed(family: str, config: TrainConfig) -> bool:
         (config.algorithms is None or algorithm in config.algorithms)
         and algorithm not in config.exclude_algorithms
         and (not config.monotone_constraints or family in MONOTONE_FAMILIES)
+        and (not config.additive or family in ADDITIVE_FAMILIES)
     )
 
 
@@ -555,15 +558,20 @@ class AutoML:
         self.tweedie = [f for f in TWEEDIE_ORDER if families is None or f in families]
         self.median = [f for f in MEDIAN_ORDER if families is None or f in families]
         self.extra = [f for f in EXTRA_ORDER if families is None or f in families]
-        if config.algorithms or config.exclude_algorithms or config.monotone_constraints:
+        narrowed = config.algorithms or config.exclude_algorithms
+        if narrowed or config.monotone_constraints or config.additive:
             for tier in (self.families, self.late, self.median, self.tweedie, self.extra):
                 tier[:] = [f for f in tier if _allowed(f, config)]
             if not (self.families or self.late):
                 raise ConfigError(
                     "no algorithm is left to search: algorithms, exclude_algorithms, "
-                    "monotone_constraints and quantile leave none"
+                    "monotone_constraints, additive and quantile leave none"
                 )
         self._monotone: tuple[int, ...] | None = None  # by view column, set in each fit
+        # with ``additive``, the view columns of each input, set in each fit
+        self._interactions: list[list[int]] | None = None
+        # True: the final model is one model, not an average (see ``_fit_once``)
+        self._one_model = False
         self._leaked: set[str] = set()  # the columns ``_notice_leaks`` named in this fit
 
     def _event(self, type: str, **data) -> None:
@@ -1819,7 +1827,7 @@ class AutoML:
         rating_cuts = 3 <= len(ratings) <= metrics.MAX_ORDINAL_CLASSES and bool(
             (ratings == np.round(ratings)).all()
         )
-        if c.quantile is None and not c.monotone_constraints:
+        if c.quantile is None and not (c.monotone_constraints or c.additive):
             more = None if extra is None else (X.iloc[own:].reset_index(drop=True), y[own:])
             groups, tried = self._engineer(
                 X_own, y[:own], task, nfolds, deadline, row_groups, X, more, own_df
@@ -1827,7 +1835,13 @@ class AutoML:
         else:  # the gate judges a feature on squared error
             groups, tried = [], None
             if c.feature_engineering:
-                why = "monotone_constraints" if c.monotone_constraints else "a quantile"
+                why = (
+                    "monotone_constraints"
+                    if c.monotone_constraints
+                    else "additive"
+                    if c.additive
+                    else "a quantile"
+                )
                 self._notice(f"derived features are not tried with {why}")
         try:
             prep = Prep().fit(X, groups, y, trend=c.time_column, deadline=deadline)
@@ -1840,6 +1854,7 @@ class AutoML:
         self._monotone = None
         if c.monotone_constraints:
             self._monotone = _monotone_signs(prep, c.monotone_constraints, task, len(classes))
+        self._interactions = _by_input(prep) if c.additive else None
         self._leaked = set()
         leak_secs = min(LEAK_SECS, LEAK_SHARE * max(deadline.remaining(), 0.0))
         leak_start = time.monotonic()
@@ -2015,6 +2030,13 @@ class AutoML:
             for name, p in oof.items()
         }
         pick = max if sort_metric in metrics.HIGHER_IS_BETTER else min
+        # An average of the probabilities of additive models is not additive in log-odds, so
+        # neither candidates, seeds nor fold models are averaged then.
+        self._one_model = c.additive and task == "classification"
+        if self._one_model:
+            found = {k: v for k, v in scores.items() if np.isfinite(v)} or scores
+            best = pick(found, key=found.get)
+            weights = {name: float(name == best) for name in weights}
         # (a tuned decision has no threshold yet: these progress scores count at argmax)
         ensemble_score = metrics.value(
             sort_metric, y_seen[rows], original(_blend(oof, weights)), prior, c.quantile
@@ -2610,6 +2632,7 @@ class AutoML:
                     quantile=c.quantile,
                     embedding=c.embedding_for(name),
                     monotone=self._monotone,
+                    interactions=self._interactions,
                 )
             except NoModelError as e:
                 if late:
@@ -2796,7 +2819,7 @@ class AutoML:
             # time-ordered fold models learned from fewer rows than all and none from the latest
             # ones: every family is refit then, and only the last fold model, with the most rows,
             # stands in when there is no refit
-            models = result.models[-1:] if ahead else result.models
+            models = result.models[-1:] if ahead or self._one_model else result.models
             wanted = result.spec.refit or ahead
             if stop_reason != "cancelled" and not self.should_stop() and wanted:
                 start = time.monotonic()
@@ -2871,6 +2894,8 @@ class AutoML:
         """Refit the members that were refit once more, with other seeds, while the time and the
         size limits allow it (heaviest member first, one extra model each per round). An extra
         model is kept only if, at its real size, the member and all the members still fit."""
+        if self._one_model:
+            return
         sizes = {n: sum(results[n].spec.size_bytes(m) for m in members_of[n]) for n in chosen}
         first_secs = dict(refit_secs)
         for extra in range(1, BAG_EXTRA + 1):
@@ -3194,6 +3219,14 @@ def _monotone_signs(
         constraints.get(name, 0) if sources == (name,) else 0
         for name, sources in zip(prep.feature_names, prep.sources, strict=True)
     )
+
+
+def _by_input(prep: Prep) -> list[list[int]]:
+    """The view columns that come from each input (a date gives several)."""
+    found: dict[tuple, list[int]] = {}
+    for at, sources in enumerate(prep.sources):
+        found.setdefault(sources, []).append(at)
+    return list(found.values())
 
 
 def _blend(oof: dict[str, np.ndarray], weights: dict[str, float]) -> np.ndarray:

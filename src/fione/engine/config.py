@@ -164,6 +164,8 @@ class TrainConfig:
     # For a column of numbers, a regression or two classes. Only boosting models that hold to it
     # are searched, and no derived feature is added.
     monotone_constraints: dict[str, int] = field(default_factory=dict)
+    # Each input acts on its own: no two meet in the model, so it is a sum of one curve per input
+    additive: bool = False
     # Rows that share a value of this column are kept together in one fold, so the validation
     # rows never hold a group the training rows have seen. None: rows are split at random.
     cv_group_column: str | None = None
@@ -289,6 +291,7 @@ class TrainConfig:
         for name in (
             "balance_classes",
             "feature_engineering",
+            "additive",
             "keep_cv_predictions",
             "keep_cv_models",
             "keep_cv_fold_assignment",
@@ -421,10 +424,12 @@ class TrainConfig:
             searched.discard("TextEmbedding")
         if self.monotone_constraints:
             searched &= {"LightGBM", "XGBoost", "CatBoost"}
+        if self.additive:  # only its trees can be kept to one input each
+            searched &= {"LightGBM"}
         if not searched:
             raise ConfigError(
-                "no algorithm is left to search: algorithms, exclude_algorithms and "
-                "monotone_constraints leave none"
+                "no algorithm is left to search: algorithms, exclude_algorithms, "
+                "monotone_constraints and additive leave none"
             )
         weight = self.weight_column
         if weight is not None:

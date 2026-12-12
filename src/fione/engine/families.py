@@ -145,6 +145,8 @@ class FamilySpec:
     # 1, -1 or 0 for each column of the view, set for a fit with monotone_constraints; only the
     # boosting families are searched then
     monotone: tuple[int, ...] | None = None
+    # the view columns that may meet in a tree, set for an additive fit (LightGBM only)
+    interactions: list[list[int]] | None = None
 
     def __init__(
         self,
@@ -392,6 +394,8 @@ class LightGBM(FamilySpec):
         )
         if self.monotone:
             objective["monotone_constraints"] = list(self.monotone)
+        if self.interactions:
+            objective["interaction_constraints"] = self.interactions
         model = cls(
             **objective,
             n_estimators=MAX_ROUNDS if X_va is not None else rounds,

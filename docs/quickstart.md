@@ -1103,6 +1103,11 @@ The training form, `start_training` and the REST API take these settings.
   the prediction never falls when the column rises, with -1 it never rises. For number columns, in
   a regression or with two classes. Only the boosting models that hold to them are searched, and
   no derived feature is added, so the score can be lower.
+- **Each input on its own** (`additive`): no two inputs meet in the model, so it is a sum of one
+  curve per input (in log-odds for classes, in the logarithm with a log target), and the curve of
+  an input on the **Explain** tab does not change with the values of the others. Only LightGBM is
+  searched, no derived feature is added, and with classes the one best model is kept in place of
+  an ensemble, so the score can be lower.
 
 ## Extra training data
 

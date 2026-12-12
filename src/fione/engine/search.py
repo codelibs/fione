@@ -406,6 +406,7 @@ def run_family(
     quantile: float | None = None,
     embedding=None,
     monotone: tuple[int, ...] | None = None,
+    interactions: list[list[int]] | None = None,
 ) -> FamilyResult:
     """Search family ``name`` within ``deadline``; ``y`` is float targets or class codes 0..k-1.
     ``folds`` holds ``repeats`` runs of folds (see ``repeat_folds``).
@@ -419,6 +420,7 @@ def run_family(
         task, n_classes, seed=seed, n_jobs=n_threads(len(X)), quantile=quantile, embedding=embedding
     )
     spec.monotone = monotone
+    spec.interactions = interactions
 
     def cap() -> float | None:
         if max_trial_secs is None or not spec.unit_secs:
