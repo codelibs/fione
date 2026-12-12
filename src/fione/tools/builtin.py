@@ -3920,6 +3920,23 @@ def _propose_join(ctx: ToolContext, args: dict) -> dict:
     if not all(_is_plain(name) for name in (*keys, *other_keys, *chosen)):
         raise ToolError("a column name is not plain text and cannot be proposed")
     summarize = bool(args.get("summarize", False))
+    cutoff = {}  # only the other dataset's rows from before each row's time
+    if args.get("time") or args.get("other_time") or args.get("span"):
+        if not (args.get("time") and args.get("other_time")):
+            raise ToolError(
+                "a cutoff by time needs time (a column of the base dataset) and other_time (a "
+                "column of the other dataset)"
+            )
+        if not summarize:
+            raise ToolError("a cutoff by time needs summarize")
+        cutoff = {
+            "time": _resolve_column(base_names, args["time"], "base dataset"),
+            "other_time": _resolve_column(other_names, args["other_time"], "other dataset"),
+            "span": args.get("span") or 0,
+        }
+        if not (_is_plain(cutoff["time"]) and _is_plain(cutoff["other_time"])):
+            raise ToolError("a column name is not plain text and cannot be proposed")
+        chosen = [c for c in chosen if c != cutoff["other_time"]]
     shown = ", ".join(f"'{clean_text(k)}'" for k in other_keys)
 
     warnings: list[dict] = []
@@ -3984,6 +4001,7 @@ def _propose_join(ctx: ToolContext, args: dict) -> dict:
         **key_config,
         "summarize": summarize,
         "columns": chosen,
+        **cutoff,
     }
     notes = args.get("notes")
     return {
@@ -4402,12 +4420,10 @@ for _tool in (
     ),
     Tool(
         "propose_join",
-        "Call this whenever the user asks to join datasets, instead of describing it: it "
-        "makes the card the user confirms. It proposes the Join of another dataset onto a base "
-        "dataset by key columns (comma-separated); "
-        "nothing is started. The result is a new dataset. Use "
-        "summarize when the other dataset has several rows per key. Name columns to add only "
-        "those, leaving out ids and anything not known when the model predicts.",
+        "Call this instead of describing a join: the user confirms its card. Joins a dataset "
+        "onto a base one by key columns (comma-separated). summarize: several rows per key. "
+        "columns: only these, no ids or values unknown at prediction. time, other_time: only "
+        "earlier rows.",
         _schema(
             {
                 "dataset_id": _ID,
@@ -4423,6 +4439,9 @@ for _tool in (
                     "maxLength": 4000,
                     "description": "names, comma-separated",
                 },
+                "time": _COLUMN,
+                "other_time": _COLUMN,
+                "span": {"type": "number", "minimum": 0},
                 "notes": {"type": "string", "maxLength": 2000},
             },
             ["dataset_id", "other_dataset_id"],

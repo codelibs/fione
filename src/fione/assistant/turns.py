@@ -124,6 +124,7 @@ def _acknowledgement(kind: str, result: dict, args: dict | None = None) -> dict:
             k: config.get(k) for k in ("other_dataset_id", "key", "keys", "summarize", "columns")
         }
         summary = {k: v for k, v in summary.items() if k != "keys" or v}
+        summary |= {k: config[k] for k in ("time", "other_time", "span") if k in config}
         summary["dataset_id"] = result.get("dataset_id") or (args or {}).get("dataset_id")
     else:
         summary = {

@@ -3577,3 +3577,102 @@ def test_group_leaves_the_counts_out_with_a_note_when_they_would_pass_the_cell_c
     out, notes = _group_with_notes(readings, {"key": "id", "stats": "mean,min,max,sum,counts"})
     assert "kind_a" not in out.columns and "kind_nunique" in out.columns
     assert [n["kind"] for n in notes] == ["join_counts_left_out"]
+
+
+# --- join: only the rows of the other dataset from before the row's time -------------------
+
+
+def _visits() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Customers asked about on a date, and their purchases (not in order of date)."""
+    base = pd.DataFrame(
+        {"id": [1, 1, 2, 3], "asked": ["2026-03-10", "2026-03-01", "2026-03-10", "2026-03-10"]}
+    )
+    other = pd.DataFrame(
+        {
+            "id": [1, 1, 1, 2],
+            "bought": ["2026-03-05", "2026-02-01", "2026-03-10", "2026-03-11"],
+            "amount": [20, 10, 40, 80],
+        }
+    )
+    return base, other
+
+
+def _join_before(base, other, **params):
+    params = {
+        "other_dataset_id": 1,
+        "key": "id",
+        "summarize": True,
+        "time": "asked",
+        "other_time": "bought",
+        **params,
+    }
+    module = get_builtin("join")
+    out = module.run(base.copy(), validate_args(module.params, params), ModuleContext(other, None))
+    return validate_output(out.df), list(out.notes)
+
+
+def test_join_with_a_time_summarizes_only_the_rows_from_before_it():
+    base, other = _visits()
+    out, notes = _join_before(base, other, stats="sum,last")
+    assert list(out.columns) == ["id", "asked", "rows", "amount_sum", "amount_last"]
+    # a row of the same day is not before; rows with no earlier row get empty values
+    assert list(out["rows"].fillna(-1)) == [2, 1, -1, -1]
+    assert list(out["amount_sum"].fillna(-1)) == [30, 10, -1, -1]
+    assert list(out["amount_last"].fillna(-1)) == [20, 10, -1, -1]  # the latest by time
+    by_kind = {n["kind"]: n for n in notes}
+    assert by_kind["join_no_earlier"]["rows"] == 1  # customer 2 bought only later
+    assert "1 of 4 rows" in by_kind["join_unmatched"]["message"]  # customer 3 is not there
+
+
+def test_join_with_a_span_leaves_out_rows_further_back():
+    base, other = _visits()
+    out, _ = _join_before(base, other, stats="sum", span=10)
+    assert list(out["amount_sum"].fillna(-1)) == [20, -1, -1, -1]
+    out, _ = _join_before(base, other, stats="sum", span=28)  # 2026-02-01 to 03-01
+    assert list(out["amount_sum"].fillna(-1)) == [20, 10, -1, -1]
+
+
+def test_join_with_a_time_reads_numbers_and_leaves_rows_without_one_empty():
+    base = pd.DataFrame({"id": [1, 1], "asked": [5.0, None]})
+    other = pd.DataFrame({"id": [1, 1], "bought": [4.0, None], "amount": [3, 9]})
+    out, _ = _join_before(base, other, stats="sum")
+    assert list(out["amount_sum"].fillna(-1)) == [3, -1]
+
+
+def test_join_with_a_time_makes_the_same_columns_whatever_the_rows_asked_about():
+    base, other = _visits()
+    other = other.assign(kind=["web", "shop", "web", "shop"])
+    early = pd.DataFrame({"id": [1], "asked": ["2026-01-01"]})  # nothing is earlier
+    columns = [list(_join_before(rows, other)[0].columns) for rows in (base, early)]
+    assert columns[0] == columns[1]
+    assert {"kind_web", "kind_shop"} <= set(columns[0])
+    assert _join_before(early, other)[0]["rows"].isna().all()
+
+
+def test_join_with_a_time_keeps_it_when_only_some_columns_are_added():
+    base, other = _visits()
+    out, _ = _join_before(base, other, stats="sum", columns=["amount"])
+    assert list(out.columns) == ["id", "asked", "rows", "amount_sum"]
+
+
+@pytest.mark.parametrize(
+    "params, message",
+    [
+        ({"summarize": False}, "summarize"),
+        ({"other_time": ""}, "other_time"),
+        ({"time": ""}, "time"),
+        ({"time": "", "other_time": "", "span": 3}, "time"),
+        ({"other_time": "amount"}, "both"),
+    ],
+)
+def test_join_with_a_time_refuses_what_it_cannot_do(params, message):
+    base, other = _visits()
+    with pytest.raises(ModuleError, match=message):
+        _join_before(base, other, **params)
+
+
+def test_join_with_a_time_refuses_too_many_earlier_rows(monkeypatch):
+    base, other = _visits()
+    monkeypatch.setattr(registry, "MAX_OUTPUT_CELLS", 4)
+    with pytest.raises(ModuleError, match="span"):
+        _join_before(base, other)

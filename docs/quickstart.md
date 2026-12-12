@@ -387,6 +387,17 @@ along, and the one it replaces does not count among the datasets the search read
 dataset links to nothing a join can follow, the one it was made from is joined. Join only what is
 known when the model predicts.
 
+When the other table holds dated records (orders, visits, readings), a plain summary also counts
+what happened after the moment each row is predicted, which the model will not know. Give the
+module `time` (the column of the base dataset that says when each row is predicted) and
+`other_time` (the column of the other dataset that dates its records), with `summarize`: each row
+is then summarized from the records of its key that are **earlier** than its own `time` (one at
+the same time is left out), and with `span`, not more than that far back (days between dates,
+else the columns' own units). Both columns hold dates, or both numbers. A row with no earlier
+record gets empty values, and the job says how many; a row with no `time` gets them too. The
+records are summarized in the order of their time, so `last` is the latest one. The rows to
+predict need their own `time` column, joined the same way.
+
 The search reads the 8 oldest datasets of the project, whose columns the list offers (for the
 proposal, the training datasets with the column to predict first, the newest first, the test and
 prediction datasets that have it too last, and none already joined into the training data, so the
