@@ -12,6 +12,9 @@ from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold
 SHIFT_ROWS = 5_000  # rows read of each side, spread over the file
 SHIFT_CELLS = 300_000  # ... fewer on a wide table, so the check takes a few seconds at most
 SHIFT_MIN_ROWS = 50  # rows of each side the check needs
+# ... and rows to predict in a batch prediction: of 50 drawn like the training rows, up to 7 in
+# 100 samples reached SHIFT_AUC, of 100 or more at most 1
+SHIFT_MIN_BATCH_ROWS = 100
 SHIFT_MAX_COLUMNS = 600  # columns read: a wider table is checked over this many, spread across it
 SHIFT_MAX_LEVELS = 200  # a text column of more values is not read by the check
 SHIFT_TREES = 50

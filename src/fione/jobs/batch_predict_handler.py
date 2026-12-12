@@ -62,8 +62,8 @@ def _shift_notice(
 ) -> dict | None:
     """The notice for rows (``frame``, read from ``dataset``) that can be told from the model's
     training rows, or None. Columns another notice has ``named`` are left out. Not judged without
-    the training dataset; a failure is logged and never stops the prediction."""
-    if training_id is None:
+    the training dataset or with few rows; a failure is logged and never stops the prediction."""
+    if training_id is None or len(frame) < shift.SHIFT_MIN_BATCH_ROWS:
         return None
     try:
         training = projects.get_dataset(ctx.conn, training_id)

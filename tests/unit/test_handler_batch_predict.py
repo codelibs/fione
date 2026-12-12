@@ -907,6 +907,20 @@ def test_a_deleted_training_dataset_is_not_compared(conn, run_job, owner, projec
     assert shift_notices(conn, run_job, owner, project, record, storage, other) == []
 
 
+def test_few_rows_are_not_compared_and_the_training_data_is_not_read(
+    conn, run_job, owner, project, record, storage, monkeypatch, caplog
+):
+    trained_on(conn, storage, project, record, features(300, 0))
+
+    def read(*args, **kwargs):
+        raise AssertionError("the training rows were read")
+
+    monkeypatch.setattr(batch_predict_handler.ingest, "read_dataset_runs", read)
+    few = shifted(features(batch_predict_handler.shift.SHIFT_MIN_BATCH_ROWS - 1, 5))
+    assert shift_notices(conn, run_job, owner, project, record, storage, few) == []
+    assert "shift check" not in caplog.text
+
+
 def test_a_shift_check_that_fails_does_not_fail_the_prediction(
     conn, run_job, owner, project, record, storage, monkeypatch, caplog
 ):
