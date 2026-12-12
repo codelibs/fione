@@ -365,3 +365,36 @@ def test_parquet_texts_in_delta_encodings(conn, storage, project, encoding):
     pq.write_table(table, out, use_dictionary=False, column_encoding={"s": encoding})
     ds, df = load(conn, storage, project, out.getvalue())
     assert ds.n_rows == 200 and df["s"][199] == "row 199"
+
+
+def test_parquet_index_read_as_plain_text_counts_against_the_limit(conn, storage, project):
+    out = io.BytesIO()
+    table = pa.table({"__index_level_0__": ["x" * 100_000] * 2000, "n": range(2000)})
+    pq.write_table(
+        table,
+        out,
+        use_dictionary=False,
+        column_encoding={"__index_level_0__": "DELTA_BYTE_ARRAY", "n": "PLAIN"},
+    )
+    assert len(out.getvalue()) < 1_000_000
+    with pytest.raises(ValueError, match="too large once unpacked"):
+        load(conn, storage, project, out.getvalue(), max_bytes=10_000_000)
+
+
+def test_parquet_maps_with_text_keys(conn, storage, project):
+    maps = pa.array([[("a", 1), ("b", 2)], None, []], pa.map_(pa.string(), pa.int64()))
+    nested = pa.array([[[("k", "v")]], None, []], pa.list_(pa.map_(pa.string(), pa.string())))
+    _, df = load(conn, storage, project, parquet_bytes(pa.table({"m": maps, "l": nested})))
+    assert df["m"][0] == '[["a",1],["b",2]]' and df["l"][0] == '[[["k","v"]]]'
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [["comment"], ["good"], ["bad"], ["fine"], ["great", "see note"], ["ok", "x"]],
+        [["comment"], ["good"], ["great", "see note"], ["ok"]],
+    ],
+)
+def test_workbook_data_of_one_column_is_never_dropped_as_a_title(conn, storage, project, rows):
+    with pytest.raises(IngestError, match="past the last column name"):
+        load(conn, storage, project, xlsx_bytes(*rows))

@@ -64,7 +64,7 @@ _PARQUET_BATCH_ROWS = 8192  # read from a Parquet file at once
 # text for every row, and the size of what is read is only known once it is read.
 _DELTA_BATCH_ROWS = 64
 _SHEET_MAX_ROWS = 1_048_576  # what Excel holds; a file can claim any row number
-_TITLE_SEARCH_ROWS = 20  # how far down the header of a sheet with a title is looked for
+_TITLE_ROWS = 3  # at most, above the header of a sheet with a title
 _INDEX_COLUMN = re.compile(r"__index_level_\d+__")  # an unnamed index that pandas wrote
 # The bytes one value of a Parquet physical type takes once read, at least.
 _PHYSICAL_BYTES = {"BOOLEAN": 1, "INT32": 4, "INT64": 8, "INT96": 8, "FLOAT": 4, "DOUBLE": 8}
@@ -811,7 +811,9 @@ def _decoded_bytes(column: pa.Array) -> int:
         return (pc.sum(pc.take(lengths, column.indices)).as_py() or 0) + 4 * len(column)
     if pa.types.is_struct(dtype):
         return sum(_decoded_bytes(column.field(i)) for i in range(dtype.num_fields))
-    if pa.types.is_list(dtype) or pa.types.is_large_list(dtype) or pa.types.is_map(dtype):
+    if pa.types.is_map(dtype):  # (Arrow cannot flatten one whose keys are dictionaries)
+        return _decoded_bytes(column.keys) + _decoded_bytes(column.items) + 4 * len(column)
+    if pa.types.is_list(dtype) or pa.types.is_large_list(dtype):
         return _decoded_bytes(column.flatten()) + 4 * len(column)
     return column.nbytes
 
@@ -900,6 +902,7 @@ def _write_plain(
         if not _INDEX_COLUMN.fullmatch(field.name)
     ]
     names = unique_names([field.name for _, field in fields])
+    dropped = set(range(len(source.schema_arrow))) - {i for i, _ in fields}
     schema = pa.schema([(n, _plain_type(f.type)) for n, (_, f) in zip(names, fields, strict=True)])
     rows, decoded = 0, 0
     pending: list[pa.RecordBatch] = []
@@ -907,6 +910,8 @@ def _write_plain(
     with pq.ParquetWriter(out, schema) as writer:
         for batch in source.iter_batches(batch_rows, use_threads=False):
             # checked before the dictionaries are decoded and the lists become text
+            # (a dropped column costs what reading it took)
+            decoded += sum(batch.column(i).nbytes for i in dropped)
             if decoded + sum(_decoded_bytes(batch.column(i)) for i, _ in fields) > max_bytes:
                 raise _TooLarge
             columns = [
@@ -978,11 +983,20 @@ def _filled_rows(rows: Iterable[tuple], max_bytes: int) -> Iterator[tuple[int, l
 
 
 def _title_rows(first: list[tuple[int, list[str], bool]]) -> int:
-    """How many of the ``first`` rows are a title above the header: rows of one cell in the first
-    column, followed by a row of two cells or more that are all text."""
+    """How many of the ``first`` rows are a title above the header: at most ``_TITLE_ROWS`` rows
+    of one cell in the first column, then a row of two cells or more that are all text, and no
+    row of one cell under it. Anything less clear is read from the first row, and refused where
+    a later row is wider, so that no row of data is taken for a title and dropped."""
     for index, (_, cells, text) in enumerate(first):
         if len(cells) > 1:
-            return index if text and sum(bool(cell.strip()) for cell in cells) > 1 else 0
+            below = first[index + 1 : index + 2]
+            clear = (
+                index <= _TITLE_ROWS
+                and text
+                and sum(bool(cell.strip()) for cell in cells) > 1
+                and all(len(row) > 1 for _, row, _ in below)
+            )
+            return index if clear else 0
     return 0  # a table of one column
 
 
@@ -991,7 +1005,7 @@ def _write_sheet(rows: Iterable[tuple], out: Path, max_bytes: int) -> bool:
     any title (see ``_title_rows``), and return whether a cell holds a line break. Empty rows are
     skipped."""
     filled = _filled_rows(rows, max_bytes)
-    first = list(itertools.islice(filled, _TITLE_SEARCH_ROWS))
+    first = list(itertools.islice(filled, _TITLE_ROWS + 2))
     width, multiline = None, False
     with out.open("w", encoding="utf-8", newline="") as target:
         writer = csv.writer(target)
