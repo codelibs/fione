@@ -8,6 +8,7 @@ import pandas as pd
 from fione.engine import explain
 from fione.engine.config import ConfigError
 from fione.engine.model import TrainedModel
+from fione.engine.prep import MIN_ROWS, OUTSIDE_SHARE
 from fione.projects.ingest import THOUSANDS_NUMBER, marked_numbers
 
 PREDICT = "predict"
@@ -252,6 +253,45 @@ def outside_notice(model: TrainedModel, df: pd.DataFrame) -> dict | None:
         {"column": c, "share": share, "low": low, "high": high} for c, share, low, high in found
     ]
     return {"message": message, "kind": "inputs_outside", "columns": columns}
+
+
+def unseen_notice(model: TrainedModel, df: pd.DataFrame) -> dict | None:
+    """The data of a notice for the text inputs whose values in the rows to predict are often
+    ones the training rows never held, or None. Predictions do not stop: the model cannot tell
+    such values apart, so it predicts those rows without what the column says."""
+    if len(df) < MIN_ROWS:
+        return None
+    found = [
+        (column, float(rows.mean()))
+        for column, problem, rows in model.prep.unfamiliar(df)
+        if problem == "unseen_value" and rows.mean() >= OUTSIDE_SHARE
+    ]
+    if not found:
+        return None
+    found.sort(key=lambda item: -item[1])
+    shown = ", ".join(
+        f"{column} ({share:.0%} of the rows)" for column, share in found[:_SHOWN_COLUMNS]
+    )
+    more = len(found) - _SHOWN_COLUMNS
+    if more > 0:
+        shown += f" and {more} more"
+    message = (
+        f"the rows to predict have values that the training rows never held in {shown}. The "
+        "model cannot tell them apart: check for another spelling of a known value, or train "
+        "again on rows that hold these values"
+    )
+    columns = [{"column": c, "share": share} for c, share in found]
+    return {"message": message, "kind": "categories_unseen", "columns": columns}
+
+
+def row_warnings(model: TrainedModel, df: pd.DataFrame) -> list[list[dict]]:
+    """Per row of ``df``, ``{"column", "problem"}`` for each input unlike the training rows (see
+    ``Prep.unfamiliar``). No value of the row or of the training rows is named."""
+    found: list[list[dict]] = [[] for _ in range(len(df))]
+    for column, problem, rows in model.prep.unfamiliar(df):
+        for at in np.flatnonzero(rows):
+            found[at].append({"column": column, "problem": problem})
+    return found
 
 
 def _number(value: float) -> str:

@@ -1469,3 +1469,45 @@ def test_a_model_that_reads_the_value_itself_learns_nothing_from_the_rate_of_ran
         )
         oof[b] = model.fit(view.iloc[a], y[a], cat_features=cats).predict_proba(view.iloc[b])[:, 1]
     assert roc_auc_score(y, oof) < 0.55  # a rate read out of the fold sums scored 0.80
+
+
+def _unfamiliar_frame(n: int = 100) -> pd.DataFrame:
+    rng = np.random.default_rng(0)
+    return pd.DataFrame(
+        {
+            "size": np.linspace(0.0, 10.0, n),
+            "colour": rng.choice(["red", "green"], n),
+            "name": [f"item {i}" for i in range(n)],  # every value different: no set of values
+        }
+    )
+
+
+def test_unfamiliar_marks_unseen_values_and_numbers_beyond_the_training_range():
+    prep = Prep().fit(_unfamiliar_frame())
+    df = pd.DataFrame(
+        {
+            "size": [5.0, 10.5, -1.0, None, "x"],
+            "colour": ["red", "blue", None, "green", "RED"],
+            "name": ["new"] * 5,
+        }
+    )
+    found = {(column, problem): rows.tolist() for column, problem, rows in prep.unfamiliar(df)}
+    assert found == {
+        ("colour", "unseen_value"): [False, True, False, False, True],
+        ("size", "outside_range"): [False, True, True, False, False],
+    }
+
+
+def test_unfamiliar_is_empty_for_rows_like_the_training_rows():
+    frame = _unfamiliar_frame()
+    assert Prep().fit(frame).unfamiliar(frame) == []
+
+
+def test_unfamiliar_checks_the_categories_of_a_model_that_kept_no_repeating_columns():
+    prep = Prep().fit(_unfamiliar_frame())
+    del prep.repeating, prep.ranges  # as a model pickled without them
+    df = pd.DataFrame({"size": [99.0], "colour": ["blue"], "name": ["new"]})
+    assert [(c, p) for c, p, _ in prep.unfamiliar(df)] == [
+        ("colour", "unseen_value"),
+        ("name", "unseen_value"),
+    ]

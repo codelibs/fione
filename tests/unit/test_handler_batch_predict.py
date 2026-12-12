@@ -334,6 +334,18 @@ def test_rows_outside_the_training_range_are_reported(
     assert "x (25% of the rows, trained on" in reported[0]["message"]
 
 
+def test_categories_never_trained_on_are_reported(
+    conn, run_job, owner, project, record, storage, frame
+):
+    unseen = frame.assign(color=["purple" if i < 10 else v for i, v in enumerate(frame["color"])])
+    job = submit(conn, owner, project, record, add_dataset(conn, storage, project, unseen))
+    done = run_job(job)
+    assert done.status is JobStatus.DONE, done.message
+    notices = [e.data for _, e in store.events_since(conn, job.id) if e.type == "notice"]
+    reported = [n for n in notices if n.get("kind") == "categories_unseen"]
+    assert len(reported) == 1 and [c["column"] for c in reported[0]["columns"]] == ["color"]
+
+
 def test_an_input_column_empty_in_the_first_chunk_keeps_its_type(
     conn, run_job, owner, project, record, storage, frame, monkeypatch
 ):

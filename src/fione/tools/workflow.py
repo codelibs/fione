@@ -18,7 +18,13 @@ from fione.jobs.store import TERMINAL, Job, JobStatus
 from fione.models import service as models
 from fione.models.live import Busy, TooLarge, Untrusted
 from fione.models.service import ModelNotFound
-from fione.predict.batch import PredictInputError, batch_predict, class_columns, instances_frame
+from fione.predict.batch import (
+    PredictInputError,
+    batch_predict,
+    class_columns,
+    instances_frame,
+    row_warnings,
+)
 from fione.projects import run_tokens, upload_tokens
 from fione.projects import service as projects
 from fione.projects.ingest import IngestError, ingest_csv, ingest_error_message, read_dataset_rows
@@ -313,7 +319,9 @@ def _predict(ctx: ToolContext, args: dict) -> dict:
         raise ToolError("predictions are not available")
     try:
         with ctx.live_models.use(record) as model:
-            predictions = batch_predict(model, instances_frame(model, rows, "row"), [])
+            frame = instances_frame(model, rows, "row")
+            predictions = batch_predict(model, frame, [])
+            warned = row_warnings(model, frame)
     except Untrusted:
         raise ToolError(
             "this model is an import this install did not sign; use start_batch_predict"
@@ -336,6 +344,9 @@ def _predict(ctx: ToolContext, args: dict) -> dict:
             for row in predictions.to_dict("records")
         ]
     }
+    for row, found in zip(result["predictions"], warned, strict=True):
+        if found:
+            row["warnings"] = [{**w, "column": clean_text(w["column"])} for w in found]
     if not fits(result, ctx.max_result_bytes):  # never a silent cut: the rows are not stored
         limit = min(ctx.max_result_bytes, MAX_RESULT_BYTES)
         fitting = max(1, len(rows) * limit * 9 // 10 // len(json.dumps(result)))

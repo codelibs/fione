@@ -20,6 +20,7 @@ HIGH_CARDINALITY = 200  # categorical columns with more categories are frequency
 MIN_ROWS = 10
 FILLED_SHARE = 0.8  # a column the model learned from filled in at least this share of rows ...
 EMPTIED_BY = 0.5  # ... that is this much less filled in the rows to predict, is reported
+REPEATING_SHARE = 0.5  # text with at most this many different values per value repeats
 OUTSIDE_SHARE = 0.05  # a number input with at least this share of the rows to predict outside the
 # range of the training rows (below their least or above their greatest value) is reported
 MAX_DURATION_LEVELS = 5_000  # more different values than this are not durations
@@ -543,6 +544,13 @@ class Prep:
         )
         strings = [c for c, kind in self._plan if kind in ("category", "frequency")]
         self.lists = tuple(c for c in strings if number_list_shape(X[c]))
+        # text whose values come back: there a value never seen is worth telling about, unlike in
+        # names and free text, where every new row holds one
+        self.repeating = tuple(
+            c
+            for c in strings
+            if c not in self.lists and X[c].nunique() <= REPEATING_SHARE * X[c].notna().sum()
+        )
         self.prose = tuple(
             [c for c in strings if c not in self.lists and is_prose(X[c])][:MAX_PROSE]
         )
@@ -769,6 +777,28 @@ class Prep:
                     if share >= OUTSIDE_SHARE:
                         found.append((column, share, low, high))
         return sorted(found, key=lambda item: -item[1])
+
+    def unfamiliar(self, df: pd.DataFrame) -> list[tuple[str, str, np.ndarray]]:
+        """The rows of ``df`` unlike the training rows, as (column, problem, one flag per row),
+        for the columns with any: ``unseen_value``, a text value the training rows never held (in
+        a column whose values repeat), and ``outside_range``, a number beyond the least or the
+        greatest training value. A model that did not keep which columns repeat checks its
+        categories."""
+        found = []
+        levels = {**self.categories, **self.frequencies}
+        for column in getattr(self, "repeating", tuple(self.categories)):
+            if column in df.columns:
+                values = _as_str(df[column])
+                rows = (values.notna() & ~values.isin(list(levels[column]))).to_numpy()
+                if rows.any():
+                    found.append((column, "unseen_value", rows))
+        for column, (low, high) in getattr(self, "ranges", {}).items():
+            if column in df.columns:
+                values = pd.to_numeric(df[column], errors="coerce")
+                rows = ((values < low) | (values > high)).fillna(False).to_numpy(dtype=bool)
+                if rows.any():
+                    found.append((column, "outside_range", rows))
+        return found
 
     @property
     def columns(self) -> list[str]:
