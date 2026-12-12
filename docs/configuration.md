@@ -18,7 +18,7 @@ Read by the `fione` container at start. Booleans accept `true` / `false`.
 | `FIONE_S3_SECRET_KEY` | unset | The S3 secret key. Compose takes it from `docker/.env`. | Always set your own. |
 | `FIONE_S3_REGION` | `us-east-1` | The S3 region name. | For AWS S3 outside `us-east-1`. |
 | `FIONE_MAX_CONCURRENT_TRAIN_JOBS` | `1` | How many training jobs run at once; others wait in the queue. Each training uses all CPU cores. | Only on large machines. |
-| `FIONE_MAX_CONCURRENT_SHORT_JOBS` | `4` | How many other jobs (predictions, explanations, exports, Python modules) run at once. | Rarely. |
+| `FIONE_MAX_CONCURRENT_SHORT_JOBS` | `4` | How many other jobs (predictions, explanations, exports, Python modules, database imports) run at once. | Rarely. |
 | `FIONE_IMAGE_TAG` | `dev` (baked into the image) | The image's version tag. Every trained model records it, and Fione Serving only loads models of its own tag. | Set at build time (`--build-arg FIONE_IMAGE_TAG=…`), not at run time. |
 | `FIONE_DATABASE_CONNECTIONS` | unset | The databases a dataset can be [imported](#importing-from-a-database) from: a JSON object of connections by name. It holds passwords: keep it as secret as `FIONE_S3_SECRET_KEY`. | To import query results from PostgreSQL, MySQL or MariaDB. |
 | `FIONE_SERVING_IMAGE` | `ghcr.io/codelibs/fione-serving` | The serving image named in the `docker run` command the UI shows. | If you publish the serving image elsewhere. |
