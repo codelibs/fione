@@ -1439,7 +1439,12 @@ def test_keyboard_interrupt_is_not_swallowed(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "name", [name for name in FAMILIES if not FAMILIES[name].median and not FAMILIES[name].opt_in]
+    "name",
+    [
+        name
+        for name in FAMILIES
+        if not (FAMILIES[name].median or FAMILIES[name].log_link or FAMILIES[name].opt_in)
+    ],
 )
 @pytest.mark.parametrize("task", ["classification", "regression"])
 def test_predicting_no_rows_returns_empty_results_quietly(name, task, capfd):

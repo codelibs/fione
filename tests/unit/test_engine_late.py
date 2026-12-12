@@ -9,7 +9,14 @@ import pytest
 
 from fione.engine import automl as automl_module
 from fione.engine import explain, search
-from fione.engine.automl import EXTRA_ORDER, FAMILY_ORDER, LATE_ORDER, MEDIAN_ORDER, AutoML
+from fione.engine.automl import (
+    EXTRA_ORDER,
+    FAMILY_ORDER,
+    LATE_ORDER,
+    MEDIAN_ORDER,
+    TWEEDIE_ORDER,
+    AutoML,
+)
 from fione.engine.config import ConfigError, Deadline, NoModelError, TrainConfig
 from fione.engine.ensemble import caruana
 from fione.engine.families import FAMILIES, TextLinear
@@ -24,7 +31,7 @@ TEXT_LATE = tuple(
     name
     for name in LATE_ORDER
     if name not in ("LinearWide", "LinearBoost", "LinearOpen", "LinearValues", "LinearSpline")
-    and name not in MEDIAN_ORDER
+    and name not in (*MEDIAN_ORDER, *TWEEDIE_ORDER)
 )
 # The base families of data with no column of whole numbers.
 NO_COPIES = tuple(name for name in FAMILY_ORDER if name != "LightGBM_Levels")
