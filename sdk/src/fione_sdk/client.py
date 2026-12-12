@@ -125,7 +125,8 @@ class Client:
         type: Literal["train", "test", "predict"] = "train",
     ) -> dict:
         """Add a dataset from a DataFrame, or from a file sent as it is (CSV, JSON, JSON Lines,
-        Excel or Parquet, or any of them compressed with gzip)."""
+        Excel or Parquet, or any of them compressed with gzip, or a ZIP of documents). A ZIP
+        with files that could not be read says how many under ``skipped`` in the answer."""
         fields = {"name": name, "type": type}
         path = f"/projects/{project_id}/datasets"
         if isinstance(df, pd.DataFrame):

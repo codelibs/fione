@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icon, steps, breadcrumb, kind_badge, preview_table, guide with context %}
+{% from "_macros.html" import icon, steps, breadcrumb, kind_badge, preview_table, guide, skipped_documents with context %}
 {% block title %}{{ t('analysis.title') }} · {{ dataset.name }}{% endblock %}
 {% block scripts %}<script src="{{ static('js/easyml.js') }}" defer></script>{% endblock %}
 {% block content %}
@@ -14,6 +14,7 @@
   </header>
   {% if dataset.type.value == "train" and assistant_on %}<section class="card card-padded stack-tight assistant-note" id="assistant-note" hx-get="/projects/{{ ctx.project.id }}/datasets/{{ dataset.id }}/comment" hx-trigger="load" hx-target="this" hx-swap="outerHTML"><p class="text-muted text-sm">{{ t('note.loading') }}</p></section>{% endif %}
 
+  {{ skipped_documents(t, skipped) }}
   <dl class="stats">
     <div class="stat"><dt>{{ t('analysis.stat.rows') }}</dt><dd>{{ "{:,}".format(dataset.n_rows) }}</dd></div>
     <div class="stat"><dt>{{ t('analysis.stat.columns') }}</dt><dd>{{ "{:,}".format(dataset.n_cols) }}</dd></div>

@@ -49,7 +49,12 @@ from fione.models.service import ModelNotFound, ModelRecord
 from fione.modules.registry import redact
 from fione.predict.batch import PREDICT, check_inputs
 from fione.projects import service as projects
-from fione.projects.ingest import read_dataset, read_dataset_rows, read_dataset_sample
+from fione.projects.ingest import (
+    read_dataset,
+    read_dataset_rows,
+    read_dataset_sample,
+    skipped_documents,
+)
 from fione.projects.service import Dataset, DatasetNotFound, DatasetType
 from fione.schema import clean_text
 from fione.tools.builtin import (
@@ -496,6 +501,7 @@ def _analysis_view(
         status=status,
         here=here,
         dataset=dataset,
+        skipped=skipped_documents(_storage(request), dataset),
         found=found,
         columns=columns,
         form=form,
@@ -998,6 +1004,7 @@ def _predict_view(
         record=record,
         columns=columns,
         dataset=dataset,
+        skipped=skipped_documents(_storage(request), dataset) if dataset else None,
         extra=extra,
         choices=choices,
         limit=_size(request.app.state.settings.max_upload_bytes),

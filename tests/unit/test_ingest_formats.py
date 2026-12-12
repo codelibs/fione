@@ -230,8 +230,15 @@ def test_other_binary_files_are_refused(conn, storage, project):
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as archive:
         archive.writestr("a.csv", "a\n1\n")
-    with pytest.raises(IngestError, match="not an Excel workbook"):
+    with pytest.raises(IngestError, match="holds no document"):
         load(conn, storage, project, out.getvalue())
+    with pytest.raises(IngestError, match="not an Excel workbook"):  # a Word file on its own
+        types = rezip(out.getvalue(), "a.csv", lambda data: data)
+        with zipfile.ZipFile(word := io.BytesIO(types), "a") as archive:
+            archive.writestr("[Content_Types].xml", "<Types/>")
+        load(conn, storage, project, word.getvalue())
+    with pytest.raises(IngestError, match="could not read the zip file"):
+        load(conn, storage, project, out.getvalue()[:40])
     with pytest.raises(IngestError, match="could not read the Excel file"):
         load(
             conn, storage, project, rezip(xlsx_bytes(["a"], [1]), "xl/workbook.xml", lambda _: b"<")

@@ -21,9 +21,10 @@ WORKDIR /app
 ENV UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1 UV_NO_CACHE=1
 
 # The dependencies first, so that a source change does not reinstall them. No dev group
-# (pytest, Playwright), and the project itself is used from src/ through PYTHONPATH.
+# (pytest, Playwright), and the project itself is used from src/ through PYTHONPATH. Without
+# pypdf, which only reads uploaded documents.
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-project
+RUN uv sync --frozen --no-dev --no-install-project --no-install-package pypdf
 
 COPY src/ src/
 # COPY keeps the modes of the checkout: one made under a strict umask (077) would leave the

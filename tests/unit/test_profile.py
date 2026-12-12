@@ -1910,3 +1910,19 @@ def test_hashes_that_repeat_stay_categorical_and_long_text_stays_text():
     assert kinds["user"] == "categorical"
     assert kinds["note"] == "text"
     assert kinds["mixed"] == "text"  # a tenth of it is not a hash
+
+
+def test_a_path_under_a_folder_named_as_the_target_is_a_leak():
+    folders = ["reports", "minutes", None] * 40
+    paths = [f"{f}/{i}.txt" if f else f"{i}.txt" for i, f in enumerate(folders)]
+    df = pd.DataFrame({"path": pd.Series(paths, dtype="str"), "folder": folders})
+    (found,) = profile_dataset(df, target="folder").leak_suspects
+    assert (found.column, found.reason) == ("path", "a path under a folder named as the target")
+    # short paths, each its own, read as ids: an id is not left unchecked for this
+    short = df.iloc[:60].assign(path=[f"{f}/{i}" for i, f in enumerate(["a", "b"] * 30)])
+    short["folder"] = ["a", "b"] * 30
+    (found,) = profile_dataset(short, target="folder").leak_suspects
+    assert found.column == "path"
+    # paths whose folders are not the target give nothing away
+    df["kind"] = ["a", "b", "c", "d"] * 30
+    assert profile_dataset(df, target="kind").leak_suspects == []

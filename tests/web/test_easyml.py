@@ -9,6 +9,7 @@ import io
 import re
 import time
 import types
+import zipfile
 from contextlib import closing
 from html import escape
 from urllib.parse import parse_qs, urlsplit
@@ -2037,3 +2038,43 @@ def test_the_average_error_is_the_regression_fallback():
     assert sentence_of("regression", {"mae": float("nan")}) is None
     assert sentence_of("regression", {"mae": 1.0, "rmse": 1.5})[0] == "summary.score.rmse"
     assert sentence_of("classification", {"mae": 1.0}) is None
+
+
+def documents_zip() -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        for i in range(12):
+            for folder, word in (("invoices", "amount"), ("minutes", "agenda")):
+                archive.writestr(f"{folder}/{i}.txt", f"the {word} of note number {i} to read")
+        archive.writestr("photo.png", b"x")
+        archive.writestr("note.png", b"x")
+    return out.getvalue()
+
+
+def test_a_zip_of_documents_says_what_was_not_read_and_leaves_the_path_out(owner):
+    client, pid, csrf = owner
+    r = upload(client, f"/projects/{pid}/upload", csrf, documents_zip(), filename="文書.zip")
+    analyze = location(r)
+    page = client.get(f"{analyze}?target=folder")
+    assert page.status_code == 200
+    assert "Files of the ZIP file that were not read: 2." in page.text
+    assert "Not a document format that is read: 2" in page.text
+    assert re.search(r'name="inputs" value="text"[^>]* checked', page.text)
+    assert not re.search(r'name="inputs" value="path"[^>]* checked', page.text)
+    assert "文書" in page.text and "文書.zip" not in page.text
+    dataset = client.get(analyze.removesuffix("/analyze"))
+    assert "Not a document format that is read: 2" in dataset.text
+    japanese = client.get(analyze, headers={"Accept-Language": "ja"})
+    assert "読み取れる文書の形式ではない: 2 件" in japanese.text
+
+
+def test_a_zip_without_documents_is_refused_in_plain_words(owner):
+    client, pid, csrf = owner
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        archive.writestr("data.csv", "a\n1\n")
+    r = upload(client, f"/projects/{pid}/upload", csrf, out.getvalue(), filename="data.zip")
+    assert r.status_code == 422, r.text
+    assert "could not read any document in this ZIP file" in r.text
+    assert "not read: 1 unsupported type" in r.text
+    assert dataset_count(client) == 0
