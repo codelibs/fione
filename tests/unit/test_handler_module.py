@@ -226,6 +226,25 @@ def test_a_train_job_then_a_predict_job_through_the_runner(
     assert list(got["cluster"]) == list(fit["cluster"]) and sorted(set(got["cluster"])) == [0, 1, 2]
 
 
+def test_topics_of_japanese_text_train_and_assign_through_jobs(
+    conn, run_job, owner, project, storage
+):
+    texts = ["部屋は静かで快適でした", "料理が美味しい朝食でした"] * 3 + [None]
+    base = add_dataset(conn, storage, project, pd.DataFrame({"text": texts}), "reviews")
+    params = {"target_column": "text", "mode": "japanese", "n_topics": 2}
+    train = run_job(submit(conn, owner, project, base, "topics_train", params))
+    assert train.status is JobStatus.DONE, train.message
+    model = {"module_model_id": train.result["module_model_id"]}
+    done = run_job(submit(conn, owner, project, base, "topics_predict", model))
+    assert done.status is JobStatus.DONE, done.message
+    fit = read_dataset(storage, projects.get_dataset(conn, train.result["dataset_id"]))
+    got = read_dataset(storage, projects.get_dataset(conn, done.result["dataset_id"]))
+    pd.testing.assert_frame_equal(got, fit)
+    assert got["topic"].iloc[:6].nunique() == 2 and pd.isna(got["topic"].iloc[6])
+    notes = [e.data for e in event_list(conn, train.id) if e.type == "notice"]
+    assert notes[0]["kind"] == "topic_words"
+
+
 def test_the_handler_is_registered_without_extra_modules():
     import os
     import subprocess

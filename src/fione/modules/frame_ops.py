@@ -26,6 +26,7 @@ from fione.modules.registry import (
     register,
     require_column,
 )
+from fione.modules.text_ops import text_column, token_params, word_splitter
 from fione.projects.ingest import unique_names
 
 _NAMES = {"type": "array", "items": {"type": "string"}, "maxItems": 1000, "default": []}
@@ -1248,38 +1249,19 @@ def split(df, params, ctx):
     return df.iloc[np.sort(order[cuts[first] : cuts[first + 1]])]
 
 
-_WORD = re.compile(r"\w+")  # fixed and linear: no user pattern ever reaches the regex engine
-
-
-def _split(text: str, mode: str, delimiter: str) -> list[str]:
-    if mode == "whitespace":
-        return text.split()
-    if mode == "word":
-        return _WORD.findall(text)
-    return text.split(delimiter)
-
-
 def tokenize(df, params, ctx):
     """One token per row with a gap after each document. ``word`` takes runs of letters, digits
-    and ``_`` (a run of Japanese letters is one token: no morphological analysis)."""
-    column = require_column(df, params["target_column"])
-    if not (pd.api.types.is_string_dtype(df[column]) or pd.api.types.is_object_dtype(df[column])):
-        raise ModuleError(f"'{column}' is not a text column")
-    mode, delimiter = params["mode"], params["delimiter"]
-    if mode == "delimiter" and not delimiter:
-        raise ModuleError("the delimiter mode needs a delimiter")
+    and ``_`` (a run of Japanese letters is one token); ``japanese`` splits Japanese into words."""
+    column = params["target_column"]
+    texts = text_column(df, column)
+    words = word_splitter(params, STOP_WORDS)
     # every token is at least one character, so this bounds the rows of the result
-    check_cells(int(df[column].str.len().fillna(0).sum()) + len(df), 1)
+    check_cells(int(texts.str.len().fillna(0).sum()) + len(df), 1)
     tokens: list[str | None] = []
-    for text in df[column]:
+    for text in texts:
         if isinstance(text, str):
-            for token in _split(text.lower() if params["lower_case"] else text, mode, delimiter):
-                if (
-                    token
-                    and len(token) >= params["min_word_len"]
-                    and not (params["use_stop_words"] and token in STOP_WORDS)
-                ):
-                    tokens.append(token)
+            tokens.extend(words(text))
+            check_cells(len(tokens), 1)  # in japanese mode one sign can become several words
         tokens.append(None)  # a gap ends each document
     return pd.DataFrame({column: pd.Series(tokens, dtype="str")})
 
@@ -1473,18 +1455,7 @@ _op(
 _op(
     "tokenize",
     "Tokenize text",
-    {
-        "target_column": _NAME,
-        "mode": {
-            "type": "string",
-            "enum": ["whitespace", "word", "delimiter"],
-            "default": "word",
-        },
-        "delimiter": {"type": "string", "maxLength": 20, "default": ""},
-        "lower_case": {"type": "boolean", "default": False},
-        "min_word_len": {"type": "integer", "minimum": 0, "default": 0},
-        "use_stop_words": {"type": "boolean", "default": False},
-    },
+    {"target_column": _NAME, **token_params(False, False, False)},
     ("target_column",),
     tokenize,
 )
