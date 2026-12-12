@@ -1,10 +1,18 @@
+import io
 from contextlib import closing
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from api_helpers import connect
 from fione import i18n
+from fione.engine.artifact import save_model
+from fione.engine.automl import AutoML
+from fione.engine.config import TrainConfig
+from fione.models import service as models
+from fione.projects.ingest import ingest_csv
+from fione.projects.service import DatasetType
 from fione.web.whatif import _typed
 from web_helpers import make_world
 
@@ -18,6 +26,41 @@ def trained_on(world, dataset_id):
         model_id = world.ids[world.p]["model"]
         conn.execute("UPDATE models SET dataset_id = ? WHERE id = ?", (dataset_id, model_id))
         conn.commit()
+
+
+def based(world, make_dataset=True):
+    """Put a model of 100 (a column that never changes) plus three times ``x`` in place of the
+    world's model; its path under ``/projects/{pid}/models/``."""
+    x = np.random.default_rng(0).normal(size=120)
+    frame = pd.DataFrame({"x": x, "base": 100.0, "y": 100 + 3 * x})
+    model = AutoML(
+        TrainConfig(target="y", base_column="base", max_models=1, nfolds=2, max_runtime_secs=30)
+    ).fit(frame)
+    state = world.client.app.state
+    prefix = f"projects/{world.p}/models/based/"
+    save_model(model, state.storage, prefix, state.secret, image_tag="test")
+    with closing(connect(world.client)) as conn:
+        data = io.BytesIO(frame.to_csv(index=False).encode())
+        result = ingest_csv(state.storage, conn, world.p, "based", DatasetType.TRAIN, data)
+        record = models.add_model(
+            conn,
+            project_id=world.p,
+            dataset_id=result.id,
+            job_id=None,
+            name="based",
+            model=model,
+            storage_prefix=prefix,
+        )
+    return f"/projects/{world.p}/models/{record.id}"
+
+
+def test_a_constant_base_column_is_kept_for_predicting(make_client):
+    world, csrf, _ = opened(make_client)
+    url = based(world) + "/what-if"
+    assert world.client.get(url).status_code == 200
+    page = world.client.post(url, data={"csrf_token": csrf, "row": "1", "c.x": "2"})
+    assert page.status_code == 200, page.text
+    assert t("whatif.after") in page.text and 'name="c.base"' not in page.text
 
 
 def opened(make_client, user="vi"):

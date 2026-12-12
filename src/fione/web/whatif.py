@@ -62,6 +62,13 @@ def _typed(text: str, original, numeric: bool):
     return text
 
 
+def _base(model) -> list[str]:
+    """The base column where it is not an input (a constant one is dropped): predicting needs it
+    all the same."""
+    base = model.config.base_column
+    return [base] if base and base not in model.columns else []
+
+
 def _starting_row(request: Request, conn, ctx: Ctx, record: ModelRecord, columns, number: int):
     """Row ``number`` (from 1) of the training data, or None when it is gone or lacks columns."""
     try:
@@ -79,6 +86,8 @@ def _starting_row(request: Request, conn, ctx: Ctx, record: ModelRecord, columns
 
 def _predicted(model, row: dict) -> dict:
     frame = instances_frame(model, [row], "row")
+    for name in _base(model):
+        frame[name] = [row.get(name)]
     check_inputs(model, frame)
     found = {"value": model.predict(frame).iloc[0], "classes": []}
     if model.classes_ is not None:
@@ -100,7 +109,10 @@ def _view(request: Request, conn, ctx: Ctx, record: ModelRecord, number: int, po
                 if len(columns) > MAX_COLUMNS:
                     raise Refused("whatif.too_wide")
                 numeric = set(model.prep.numeric_columns)
-                start, view["row"] = _starting_row(request, conn, ctx, record, columns, number)
+                kept = _base(model)
+                start, view["row"] = _starting_row(
+                    request, conn, ctx, record, [*columns, *kept], number
+                )
                 texts = (
                     {c: _shown(start[c]) if start else "" for c in columns}
                     if posted is None
@@ -110,7 +122,7 @@ def _view(request: Request, conn, ctx: Ctx, record: ModelRecord, number: int, po
                 if start:
                     view["before"] = _predicted(model, start)
                 if posted is not None:
-                    row, wrong = {}, []
+                    row, wrong = {c: start[c] for c in kept if start}, []
                     for c in columns:
                         try:
                             row[c] = _typed(texts[c], start[c] if start else None, c in numeric)
