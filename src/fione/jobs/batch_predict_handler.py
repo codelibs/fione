@@ -11,6 +11,7 @@ from fione.engine import explain
 from fione.engine.artifact import UntrustedArtifactError
 from fione.engine.config import ConfigError
 from fione.engine.events import Event
+from fione.jobs import store
 from fione.jobs.handlers import JobContext, JobUserError, register_handler
 from fione.models import service as models_service
 from fione.predict import batch
@@ -35,6 +36,19 @@ def _keeping(chunks: Iterator[pd.DataFrame], columns: list[str], kept: list) -> 
     for chunk in chunks:
         kept.append(chunk[columns])
         yield chunk
+
+
+def _learned_from(conn, record) -> set[int]:
+    """The datasets the model of ``record`` learned from (the extra ones only while its
+    training job is kept)."""
+    learned = {record.dataset_id}
+    if record.job_id is not None:
+        try:
+            payload = store.get_job(conn, record.job_id).payload
+        except KeyError:
+            payload = {}
+        learned.update(payload.get("extra_dataset_ids") or [])
+    return learned
 
 
 def _watched(ctx: JobContext, chunks: Iterator[pd.DataFrame], total: int) -> Iterator[pd.DataFrame]:
@@ -103,8 +117,10 @@ def batch_predict(ctx: JobContext) -> None:
         chunks = predict_chunks(
             model, frame, include, chunk_rows=CHUNK_ROWS, contributions=contributions
         )
-        predicted: list[pd.DataFrame] = []  # kept when the data holds the answers
-        if model.target in frame.columns:
+        # kept when the data holds the answers; scores on rows the model learned from would
+        # say nothing about new data
+        predicted: list[pd.DataFrame] = []
+        if model.target in frame.columns and dataset.id not in _learned_from(ctx.conn, record):
             chunks = _keeping(chunks, batch.prediction_columns(model), predicted)
         # A column that is empty in the first chunk still needs the type its source has.
         source = ingest.read_schema(ctx.storage, dataset)

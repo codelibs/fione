@@ -28,6 +28,7 @@ from fione.jobs.store import JobStatus
 from fione.models import service as models
 from fione.models.service import ModelNotFound
 from fione.predict import PredictInputError, batch, batch_predict
+from fione.predict.scoring import labelled_scores
 from fione.projects import ingest, service
 from fione.projects import service as projects
 from fione.projects.ingest import ingest_csv, read_dataset
@@ -862,5 +863,50 @@ def test_data_without_a_usable_answer_gets_no_score(conn, run_job, owner, projec
     df, _ = labelled(classifier())
     df["判定"] = "unheard of"
     done = run_job(submit(conn, owner, project, record, add_dataset(conn, storage, project, df)))
+    assert done.status is JobStatus.DONE, done.message
+    assert "scores" not in done.result
+
+
+@pytest.mark.parametrize(
+    ("classes", "answers"),
+    [
+        ([0, 1], ["0", "1", "?"]),
+        ([False, True], ["False", "true", "?"]),
+        (["1", "2"], [1.0, 2.0, np.nan]),
+    ],
+)
+def test_answers_of_another_type_than_the_classes_are_still_compared(classes, answers):
+    model = SimpleNamespace(
+        config=SimpleNamespace(event_column=None, weight_column=None, quantile=None),
+        classes_=np.array(classes, dtype=object).tolist(),
+        class_prior=None,
+        task="classification",
+    )
+    predicted = pd.DataFrame(
+        {"predict": classes[0], f"p_{classes[0]}": 0.6, f"p_{classes[1]}": 0.4}, index=range(3)
+    )
+    scores = labelled_scores(model, pd.Series(answers), predicted)
+    assert (scores["rows"], scores["rows_left_out"]) == (2, 1)
+    assert scores["metrics"]["accuracy"] == 0.5
+
+
+@pytest.mark.parametrize("learned", ["own", "extra"])
+def test_data_the_model_learned_from_gets_no_score(
+    conn, run_job, owner, project, storage, settings, learned
+):
+    df, _ = labelled(classifier())
+    dataset = add_dataset(conn, storage, project, df)
+    record = add_model(conn, storage, settings, project, classifier())
+    if learned == "own":
+        conn.execute("UPDATE models SET dataset_id = ? WHERE id = ?", (dataset.id, record.id))
+    else:
+        trained = store.enqueue(
+            conn, "automl", project.id, owner.id, {"extra_dataset_ids": [dataset.id]}
+        )
+        assert store.claim_job(conn, trained.id, "other")
+        conn.execute("UPDATE models SET job_id = ? WHERE id = ?", (trained.id, record.id))
+    conn.commit()
+
+    done = run_job(submit(conn, owner, project, record, dataset))
     assert done.status is JobStatus.DONE, done.message
     assert "scores" not in done.result

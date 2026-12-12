@@ -112,7 +112,8 @@ whose later rows lie beyond by design, is not checked.
 When the data to predict holds the column to predict too, the prediction is also scored: the
 result page shows each metric on these rows next to the one of the cross-validation (in the API,
 `scores` of the job's result: the rows compared, the rows left out for having no usable value, and
-the metrics). Use rows the model did not learn from; scores on training rows are far too good.
+the metrics). Use rows the model did not learn from; scores on training rows are far too good. No scores are
+given for a dataset the model was trained on.
 A model trained with a weight column weights the scores by that column when the data holds it
 with a number of 0 or more on every row.
 Where the cross-validation measured a metric in another way (weighted rows and data without the
