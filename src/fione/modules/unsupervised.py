@@ -418,6 +418,9 @@ def lowrank_predict(df, params, ctx):
 
 _TREE_KEYS = ("feature", "threshold", "left", "right", "size")
 _MAX_NODES = 200_000  # of all trees together: more would not fit the size limit of a model
+_MAX_TREES = 500
+_MAX_SAMPLE = 10_000
+_MAX_DEPTH = 14  # ceil(log2(_MAX_SAMPLE)): no tree of a fit is deeper
 
 
 def _path_length(n: np.ndarray) -> np.ndarray:
@@ -431,11 +434,13 @@ def _path_length(n: np.ndarray) -> np.ndarray:
 def _tree(tree: dict, width: int) -> tuple[np.ndarray, ...]:
     """A tree of the state as arrays; a child comes after its parent, so a walk always ends."""
     feature, threshold, left, right, size = (np.asarray(tree[key]) for key in _TREE_KEYS)
+    # the shapes first: comparing arrays of other shapes would broadcast to a huge one
+    if left.ndim != 1 or any(a.shape != left.shape for a in (feature, threshold, right, size)):
+        raise ValueError
     nodes = np.arange(len(left))
     inner = left != -1
     if not (
         len(nodes) > 0
-        and all(a.shape == nodes.shape for a in (feature, threshold, right, size))
         and all(np.issubdtype(a.dtype, np.integer) for a in (feature, left, right, size))
         and ((left > nodes) & (left < len(nodes)))[inner].all()
         and ((right > nodes) & (right < len(nodes)))[inner].all()
@@ -445,28 +450,54 @@ def _tree(tree: dict, width: int) -> tuple[np.ndarray, ...]:
     return feature, threshold.astype(float), left, right, size
 
 
+def _forest(state: dict, width: int) -> tuple[list[tuple[np.ndarray, ...]], int]:
+    """The trees and the sample size of the state, within the limits of a fit."""
+    try:
+        if not 0 < len(state["trees"]) <= _MAX_TREES:
+            raise ValueError
+        trees = [_tree(tree, width) for tree in state["trees"]]
+        sample = state["sample_size"]
+        if not (type(sample) is int and 2 <= sample <= _MAX_SAMPLE):
+            raise ValueError
+        if sum(len(tree[0]) for tree in trees) > _MAX_NODES:
+            raise ValueError
+    except (KeyError, TypeError, ValueError, OverflowError):
+        raise ModuleError("the model state is damaged") from None
+    return trees, sample
+
+
+def _path_lengths(x: np.ndarray, tree: tuple[np.ndarray, ...]) -> np.ndarray:
+    """The splits that single out each row of ``x`` in ``tree``. The rows go down together, so
+    each node reads one column of its own rows."""
+    feature, threshold, left, right, size = tree
+    leaf = _path_length(size)
+    out = np.empty(len(x))
+    pending = [(0, 0, np.arange(len(x)))]
+    while pending:
+        node, depth, rows = pending.pop()
+        if not len(rows):
+            continue
+        if left[node] == -1:
+            out[rows] = depth + leaf[node]
+        elif depth == _MAX_DEPTH:
+            raise ModuleError("the model state is damaged")
+        else:
+            low = x[rows, feature[node]] <= threshold[node]
+            pending.append((left[node], depth + 1, rows[low]))
+            pending.append((right[node], depth + 1, rows[~low]))
+    return out
+
+
 def _isolation(df: pd.DataFrame, state: dict, output_columns: list[str]) -> pd.DataFrame:
     """``anomaly_score`` of each row, from 0 to 1: the sooner random splits single a row out,
     the higher; most rows of ordinary data are near 0.5 or below."""
     columns, means = _state_arrays(state, "isolation", "isolation forest", "means")
-    try:
-        trees = [_tree(tree, len(columns)) for tree in state["trees"]]
-        sample = int(state["sample_size"])
-        if not trees or sample < 2:
-            raise ValueError
-    except (KeyError, TypeError, ValueError):
-        raise ModuleError("the model state is damaged") from None
-    x = _model_matrix(df, columns, means).astype(np.float32)  # the trees split single precision
+    trees, sample = _forest(state, len(columns))
+    matrix = _model_matrix(df, columns, means)
+    x = np.asfortranarray(matrix, dtype=np.float32)  # the trees split single precision
     total = np.zeros(len(x))
-    for feature, threshold, left, right, size in trees:
-        node = np.zeros(len(x), dtype=np.int64)
-        rows = np.flatnonzero(left[node] != -1)
-        while len(rows):
-            at = node[rows]
-            node[rows] = np.where(x[rows, feature[at]] <= threshold[at], left[at], right[at])
-            total[rows] += 1
-            rows = rows[left[node[rows]] != -1]
-        total += _path_length(size[node])
+    for tree in trees:
+        total += _path_lengths(x, tree)
     score = 2.0 ** (-total / (len(trees) * _path_length(sample)))
     return _with_columns(df, pd.DataFrame({"anomaly_score": score}), output_columns)
 
@@ -601,8 +632,18 @@ for module in (
         "train",
         _schema(
             _train_params(
-                n_estimators={"type": "integer", "minimum": 1, "maximum": 500, "default": 100},
-                sample_size={"type": "integer", "minimum": 2, "maximum": 10000, "default": 256},
+                n_estimators={
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": _MAX_TREES,
+                    "default": 100,
+                },
+                sample_size={
+                    "type": "integer",
+                    "minimum": 2,
+                    "maximum": _MAX_SAMPLE,
+                    "default": 256,
+                },
             )
         ),
         isolation_train,

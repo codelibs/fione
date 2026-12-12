@@ -3610,3 +3610,23 @@ def test_isolation_forest_scores_are_those_of_the_library():
     state["trees"][0]["left"][0] = 0  # a walk that would never end
     with pytest.raises(ModuleError, match="damaged"):
         run_op("isolation_predict", other, {"module_model_id": 1}, state=state)
+
+
+def test_a_stored_forest_beyond_the_limits_of_a_fit_is_refused():
+    df = pd.DataFrame({"a": [1.0, 2.0, 3.0]})
+    _, state = run_op("isolation_train", df, {"n_estimators": 1})
+
+    def refused(**changed):
+        with pytest.raises(ModuleError, match="damaged"):
+            run_op("isolation_predict", df, {"module_model_id": 1}, state=state | changed)
+
+    def chain(n):
+        down = [i + 1 for i in range(n - 1)] + [-1]
+        tree = {"feature": [0] * n, "threshold": [9.0] * n, "size": [1] * n}
+        return tree | {"left": down, "right": down}
+
+    refused(trees=[chain(40)])  # deeper than any fit
+    refused(trees=state["trees"] * 501)
+    refused(trees=[chain(3) | {"left": [[-1]] * 3}])  # would broadcast
+    refused(trees=[chain(3) | {"threshold": [10**400] * 3}])
+    refused(sample_size=10**400)
