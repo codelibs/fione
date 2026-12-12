@@ -6,6 +6,7 @@ import re
 from contextlib import closing
 from html import unescape
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -299,6 +300,31 @@ def test_column_of_is_checked_on_upload(lab):
     bad = UPLOADED.replace(b'"column_of": "dataset"', b'"column_of": "model"')
     with pytest.raises(modules.ModuleError, match="invalid column_of"):
         lab.upload_module(source=bad)
+
+
+def test_the_training_screens_keep_the_inputs_of_forecast_rows(running):
+    dates = pd.date_range("2018-01-01", periods=72, freq="MS").strftime("%Y-%m-%d")
+    t, rng = np.arange(72), np.random.default_rng(0)
+    season = 30 * np.sin(2 * np.pi * t / 12)
+    history = pd.concat(
+        pd.DataFrame(
+            {"month": dates, "shop": f"s{s}", "sales": 100 + 20 * s + season + rng.normal(0, 8, 72)}
+        )
+        for s in range(12)
+    )
+    running.points = ingest(running.client, running.pid, "history", history)
+    job = running.run(
+        "forecast_rows", time="month", target="sales", by="shop", horizon="12",
+        mode="train", lags="7", season="0",
+    )  # fmt: skip
+    assert job["status"] == "done", job
+    did = job["result"]["dataset_id"]
+    base = f"/projects/{running.pid}/datasets/{did}"
+    for page in ("analyze", "train"):
+        r = running.client.get(f"{base}/{page}?target=sales")
+        assert r.status_code == 200, r.text
+        box = re.search(r'<input[^>]*name="inputs" value="sales_season12"[^>]*>', r.text)
+        assert box and "checked" in box[0], (page, box and box[0])
 
 
 def test_forecast_rows_run_from_its_form(running):

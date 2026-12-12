@@ -303,8 +303,9 @@ register(
                     "enum": ["train", "forecast"],
                     "default": "train",
                     "description": (
-                        "train: rows to learn from; forecast: the rows of the coming periods, to"
-                        " predict (with the same other settings)"
+                        "train: rows to learn from (train on them with time_column set to the"
+                        " date column, or the score is far too good); forecast: the rows of the"
+                        " coming periods, to predict (with the same other settings)"
                     ),
                 },
                 "lags": {

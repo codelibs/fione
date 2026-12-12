@@ -508,8 +508,8 @@ number of periods to forecast (`horizon`). Other columns are left out.
    dataset, press **Train a model on this dataset**, choose the target as the column to predict
    and the date column in **Order of the rows in time** (`time_column`). Do not leave that out:
    the value of one date is in several rows, so shuffled validation parts score far too well.
-   The training screen may say that `sales_season12` nearly gives the answer away; it holds
-   only earlier values, so keep it.
+   Keep every input: the season column can repeat the value to forecast, but it holds only
+   earlier values, and the screen leaves it checked.
 3. Run the module on the same history again, with `mode` `forecast` and every other setting as
    before. The result has one row for each period to forecast of each series, without the target.
 4. Press **Make predictions** on the model, choose that dataset (**Use this dataset**), keep the
