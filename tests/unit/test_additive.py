@@ -70,3 +70,14 @@ def test_a_log_target_stays_additive_under_a_squared_error():
 def test_settings_that_leave_no_additive_model_are_refused(settings):
     with pytest.raises(ConfigError):
         TrainConfig(target="y", **{"additive": True} | settings).validate()
+
+
+def test_a_target_often_0_is_learned_without_a_tweedie_model():
+    df = rows()
+    spend = np.random.default_rng(2).exponential(5, len(df))
+    df["y"] = np.where(df["a"] > 0.5, spend * (df["b"] + 3), 0.0)
+    model = fit(df, max_runtime_secs=60)
+    assert not [m for m in model.members if "Tweedie" in m.spec.name]
+
+    found = curves(lambda frame: model._predict(frame), df)
+    assert np.ptp(found - found[0], axis=1).max() < 1e-6
