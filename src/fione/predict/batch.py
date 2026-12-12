@@ -169,9 +169,8 @@ def check_inputs(model: TrainedModel, df: pd.DataFrame) -> None:
             and levels.str.fullmatch(THOUSANDS_NUMBER).all()
         ):
             raise PredictInputError(
-                f"column {column!r} was learned as text with thousands separators (such as "
-                f"{separated.iloc[0]!r}), but the file now reads it as numbers: train the model "
-                "again on the current upload"
+                f"column {column!r} was learned as text with thousands separators, but the file "
+                "now reads it as numbers: train the model again on the current upload"
             )
         if pd.api.types.is_numeric_dtype(df[column].dtype) and len(
             marked := marked_numbers(levels)
@@ -185,11 +184,7 @@ def check_inputs(model: TrainedModel, df: pd.DataFrame) -> None:
                 and not df[column].isna().any()
             ):
                 continue
-            how = (
-                "? among its numbers"
-                if first == "?"
-                else f"blanks around its numbers (such as {first!r})"
-            )
+            how = "? among its numbers" if first == "?" else "blanks around its numbers"
             raise PredictInputError(
                 f"column {column!r} was learned as text with {how}, but the file now reads it "
                 "as numbers: train the model again on the current upload"
