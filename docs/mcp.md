@@ -20,6 +20,10 @@ server's settings set the limit: `FIONE_MCP_ENABLED=false` keeps MCP off and
 `FIONE_MCP_WRITE_ENABLED=false` keeps the tools that change things off, whatever the System page
 says (in `docker/.env` for Compose).
 
+Each tool call the server runs is listed in the operation history, which administrators read on the
+**Operation history** page: the tool, the user, the project and the arguments, without file
+contents or rows.
+
 ## Connecting a client
 
 1. Create an API token on the **Account** page.

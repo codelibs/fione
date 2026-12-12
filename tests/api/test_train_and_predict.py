@@ -156,7 +156,7 @@ def test_the_instructions_give_the_steps_as_commands(writes):  # noqa: F811
 
 def test_a_run_trains_predicts_and_gives_the_file(writes):  # noqa: F811
     client, user = writes
-    token, _ = new_run(client, user)
+    token, project_id = new_run(client, user)
     url = f"/api/v1/runs/{token}"
     assert client.get(url).status_code == 409  # nothing sent yet
     r = send(client, token)
@@ -167,6 +167,15 @@ def test_a_run_trains_predicts_and_gives_the_file(writes):  # noqa: F811
     assert client.get(f"{url}/predictions.csv").status_code == 202
     assert client.get(f"{url}/predictions.csv").status_code == 202  # queued once
     assert kinds(client).count("batch_predict") == 1
+    with closing(connect(client)) as conn:
+        history = conn.execute(
+            "SELECT action, project_id, outcome FROM operation_history ORDER BY id"
+        ).fetchall()
+    assert [tuple(row) for row in history] == [  # polls that queue nothing leave no line
+        ("POST /api/v1/runs/{token}", project_id, "202"),
+        ("POST /api/v1/runs/{token}", project_id, "409"),
+        ("GET /api/v1/runs/{token}/predictions.csv", project_id, "202"),
+    ]
     work(client)
     r = client.get(f"{url}/predictions.csv")
     assert r.status_code == 200, r.text

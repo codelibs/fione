@@ -245,6 +245,7 @@ ADMIN_ROUTES = {
     ("POST", "/admin/users/{uid}/role"): (401, 403, 403, 303),
     ("POST", "/admin/users/{uid}/password"): (401, 403, 403, 303),
     ("POST", "/admin/users/{uid}/delete"): (401, 403, 403, 303),
+    ("GET", "/admin/history"): (303, 403, 403, 200),
     ("GET", "/admin/system"): (303, 403, 403, 200),
     ("POST", "/admin/system/llm/pull"): (401, 403, 403, 303),
     ("POST", "/admin/system/mcp"): (401, 403, 403, 303),

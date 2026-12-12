@@ -31,6 +31,11 @@ What this release does not do, or does with a catch. Japanese summary at the end
   allows, in every project they can reach, and a token cannot be limited to one project. The
   time a token was last used is kept to within a minute.
   Revoke tokens you no longer need on the Account page.
+- **The operation history does not cover everything.** It lists the changes of signed-in
+  users and the tool calls of MCP clients. Reads and downloads through the web UI, the REST API
+  or a one-time URL are not listed, nor are refused sign-ins and other requests without a
+  valid sign-in or token, predictions of Fione Serving, or what a job does after it is queued.
+  Administrators can read it, not edit it; anyone with access to the database file can.
 - **Fione Serving asks for no key unless you set `FIONE_SERVING_API_KEY`** (one shared key, no
   per-caller keys or expiry). It has no rate or concurrency limit for predictions
   (only the request size limits). Requests for contributions are capped (2 at once by default,
@@ -406,6 +411,7 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - 学習は、同じチェックで疑われた列を、探索の前の通知で挙げます（最大 5 列、理由つき）。学習は止めません。チェックは、モデルが読む列の最大 10,000 行を、時間の 5%（最大 3 秒）以内で調べます。数千列の表では、後ろの列を警告なしに調べないことがあります。ここで挙げた列は、ほぼ満点のスコアの通知では重ねて挙げません。
 - 負荷の高いマシンでは、同じ時間予算で学習できるブースティングの回数が減ります。いちばん影響を受けるのは CatBoost です。
 - API トークンは、有効期限を指定しない限り期限切れにならず、スコープを外さない限りすべてのスコープを持ちます。最後に使われた日時は 1 分単位の精度で記録します。不要なトークンは無効にしてください。スコープは大まかで、`write` はユーザーのロールで行えるすべての変更を対象にします。トークンを 1 つのプロジェクトに限定することはできません。
+- 操作履歴に残るのは、サインインしたユーザーの変更操作と、MCP クライアントのツール呼び出しです。画面・REST API・一度だけの URL での閲覧とダウンロード、失敗したサインインなど認証のない要求、Fione Serving の予測、ジョブを積んだ後の処理は残りません。データベースのファイルを扱える人は書き換えられます。
 - Fione Serving は `FIONE_SERVING_API_KEY` を設定しない限りキーを求めません（キーは共有の 1 つだけで、呼び出し元ごとのキーや期限はありません）。予測のリクエスト数・同時実行数の制限はありません。寄与度を求めるリクエストだけは同時に 2 件まで（それ以上は 503）ですが、計算中はモデルを占有するので、通常の予測はその間待たされます。最大のリクエストでは約 100 MiB のメモリを使います。画面に出る `-p 8081:8080` はすべてのネットワークインターフェースで公開するので、このマシンだけで使うなら `-p 127.0.0.1:8081:8080` にしてください。サーバーは平文の HTTP なので、他のマシンに提供するときは TLS のリバースプロキシを前に置いてください。
 - 学習・バッチ予測・Python モジュールはデータセット全体をメモリに読み込みます。16 コアの Mac で、150 MB の CSV（20 万行 × 42 列）で最大約 1.9 GB、750 MB の CSV（100 万行 × 42 列）で約 2.5 GB でした（うち約 1.5〜1.7 GB はデータの大きさによらない分）。メモリは 4 GB 以上を目安にしてください。Linear と DeepLearning は文字列列を最大 15 列に展開したコピー（分割ごとにさらにコピー）を使うため、そのコピーが 1 億セルを超えるときは、通知を出してこの 2 種類を実行から外します。
 - CV のスコアはやや楽観的です（早期終了とアンサンブルの重みが同じ fold の予測で決まるため）。正直な数値は、学習に使わないテストデータで確かめてください。

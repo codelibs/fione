@@ -255,6 +255,20 @@ MIGRATIONS: list[str] = [
     ALTER TABLE api_tokens ADD COLUMN expires_at TEXT;
     ALTER TABLE api_tokens ADD COLUMN last_used_at TEXT;
     """,
+    """
+    CREATE TABLE operation_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts REAL NOT NULL,
+        user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        username TEXT NOT NULL,
+        via TEXT NOT NULL CHECK (via IN ('api', 'web', 'mcp')),
+        action TEXT NOT NULL,
+        project_id TEXT,
+        detail TEXT NOT NULL,
+        outcome TEXT NOT NULL
+    );
+    CREATE INDEX operation_history_ts ON operation_history(ts);
+    """,
 ]
 
 

@@ -1,8 +1,9 @@
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 
-from fione.api.deps import Conn, CurrentUser
+from fione import history
+from fione.api.deps import AdminUser, Conn, CurrentUser
 from fione.api.schemas import user_out
 from fione.auth.roles import Role
 from fione.jobs.store import JobStatus
@@ -26,6 +27,18 @@ def status(user: CurrentUser, conn: Conn, request: Request) -> dict:
         "user": user_out(user),
         "is_admin": user.role == Role.ADMIN,
     }
+
+
+@router.get("/system/history")
+def operation_history(
+    admin: AdminUser,
+    conn: Conn,
+    limit: int = Query(50, ge=1, le=1000),
+    offset: int = Query(0, ge=0, le=10**12),
+) -> dict:
+    """The operation history, newest first, for administrators."""
+    total, items = history.page(conn, limit=limit, offset=offset)
+    return {"total": total, "items": items}
 
 
 def system_status(request: Request, conn, *, admin: bool = False) -> dict:
