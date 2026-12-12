@@ -1,13 +1,15 @@
 """The MCP workflow tools: create a project, upload a dataset inline, follow and cancel jobs,
-and predict, as the token's user with the access the REST routes ask for (create a project as
-an editor, write to upload or cancel, read to look or predict). Like the other action tools,
-they are for MCP clients only and only while MCP's tools that change things are on
+predict and search inputs, as the token's user with the access the REST routes ask for (create a
+project as an editor, write to upload or cancel, read to look, predict or search). Like the other
+action tools, they are for MCP clients only and only while MCP's tools that change things are on
 (``fione.switches.McpSwitches.writes``); the chat never lists them."""
 
 import io
 import json
 import shlex
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Literal
 
 from fione.auth.roles import Role, can_access_project
@@ -24,6 +26,16 @@ from fione.predict.batch import (
     class_columns,
     instances_frame,
     row_warnings,
+)
+from fione.predict.search_inputs import (
+    DEFAULT_CANDIDATES,
+    DEFAULT_TRIALS,
+    GOALS,
+    MAX_CANDIDATES,
+    MAX_TRIALS,
+    TIME_LIMIT_SECS,
+    read_base_row,
+    search_inputs,
 )
 from fione.projects import run_tokens, upload_tokens
 from fione.projects import service as projects
@@ -312,32 +324,39 @@ def _rows(rows: list) -> list[dict]:
     return rows
 
 
-def _predict(ctx: ToolContext, args: dict) -> dict:
-    record = _model(ctx, args["project_id"], args["model_id"])
-    rows = _rows(args["rows"])
+@contextmanager
+def _loaded(
+    ctx: ToolContext, record: models.ModelRecord, instead: str, *, search: bool = False
+) -> Iterator:
+    """The record's model among the ones loaded in the web process, its refusals and the
+    input's as tool errors; ``instead`` says what to do about a model that is not loaded."""
     if ctx.live_models is None:
         raise ToolError("predictions are not available")
     try:
-        with ctx.live_models.use(record) as model:
-            frame = instances_frame(model, rows, "row")
-            predictions = batch_predict(model, frame, [])
-            warned = row_warnings(model, frame)
+        live = ctx.live_models
+        with (live.search if search else live.use)(record) as model:
+            yield model
     except Untrusted:
-        raise ToolError(
-            "this model is an import this install did not sign; use start_batch_predict"
-        ) from None
+        raise ToolError(f"this model is an import this install did not sign{instead}") from None
     except Busy:
         raise ToolError("the model is busy with another request; try again shortly") from None
     except TooLarge:
-        raise ToolError(
-            "this model is too large to predict here; use start_batch_predict"
-        ) from None
+        raise ToolError(f"this model is too large to predict here{instead}") from None
     except ModelNotFound:
         raise ToolError("the model's files are gone") from None
     except UntrustedArtifactError:
         raise ToolError("the model's files failed verification") from None
     except PredictInputError as e:
         raise ToolError(clean_text(e, 200)) from None
+
+
+def _predict(ctx: ToolContext, args: dict) -> dict:
+    record = _model(ctx, args["project_id"], args["model_id"])
+    rows = _rows(args["rows"])
+    with _loaded(ctx, record, "; use start_batch_predict") as model:
+        frame = instances_frame(model, rows, "row")
+        predictions = batch_predict(model, frame, [])
+        warned = row_warnings(model, frame)
     result = {
         "predictions": [
             {clean_text(name): _cell(value) for name, value in row.items()}
@@ -355,6 +374,56 @@ def _predict(ctx: ToolContext, args: dict) -> dict:
             f"send about {fitting} rows at a time, or use start_batch_predict "
             "(upload_dataset or create_upload_url first) for more"
         )
+    return result
+
+
+def _search_inputs(ctx: ToolContext, args: dict) -> dict:
+    record = _model(ctx, args["project_id"], args["model_id"])
+    dataset = None
+    if "dataset_id" in args:
+        dataset = projects.get_dataset(ctx.conn, args["dataset_id"])
+        if dataset.project_id != record.project_id:
+            raise PermissionError("the dataset belongs to another project")
+    with _loaded(ctx, record, "", search=True) as model:
+        base = None
+        if dataset is not None:
+            base = read_base_row(ctx.storage, dataset, args["row"], model)
+        found = search_inputs(
+            model,
+            args["vary"],
+            goal=args["goal"],
+            value=args.get("value"),
+            class_name=args.get("class_name"),
+            fixed=args["fixed"],
+            base=base,
+            trials=args["trials"],
+            candidates=args["candidates"],
+        )
+    held = found.pop("held")
+    result = {
+        **found,
+        "target": clean_text(found["target"]),
+        "candidates": [
+            {
+                "inputs": {clean_text(c): _cell(v) for c, v in best["inputs"].items()},
+                "prediction": best["prediction"],
+            }
+            for best in found["candidates"]
+        ],
+        "typical_columns": [clean_text(c) for c in found["typical_columns"]],
+        "warnings": [
+            {
+                "kind": w["kind"],
+                "column": clean_text(w["column"]),
+                "message": clean_text(w["message"], _MESSAGE_CHARS),
+            }
+            for w in found["warnings"]
+        ],
+    }
+    if ctx.allow_samples:
+        result["held"] = {clean_text(c): _cell(v) for c, v in held.items()}
+    else:  # values of the data: of the base row, and the typical ones of the training rows
+        result["held_hidden"] = True
     return result
 
 
@@ -539,6 +608,58 @@ for _tool in (
         ),
         False,
         _predict,
+    ),
+    Tool(
+        "search_inputs",
+        "Search for input values that make a trained model's prediction as high or as low as "
+        "possible, or as close as possible to a value; for a classification, the probability of "
+        "class_name. vary names the columns to search, each with its range or choices; every "
+        "other column holds its `fixed` value, else that of row `row` of dataset_id, else a "
+        "typical value of the training rows (typical_columns; those held values are not "
+        "returned). Returns the best distinct candidates (the varied values and the "
+        f"prediction), and warnings. Tries at most `trials` rows within {TIME_LIMIT_SECS:g} "
+        "seconds. A found value is what the model predicts, not proof of what will happen.",
+        _schema(
+            {
+                "project_id": _PROJECT,
+                "model_id": _ID,
+                "vary": {
+                    "type": "object",
+                    "description": 'column -> {"min": 0, "max": 10, "integer": false} '
+                    'or {"choices": ["a", "b"]}',
+                },
+                "goal": {"type": "string", "enum": list(GOALS)},
+                "value": {"type": "number", "description": "with the goal closest"},
+                "class_name": {
+                    "type": "string",
+                    "description": "of a classification, the class whose probability counts",
+                },
+                "fixed": {"type": "object", "description": "column -> value", "default": {}},
+                "dataset_id": {**_ID, "description": "a dataset to take a base row from"},
+                "row": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2**63 - 1,
+                    "default": 0,
+                    "description": "the base row of dataset_id, from 0",
+                },
+                "trials": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": MAX_TRIALS,
+                    "default": DEFAULT_TRIALS,
+                },
+                "candidates": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": MAX_CANDIDATES,
+                    "default": DEFAULT_CANDIDATES,
+                },
+            },
+            ["project_id", "model_id", "vary", "goal"],
+        ),
+        False,
+        _search_inputs,
     ),
     Tool(
         "get_predictions",

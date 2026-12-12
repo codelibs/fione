@@ -27,6 +27,7 @@ ACTIONS = READS | {
     "create_upload_url",
     "train_and_predict",
     "predict",
+    "search_inputs",
 }
 CONFIG = {"target": "species", "max_runtime_secs": 30}
 

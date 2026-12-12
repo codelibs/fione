@@ -29,6 +29,12 @@ from fione.models.explanations import Explanation
 from fione.models.service import ModelRecord
 from fione.modules.registry import redact
 from fione.modules.service import ModuleInfo
+from fione.predict.search_inputs import (
+    DEFAULT_CANDIDATES,
+    DEFAULT_TRIALS,
+    MAX_CANDIDATES,
+    MAX_TRIALS,
+)
 from fione.projects.service import Dataset, Project
 
 MAX_PASSWORD_LENGTH = 1024
@@ -158,6 +164,21 @@ class PartialDependenceIn(Body):
 class ExplainJobIn(Body):
     model_id: DbId
     dataset_id: DbId | None = None
+
+
+class SearchInputsIn(Body):
+    """A search for inputs (``fione.predict.search_inputs``, which checks what ``vary``,
+    ``fixed`` and the goal hold against the model). ``row`` of ``dataset_id`` is the base row."""
+
+    vary: dict[str, Any]  # column -> {"min", "max", "integer"} or {"choices"}
+    goal: Literal["maximize", "minimize", "closest"]
+    value: Annotated[float, Field(strict=True, allow_inf_nan=False)] | None = None
+    class_name: Annotated[str, StringConstraints(max_length=1000)] | None = None
+    fixed: dict[str, Any] = Field(default_factory=dict)
+    dataset_id: DbId | None = None
+    row: Annotated[int, Field(ge=0, le=MAX_ID)] = 0
+    trials: Annotated[int, Field(ge=1, le=MAX_TRIALS)] = DEFAULT_TRIALS
+    candidates: Annotated[int, Field(ge=1, le=MAX_CANDIDATES)] = DEFAULT_CANDIDATES
 
 
 def user_out(user: User) -> dict:

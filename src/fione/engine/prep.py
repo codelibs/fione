@@ -805,6 +805,45 @@ class Prep:
                     found.append((column, "outside_range", rows))
         return found
 
+    def typical(self, column: str):
+        """A representative value of an input column in the training rows: the most frequent
+        text of a categorical column, else the median (of a number, a date or a duration in
+        days). None for a date column whose dates are not kept: the time column of a model
+        whose other inputs move with time."""
+        kind = dict(self._plan)[column]
+        if kind == "frequency":
+            shares = self.frequencies[column]
+            return max(shares, key=shares.get)
+        if kind == "category":
+            position = next(p for p, c in self._category_at.items() if c == column)
+            ranked = self._levels[position]  # the most frequent first
+            return ranked[0] if ranked else self.categories[column][0]
+        # the first feature of the column: the number itself, or the first part of a date
+        first = next(i for i, s in enumerate(self.sources) if s in (column, (column,)))
+        if kind == "datetime":
+            parts = self._date_parts(column)
+            if "ordinal" not in parts:
+                return None
+            return pd.Timestamp(self._medians[f"f{first + parts.index('ordinal')}"], unit="s")
+        median = self._medians[f"f{first}"]
+        if kind == "duration":
+            return f"{median:.6f}".rstrip("0").rstrip(".") + " days"
+        if column in self.integer_dates:
+            return self._typical_integer_date(column, first, round(median))
+        return median
+
+    def _typical_integer_date(self, column: str, first: int, number: int) -> int:
+        """``number``, the median of a whole-number date column, or when it is no date (between
+        20240131 and 20240201 lies 20240166) the date of the median year, month and day."""
+        fmt = self.integer_dates[column]
+        if _integer_dates(pd.Series([number]), fmt).notna().all():
+            return number
+        parts = _integer_date_parts(fmt, self.calendar)
+        found = {p: int(self._medians[f"f{first + 1 + i}"]) for i, p in enumerate(parts)}
+        day = min(found["day"], 28)  # every month has it
+        when = pd.Timestamp(found["year"], found["month"], day, found.get("hour", 0))
+        return int(when.strftime(fmt))
+
     @property
     def columns(self) -> list[str]:
         """The input columns the views need, in order."""
