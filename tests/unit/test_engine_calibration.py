@@ -83,14 +83,16 @@ def _noisy(n=1_500, seed=0):
     return X.assign(y=y)
 
 
-def test_fit_stores_a_temperature_only_where_it_helps_and_predicts_with_it():
+@pytest.mark.parametrize("weight", [None, "w"])
+def test_fit_stores_a_temperature_only_where_it_helps_and_predicts_with_it(weight):
     df = _noisy()
+    if weight:  # the scores, and so the gate, count a row as often as its weight
+        df = df.assign(w=np.where(df["x0"] > 0, 3.0, 1.0))
     events = []
-    config = TrainConfig(target="y", max_models=1, max_runtime_secs=600)
-    model = AutoML(config, events.append, families=["RandomForest"]).fit(df)
+    settings = {"target": "y", "weight_column": weight, "max_models": 1, "max_runtime_secs": 600}
+    model = AutoML(TrainConfig(**settings), events.append, families=["RandomForest"]).fit(df)
     plain = AutoML(
-        TrainConfig(target="y", max_models=1, max_runtime_secs=600, calibrate_probabilities=False),
-        families=["RandomForest"],
+        TrainConfig(**settings, calibrate_probabilities=False), families=["RandomForest"]
     ).fit(df)
     assert plain.temperature == 1.0
     X = df.drop(columns="y")
