@@ -1258,13 +1258,13 @@ def tokenize(df, params, ctx):
     column = params["target_column"]
     texts = text_column(df, column)
     words = word_splitter(params, STOP_WORDS)
-    # every token is at least one character, so this bounds the rows of the result (in japanese
-    # mode a few signs turn into several words: the result is checked again)
+    # every token is at least one character, so this bounds the rows of the result
     check_cells(int(texts.str.len().fillna(0).sum()) + len(df), 1)
     tokens: list[str | None] = []
     for text in texts:
         if isinstance(text, str):
             tokens.extend(words(text))
+            check_cells(len(tokens), 1)  # in japanese mode one sign can become several words
         tokens.append(None)  # a gap ends each document
     return pd.DataFrame({column: pd.Series(tokens, dtype="str")})
 
