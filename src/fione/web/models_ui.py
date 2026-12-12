@@ -882,6 +882,18 @@ def _pd_chart(record: ModelRecord, curve: dict, output: int, lang: str) -> dict:
     }
 
 
+def _retrain_choices(conn, record: ModelRecord) -> dict:
+    """The train datasets holding the column the model predicts, and the one the form starts
+    on: the newest the model was not trained on."""
+    datasets = [
+        d
+        for d in projects.list_datasets(conn, record.project_id)
+        if d.type == DatasetType.TRAIN and record.target in {name for name, _ in d.schema}
+    ]
+    others = [d.id for d in datasets if d.id != record.dataset_id]
+    return {"train_datasets": datasets, "retrain_on": others[-1] if others else record.dataset_id}
+
+
 def _training_data(conn, record: ModelRecord):
     """The model's training dataset when it is still there, with the model's columns."""
     if record.dataset_id is None:
@@ -1320,9 +1332,7 @@ def _model_view(
         record=record,
         tab=tab,
         names=[a for a in aliases.list_aliases(conn, ctx.project.id) if a.model_id == record.id],
-        train_datasets=[
-            d for d in projects.list_datasets(conn, ctx.project.id) if d.type == DatasetType.TRAIN
-        ],
+        **_retrain_choices(conn, record),
         rating=rating,
         sentence=_score_sentence(record, rating, baseline),
         elapsed=_clock(elapsed) if isinstance(elapsed, int | float) else None,
