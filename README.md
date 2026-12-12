@@ -37,7 +37,8 @@ Documentation: [fione.codelibs.org](https://fione.codelibs.org/) (English) and
 - **Users and sharing**: administrators, editors and viewers; projects are shared per user.
   API tokens and a REST API (`/api/v1`) for scripts.
 - **Python modules** for data operations (built-in frame operations, k-means, Gaussian
-  mixture clustering, low-rank factorization; administrators can upload their own).
+  mixture clustering, low-rank factorization; administrators can upload their own), run from a
+  dataset's page with a form built from each module's parameters, or through the API and MCP.
 - **Python client** `fione-sdk` for scripts and notebooks of your own.
 - **Storage** on SeaweedFS or any S3-compatible service; metadata in SQLite.
 - English and Japanese, light and dark themes, usable on phones.

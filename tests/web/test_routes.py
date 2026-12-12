@@ -23,6 +23,7 @@ from fione.web import (
     automl,
     easyml,
     models_ui,
+    module_run,
     modules_ui,
     sharing_ui,
     views,
@@ -217,8 +218,21 @@ MODULE_PERSONAS = {"anonymous": None, "viewer": "gv", "editor": "ed", "admin": "
 MODULE_ROUTES = {
     ("GET", "/modules"): (303, 200, 200, 200),
     ("GET", "/modules/upload"): (303, 403, 403, 200),
+    ("GET", "/modules/{module_id}/run"): (303, 200, 200, 200),
     ("POST", "/modules/upload"): (401, 403, 403, 303),
     ("POST", "/modules/{module_id}/delete"): (401, 403, 403, 303),
+}
+# Running a module on a dataset x the AutoML personas; the posted form is valid.
+RUN = P + "/datasets/{train}/modules"
+MODULE_RUN_ROUTES = {
+    ("GET", RUN): WRITE_PAGE,
+    ("GET", RUN + "/cslice"): WRITE_PAGE,
+    ("POST", RUN + "/cslice"): WRITE_POST,
+}
+MODULE_RUN_PATHS = {
+    ("GET", "/projects/{pid}/datasets/{did}/modules"): ("GET", RUN),
+    ("GET", "/projects/{pid}/datasets/{did}/modules/{module_id}"): ("GET", RUN + "/cslice"),
+    ("POST", "/projects/{pid}/datasets/{did}/modules/{module_id}"): ("POST", RUN + "/cslice"),
 }
 MODULE_SOURCE = b"""
 MODULE = {"name": "Add", "kind": "frame", "params": {"type": "object", "properties": {}}}
@@ -380,6 +394,10 @@ def test_table_covers_every_ui_route():
     assert routes == set(MODEL_ROUTES)
     routes = {(m, r.path) for r in modules_ui.router.routes for m in r.methods - {"HEAD"}}
     assert routes == set(MODULE_ROUTES)
+    routes = {
+        MODULE_RUN_PATHS[m, r.path] for r in module_run.router.routes for m in r.methods - {"HEAD"}
+    }
+    assert routes == set(MODULE_RUN_ROUTES)
     routes = {(m, r.path) for r in account_ui.router.routes for m in r.methods - {"HEAD"}}
     assert routes == set(ACCOUNT_ROUTES)
     routes = {(m, r.path) for r in admin_ui.router.routes for m in r.methods - {"HEAD"}}
@@ -516,6 +534,36 @@ def test_module_route(make_client, route, persona):
     assert r.status_code == expected, r.text
     if expected in (403, 404):
         assert "text/html" in r.headers["content-type"]
+
+
+def module_run_request(world, method, template, csrf, objects=None):
+    path = world.path(template, None, objects)
+    if method == "GET":
+        return world.client.get(path, follow_redirects=False)
+    data = {"csrf_token": csrf or "", "p.columns": "species"}
+    return world.client.post(path, data=data, follow_redirects=False)
+
+
+@pytest.mark.parametrize("persona", list(AUTOML_PERSONAS))
+@pytest.mark.parametrize("route", sorted(MODULE_RUN_ROUTES))
+def test_module_run_route(make_client, route, persona):
+    world = make_world(make_client())
+    csrf = world.login(AUTOML_PERSONAS[persona])
+    expected = MODULE_RUN_ROUTES[route][list(AUTOML_PERSONAS).index(persona)]
+    r = module_run_request(world, *route, csrf)
+    assert r.status_code == expected, r.text
+    if expected == 303 and persona == "anonymous":
+        assert r.headers["location"].startswith("/login?next=")
+    if expected in (403, 404):
+        assert "text/html" in r.headers["content-type"]
+
+
+@pytest.mark.parametrize("route", sorted(MODULE_RUN_ROUTES))
+def test_module_run_ids_of_another_project_are_404(make_client, route):
+    world = make_world(make_client())
+    csrf = world.login("ed")
+    r = module_run_request(world, *route, csrf, objects=world.q)
+    assert r.status_code == 404, r.text
 
 
 @pytest.mark.parametrize("persona", list(AUTOML_PERSONAS))

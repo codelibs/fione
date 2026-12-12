@@ -31,6 +31,9 @@ from fione.projects.ingest import unique_names
 
 _NAMES = {"type": "array", "items": {"type": "string"}, "maxItems": 1000, "default": []}
 _NAME = {"type": "string", "maxLength": 1000}
+_COLUMN = {**_NAME, "column_of": "dataset"}  # a text that names a column
+_COLUMNS = {**_NAMES, "column_of": "dataset"}
+_OTHER_COLUMNS = {**_NAMES, "column_of": "other_dataset"}
 _OTHER = {"type": "integer", "minimum": 1}
 _CONDITIONS = {
     "type": "string",
@@ -1299,7 +1302,7 @@ _op(
     "cor",
     "Compute correlation",
     {
-        "columns": _NAMES,
+        "columns": _COLUMNS,
         "method": {"type": "string", "enum": ["pearson", "spearman"], "default": "pearson"},
         "use": {
             "type": "string",
@@ -1311,7 +1314,7 @@ _op(
     (),
     cor,
 )
-_op("cslice", "Slice columns", {"columns": _NAMES}, (), cslice)
+_op("cslice", "Slice columns", {"columns": _COLUMNS}, (), cslice)
 _op(
     "fillna",
     "Fill missing values",
@@ -1323,19 +1326,19 @@ _op(
     (),
     fillna,
 )
-_op("floor", "Apply floor", {"columns": _NAMES}, (), floor)
+_op("floor", "Apply floor", {"columns": _COLUMNS}, (), floor)
 _op(
     "join",
     "Join datasets by key columns",
     {
         "other_dataset_id": _OTHER,
-        "key": {**_NAME, "default": ""},
-        "keys": _NAMES,
-        "other_key": {**_NAME, "default": ""},
-        "other_keys": _NAMES,
+        "key": {**_COLUMN, "default": ""},
+        "keys": _COLUMNS,
+        "other_key": {**_COLUMN, "default": "", "column_of": "other_dataset"},
+        "other_keys": _OTHER_COLUMNS,
         "summarize": {"type": "boolean", "default": False},
         "stats": {"type": "string", "maxLength": 100, "default": _SUMMARY_DEFAULT},
-        "columns": _NAMES,
+        "columns": _OTHER_COLUMNS,
     },
     ("other_dataset_id",),
     join,
@@ -1344,11 +1347,11 @@ _op(
     "group",
     "Summarize rows by key",
     {
-        "key": {**_NAME, "default": ""},
-        "keys": _NAMES,
-        "keep": _NAMES,
+        "key": {**_COLUMN, "default": ""},
+        "keys": _COLUMNS,
+        "keep": _COLUMNS,
         "stats": {"type": "string", "maxLength": 100, "default": "mean,min,max,sum"},
-        "columns": _NAMES,
+        "columns": _COLUMNS,
     },
     (),
     group,
@@ -1357,9 +1360,9 @@ _op(
     "lag",
     "Add values from earlier times",
     {
-        "time": _NAME,
-        "by": _NAMES,
-        "columns": _NAMES,
+        "time": _COLUMN,
+        "by": _COLUMNS,
+        "columns": _COLUMNS,
         "lags": {"type": "string", "maxLength": 200, "default": "1"},
         "step": {"type": "number", "minimum": 0, "default": 1},
         "how": {"type": "string", "enum": ["mean", "sum"], "default": "mean"},
@@ -1371,9 +1374,9 @@ _op(
     "pivot",
     "Pivot table",
     {
-        "index": _NAME,
-        "column": _NAME,
-        "value": _NAME,
+        "index": _COLUMN,
+        "column": _COLUMN,
+        "value": _COLUMN,
         "agg": {"type": "string", "enum": list(_PIVOT_AGGS), "default": "first"},
     },
     ("index", "column", "value"),
@@ -1383,8 +1386,8 @@ _op(
     "unpivot",
     "Unpivot columns into rows",
     {
-        "keep": _NAMES,
-        "columns": _NAMES,
+        "keep": _COLUMNS,
+        "columns": _COLUMNS,
         "name": {**_NAME, "default": "variable"},
         "value": {**_NAME, "default": "value"},
     },
@@ -1392,14 +1395,16 @@ _op(
     unpivot,
 )
 _op("rbind", "Combine rows", {"other_dataset_id": _OTHER}, ("other_dataset_id",), rbind)
-_op("rename", "Rename columns", {"columns": _NAMES, "names": _NAMES}, ("columns", "names"), rename)
+_op(
+    "rename", "Rename columns", {"columns": _COLUMNS, "names": _NAMES}, ("columns", "names"), rename
+)
 _op(
     "rank",
     "Add the rank within a group",
     {
-        "column": _NAME,
-        "by": _NAMES,
-        "among": {**_NAME, "default": ""},
+        "column": _COLUMN,
+        "by": _COLUMNS,
+        "among": {**_COLUMN, "default": ""},
         "how": {"type": "string", "enum": ["percent", "dense"], "default": "percent"},
     },
     ("column",),
@@ -1409,7 +1414,7 @@ _op(
     "replace",
     "Replace values",
     {
-        "column": _NAME,
+        "column": _COLUMN,
         "row_conditions": _CONDITIONS,
         "value": {"type": "string", "maxLength": 1000},
     },
@@ -1420,9 +1425,9 @@ _op(
     "rolling",
     "Add statistics of nearby values",
     {
-        "order": _NAME,
-        "by": _NAMES,
-        "columns": _NAMES,
+        "order": _COLUMN,
+        "by": _COLUMNS,
+        "columns": _COLUMNS,
         "window": {"type": "integer", "minimum": 0, "maximum": 1_000_000, "default": 0},
         "span": {"type": "number", "minimum": 0, "default": 0},
         "side": {"type": "string", "enum": ["before", "around", "after"], "default": "before"},
@@ -1435,7 +1440,7 @@ _op("rslice", "Slice rows", {"row_conditions": _CONDITIONS}, (), rslice)
 _op(
     "sort",
     "Sort",
-    {"column": _NAME, "ascending": {"type": "boolean", "default": True}},
+    {"column": _COLUMN, "ascending": {"type": "boolean", "default": True}},
     ("column",),
     sort,
 )
@@ -1455,7 +1460,7 @@ _op(
 _op(
     "tokenize",
     "Tokenize text",
-    {"target_column": _NAME, **token_params(False, False, False)},
+    {"target_column": _COLUMN, **token_params(False, False, False)},
     ("target_column",),
     tokenize,
 )

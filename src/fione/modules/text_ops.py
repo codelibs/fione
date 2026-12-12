@@ -457,6 +457,8 @@ def topics_predict(df, params, ctx):
 
 _NAME = {"type": "string", "maxLength": 1000}
 _NAMES = {"type": "array", "items": {"type": "string"}, "maxItems": 1000, "default": []}
+_COLUMN = {**_NAME, "column_of": "dataset"}  # a text that names a column
+_COLUMNS = {**_NAMES, "column_of": "dataset"}
 _ANALYSIS = token_params(lower_case=True, use_stop_words=True, content_words=True)
 
 
@@ -471,8 +473,8 @@ for module in (
         "frame",
         _schema(
             {
-                "target_column": _NAME,
-                "group_column": {**_NAME, "default": ""},
+                "target_column": _COLUMN,
+                "group_column": {**_COLUMN, "default": ""},
                 "max_terms": {
                     "type": "integer",
                     "minimum": 1,
@@ -492,7 +494,7 @@ for module in (
         "frame",
         _schema(
             {
-                "target_column": _NAME,
+                "target_column": _COLUMN,
                 "max_terms": {
                     "type": "integer",
                     "minimum": 2,
@@ -519,7 +521,7 @@ for module in (
         "train",
         _schema(
             {
-                "target_column": _NAME,
+                "target_column": _COLUMN,
                 "n_topics": {"type": "integer", "minimum": 1, "maximum": 100, "default": 5},
                 "max_terms": {
                     "type": "integer",
@@ -529,7 +531,7 @@ for module in (
                     "description": "the words found in the most rows that topics are made of",
                 },
                 "min_documents": {"type": "integer", "minimum": 1, "default": 2},
-                "output_columns": _NAMES,
+                "output_columns": _COLUMNS,
                 "seed": {"type": "integer", "minimum": 0, "maximum": 2**31 - 1, "default": 0},
                 **_ANALYSIS,
             },
@@ -544,8 +546,8 @@ for module in (
         _schema(
             {
                 "module_model_id": {"type": "integer", "minimum": 1},
-                "target_column": {**_NAME, "default": ""},
-                "output_columns": _NAMES,
+                "target_column": {**_COLUMN, "default": ""},
+                "output_columns": _COLUMNS,
             },
             ("module_model_id",),
         ),

@@ -75,6 +75,16 @@
     if (radio) radio.checked = true;
   });
 
+  // ---- Add a column: the chosen name becomes a line of its list, in the order picked --------
+  document.addEventListener("change", function (event) {
+    var select = event.target.closest("[data-append-to]");
+    if (!select || !select.value) return;
+    var area = document.getElementById(select.getAttribute("data-append-to"));
+    var before = area.value.replace(/\n+$/, "");
+    area.value = before ? before + "\n" + select.value : select.value;
+    select.selectedIndex = 0;
+  });
+
   // ---- Select all / none ------------------------------------------------------------------
   function wireChecks(scope) {
     scope.querySelectorAll("[data-check-all], [data-check-none]").forEach(function (button) {

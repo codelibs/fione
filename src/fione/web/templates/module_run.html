@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, breadcrumb with context %}
+{% block title %}{{ module.name }} · {{ dataset.name }}{% endblock %}
+{% block scripts %}<script src="{{ static('js/easyml.js') }}" defer></script>{% endblock %}
+
+{% macro label(f, id) %}<label class="field__label" for="{{ id }}"><code>{{ f.name }}</code>{% if f.required %} <span class="text-muted">({{ t('modules.required') }})</span>{% endif %}</label>{% endmacro %}
+{% macro hint(f, id, text="") %}{% if f.hint or text %}<p class="field__hint" id="{{ id }}-hint">{{ f.hint }}{% if f.hint and text %} {% endif %}{{ text }}</p>{% endif %}{% endmacro %}
+{% macro described(f, id, text="") %}{% if f.hint or text %} aria-describedby="{{ id }}-hint"{% endif %}{% endmacro %}
+{% macro dataset_options(chosen) %}
+<option value="">{{ t('modules.choose') }}</option>
+{% for d in datasets %}
+<option value="{{ d.id }}"{% if chosen == d.id|string %} selected{% endif %}>{{ d.name }} (#{{ d.id }}, {{ t('project.dataset_size', rows="{:,}".format(d.n_rows), cols="{:,}".format(d.n_cols)) }})</option>
+{% endfor %}
+{% endmacro %}
+
+{% block content %}
+{% set pid = ctx.project.id %}
+{% set base = "/projects/" ~ pid ~ "/datasets/" ~ dataset.id %}
+{% set url = base ~ "/modules/" ~ module.id %}
+<div class="container page page-narrow">
+  {{ breadcrumb(t, ctx.project, module.name, section="datasets") }}
+  <header class="page-header">
+    <h1 class="page-header__title">{{ module.name }}</h1>
+    <p class="page-header__lead text-muted">{{ t('modules.run_lead', name=dataset.name) }}</p>
+    <p class="cluster">
+      <a href="{{ base }}/modules">{{ icon("back", "icon icon-sm") }} {{ t('modules.other_module') }}</a>
+      <code>{{ module.id }}</code>
+      <span class="badge badge-neutral">{{ t('modules.kind.' ~ module.kind) }}</span>
+      {% if not module.builtin %}<span class="badge badge-warning">{{ t('modules.uploaded') }}</span>{% endif %}
+    </p>
+  </header>
+  {% if error %}
+  <div class="alert alert-danger" role="alert" id="module-error" tabindex="-1" autofocus>{{ icon("alert") }}<div class="stack-tight"><p><strong>{{ t(error) }}</strong></p>{% if detail %}<p class="alert__detail">{{ t('upload.error.detail', detail=detail) }}</p>{% endif %}</div></div>
+  {% endif %}
+
+  <div id="module-body" class="stack">
+    {% if other_first %}
+    <form class="card card-padded stack-tight" method="get" action="{{ url }}" hx-get="{{ url }}" hx-trigger="change" hx-target="#module-body" hx-select="#module-body" hx-swap="outerHTML" hx-push-url="true">
+      <div class="field">
+        <label class="field__label" for="other-dataset"><code>other_dataset_id</code> <span class="text-muted">({{ t('modules.required') }})</span></label>
+        <div class="cluster">
+          <select class="input" id="other-dataset" name="other_dataset_id" aria-describedby="other-dataset-hint">{{ dataset_options(other.id|string if other else "") }}</select>
+          <button type="submit" class="btn btn-secondary js-hidden">{{ t('modules.choose_apply') }}</button>
+        </div>
+        <p class="field__hint" id="other-dataset-hint">{{ t('modules.other_first_hint') }}</p>
+      </div>
+    </form>
+    {% endif %}
+
+    <form class="card card-padded stack" method="post" action="{{ url }}" data-run-form>
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      {% for f in fields %}
+      {% set id = "param-" ~ loop.index %}
+      {% set field_name = "p." ~ f.name %}
+      {% if f.kind == "dataset" and other_first %}
+      <input type="hidden" name="{{ field_name }}" value="{{ other.id if other else '' }}">
+      {% elif f.kind == "bool" %}
+      <div class="check-field">
+        <input class="checkbox" type="checkbox" id="{{ id }}" name="{{ field_name }}"{% if f.value %} checked{% endif %}{{ described(f, id) }}>
+        <div><label class="field__label" for="{{ id }}"><code>{{ f.name }}</code></label>{{ hint(f, id) }}</div>
+      </div>
+      {% else %}
+      <div class="field">
+        {{ label(f, id) }}
+        {% if f.kind == "dataset" %}
+        <select class="input" id="{{ id }}" name="{{ field_name }}"{{ described(f, id) }}>{{ dataset_options(f.value) }}</select>
+        {{ hint(f, id) }}
+        {% elif f.kind == "model" %}
+        <select class="input" id="{{ id }}" name="{{ field_name }}"{{ described(f, id) }}>
+          <option value="">{{ t('modules.choose') }}</option>
+          {% for m in models %}
+          <option value="{{ m['id'] }}"{% if f.value == m['id']|string %} selected{% endif %}>{{ m['name'] }} (#{{ m['id'] }}, {{ m['module_id'] }}, {{ t('time.utc', time=m['created_at']|utc) }})</option>
+          {% endfor %}
+        </select>
+        {{ hint(f, id) }}
+        {% if not models %}<p class="field__hint">{{ t('modules.no_models') }}{% if trainer %} <a href="{{ base }}/modules/{{ trainer }}"><code>{{ trainer }}</code></a>{% endif %}</p>{% endif %}
+        {% elif f.kind == "column" %}
+        <select class="input" id="{{ id }}" name="{{ field_name }}"{{ described(f, id) }}>
+          <option value="">{{ t('modules.choose') }}</option>
+          {% for column in f.options %}<option value="{{ column }}"{% if f.value == column %} selected{% endif %}>{{ column }}</option>{% endfor %}
+        </select>
+        {{ hint(f, id) }}
+        {% elif f.kind == "columns" %}
+        <textarea class="input input-mono" id="{{ id }}" name="{{ field_name }}" rows="3" aria-describedby="{{ id }}-hint">
+{{ f.value }}</textarea>
+        <select class="input input-md" data-append-to="{{ id }}" aria-label="{{ t('modules.add_column') }}: {{ f.name }}">
+          <option value="">{{ t('modules.add_column') }}</option>
+          {% for column in f.options %}<option value="{{ column }}">{{ column }}</option>{% endfor %}
+        </select>
+        {{ hint(f, id, t('modules.one_per_line')) }}
+        {% elif f.kind == "list" %}
+        <textarea class="input input-mono" id="{{ id }}" name="{{ field_name }}" rows="3" aria-describedby="{{ id }}-hint">
+{{ f.value }}</textarea>
+        {{ hint(f, id, t('modules.one_per_line')) }}
+        {% elif f.kind == "enum" %}
+        <select class="input input-md" id="{{ id }}" name="{{ field_name }}"{{ described(f, id) }}>
+          {% for option in f.options %}<option value="{{ option }}"{% if f.value == option %} selected{% endif %}>{{ option or "—" }}</option>{% endfor %}
+        </select>
+        {{ hint(f, id) }}
+        {% elif f.kind in ("integer", "number") %}
+        <input class="input input-md" type="number" id="{{ id }}" name="{{ field_name }}" value="{{ f.value }}" step="{{ '1' if f.kind == 'integer' else 'any' }}"{% if f.min is not none %} min="{{ f.min }}"{% endif %}{% if f.max is not none %} max="{{ f.max }}"{% endif %}{{ described(f, id) }}>
+        {{ hint(f, id) }}
+        {% else %}
+        <input class="input input-mono" type="text" id="{{ id }}" name="{{ field_name }}" value="{{ f.value }}" autocomplete="off"{{ described(f, id) }}>
+        {{ hint(f, id) }}
+        {% endif %}
+      </div>
+      {% endif %}
+      {% endfor %}
+      <div class="form-actions form-actions-end">
+        <button type="submit" class="btn btn-primary"><span class="spinner" aria-hidden="true"></span>{{ icon("play") }}{{ t('modules.run_submit') }}</button>
+      </div>
+    </form>
+
+    <details class="details">
+      <summary>{{ t('modules.columns_of', name=dataset.name) }}</summary>
+      <ul class="cluster" role="list">{% for column in names %}<li><code>{{ column }}</code></li>{% endfor %}</ul>
+    </details>
+  </div>
+</div>
+{% endblock %}
