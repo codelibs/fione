@@ -28,7 +28,13 @@ from fione.modules.registry import (
     register,
 )
 
-_NAMES = {"type": "array", "items": {"type": "string"}, "maxItems": 1000, "default": []}
+_NAMES = {
+    "type": "array",
+    "items": {"type": "string"},
+    "maxItems": 1000,
+    "default": [],
+    "column_of": "dataset",
+}
 _SEED = {"type": "integer", "minimum": 0, "maximum": 2**31 - 1, "default": 0}
 _MODEL = {"type": "integer", "minimum": 1}
 _NMF_SWEEPS = 200

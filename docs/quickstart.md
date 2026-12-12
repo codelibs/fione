@@ -339,6 +339,23 @@ Models read texts differently, and the ensemble gains from more than one. `embed
 
 Fione's core does not load a model. A *backend* turns texts into vectors, and every vector is kept in a cache keyed by the backend, the model, the layer, the length and the text, so a text is embedded once, however many trials and folds read it. Two environment variables say where things are: `FIONE_EMBEDDING_CACHE_DIR` is the cache (unset, the vectors stay in memory for the process), and `FIONE_EMBEDDING_MODEL_DIR` is the model's directory for the `torch_lm` backend (with several models, a directory that holds one subdirectory per model, named by the model's label), which reads a Hugging Face model (its weights in safetensors files) with torch and transformers (where there is a GPU, in a notebook or on a server). With several GPUs, a model that fits on each is copied to every one and they embed at once; a larger model is spread over them. `fione.engine.embedding.extract` fills the cache there; a fit elsewhere reads it. Texts the cache lacks are embedded by the backend, at the start of the fit and at prediction; where the backend cannot run (no torch, no model), training stops at the start and a prediction for texts that are not in the cache fails, saying so. A trained model holds the fingerprint of what it read and no path.
 
+## Running a module
+
+A module takes a dataset and makes a new one: preparing data (slicing, sorting, joining, adding
+columns) or grouping rows. A person who can edit the project presses **Run a module** on a
+dataset's page and chooses one, or presses **Run** on the **Python modules** page (in the account
+menu in the Detailed view, and always for administrators) and then chooses the dataset. The form has one field for each of the module's parameters,
+named as in the sections below and in the API. It offers the dataset's columns where a parameter
+names columns, the project's datasets for a second dataset, and the trained models for a module
+that applies one. A list takes one value per line, and a field left empty takes the module's
+default. Running it starts a job; when the job is done, **See the result** opens the new dataset's
+rows. If the job fails, **Back to the module settings** shows the form as it was filled in, with
+the job's message.
+
+A module an administrator uploaded has the same form, built from its `params`. To have the form
+offer columns for a text or list parameter, give the parameter `"column_of": "dataset"`, or
+`"other_dataset"` for the columns of the dataset that `other_dataset_id` names.
+
 ## Joining datasets
 
 When a project holds two or more training datasets (upload another table as training data), the

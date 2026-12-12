@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, breadcrumb with context %}
+{% block title %}{{ t('modules.run') }} · {{ dataset.name }}{% endblock %}
+{% block content %}
+{% set base = "/projects/" ~ ctx.project.id ~ "/datasets/" ~ dataset.id %}
+<div class="container page">
+  {{ breadcrumb(t, ctx.project, t('modules.run'), section="datasets") }}
+  <header class="page-header">
+    <h1 class="page-header__title">{{ t('modules.run') }}</h1>
+    <p class="page-header__lead text-muted">{{ t('modules.pick_lead', name=dataset.name) }}</p>
+    <p><a href="{{ base }}">{{ icon("back", "icon icon-sm") }} {{ dataset.name }}</a></p>
+  </header>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="{{ t('modules.title') }}">
+    <table class="table">
+      <thead>
+        <tr>
+          <th scope="col">{{ t('modules.col.name') }}</th>
+          <th scope="col">{{ t('modules.col.id') }}</th>
+          <th scope="col">{{ t('modules.col.kind') }}</th>
+          <th scope="col">{{ t('modules.col.source') }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for m in modules %}
+        <tr>
+          <th scope="row" class="cell-name"><a href="{{ base }}/modules/{{ m.id }}">{{ m.name }}</a></th>
+          <td class="cell-id"><code>{{ m.id }}</code></td>
+          <td>{{ t('modules.kind.' ~ m.kind) }}</td>
+          <td>{% if m.builtin %}<span class="badge badge-neutral">{{ t('modules.builtin') }}</span>{% else %}<span class="badge badge-warning">{{ t('modules.uploaded') }}</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

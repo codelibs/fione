@@ -6,6 +6,10 @@ only, an ``object``, an ``array`` of objects (``"items": {"type": "object"}``) o
 integers or numbers (``"items": {"type": "integer"}``, which may set ``minimum`` and ``maximum``).
 Nothing is
 evaluated and no ``$ref`` is followed: a property is checked against its own keywords only.
+
+A module's ``string`` or ``array`` property that names columns may say whose with ``column_of``
+(``"dataset"``, the one the module runs on, or ``"other_dataset"``, that of ``other_dataset_id``),
+so that the web form offers them; the values are not checked against it.
 """
 
 import copy
@@ -33,8 +37,10 @@ _KEYWORDS = frozenset(
         "maxLength",
         "maxItems",
         "items",
+        "column_of",
     }
 )
+_COLUMN_OF = ("dataset", "other_dataset")
 MAX_ITEMS = 1000  # an array property never takes more than this many items
 # an array whose items are objects (``"items": {"type": "object"}``) instead of strings
 _OBJECT_ITEMS = {"type": "object"}
@@ -141,6 +147,10 @@ def check_schema(schema) -> dict:
             items is not None and not (isinstance(items, dict) and items.get("type") == "string")
         ):
             raise ValueError(f"parameter '{clean_text(name, 40)}' uses an unsupported keyword")
+        if "column_of" in spec and (
+            spec["column_of"] not in _COLUMN_OF or spec["type"] not in ("string", "array")
+        ):
+            raise ValueError(f"parameter '{clean_text(name, 40)}' has an invalid column_of")
         if "enum" in spec and not isinstance(spec["enum"], list):
             raise ValueError(f"parameter '{clean_text(name, 40)}' has an invalid enum")
         if "default" in spec:
