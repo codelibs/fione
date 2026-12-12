@@ -1,5 +1,5 @@
-"""Names that point at a project's models ("production"), so that a caller need not know which
-model is current. A name that moves keeps the model it left, to go back to.
+"""Names that point at a project's models ("production"), saying which model is current. A name
+that moves keeps the model it left, to go back to.
 
 Writing needs write access to the project; the callers check read access.
 """

@@ -868,7 +868,7 @@
   "model.data_gone": "利用できません",
   "model.job": "学習ジョブ",
   "names.title": "名前と説明",
-  "names.lead": "production(本番)などの名前は 1 つのモデルを指します。モデルを切り替えても、利用する側は変更不要です。",
+  "names.lead": "production(本番)などの名前はプロジェクトの 1 つのモデルを指し、今どのモデルを使うかを確認できます。",
   "names.alias": "このモデルを指す名前",
   "names.set": "設定する",
   "names.revert": "モデル #{id} に戻す",
