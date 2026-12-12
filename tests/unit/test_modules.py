@@ -64,7 +64,7 @@ def test_the_built_in_ids_and_kinds():
     frame_ops = (
         "calc cbind concat cor cslice fillna floor group join lag pivot rank rbind rename replace"
         " rolling rslice"
-        " sort split tokenize unpivot"
+        " sort split tokenize unpivot cooccurrence term_frequency"
     )
     assert ids == sorted(frame_ops.split()) + [
         "gmm_predict",
@@ -73,6 +73,8 @@ def test_the_built_in_ids_and_kinds():
         "kmeans_train",
         "lowrank_predict",
         "lowrank_train",
+        "topics_predict",
+        "topics_train",
     ]
     assert {m.id: m.kind for m in modules if m.id.endswith(("_train", "_predict"))} == {
         "gmm_train": "train",
@@ -81,6 +83,8 @@ def test_the_built_in_ids_and_kinds():
         "kmeans_predict": "predict",
         "lowrank_train": "train",
         "lowrank_predict": "predict",
+        "topics_train": "train",
+        "topics_predict": "predict",
     }
     assert all(m.kind == "frame" for m in modules if "_" not in m.id)
     for m in modules:
