@@ -204,6 +204,7 @@ MODEL_ROUTES = {
     ("POST", P + "/models/{model}/explain"): WRITE_POST,
     ("POST", P + "/models/{model}/alias"): WRITE_POST,
     ("POST", P + "/models/{model}/details"): WRITE_POST,
+    ("POST", P + "/models/{model}/retrain"): WRITE_POST,
     ("POST", P + "/model-aliases/production/delete"): WRITE_POST,
 }
 MODEL_PATHS = {
@@ -218,6 +219,7 @@ MODEL_PATHS = {
     "/projects/{pid}/models/{mid}/explain": P + "/models/{model}/explain",
     "/projects/{pid}/models/{mid}/alias": P + "/models/{model}/alias",
     "/projects/{pid}/models/{mid}/details": P + "/models/{model}/details",
+    "/projects/{pid}/models/{mid}/retrain": P + "/models/{model}/retrain",
     "/projects/{pid}/model-aliases/{name}/{change}": P + "/model-aliases/production/delete",
 }
 # The global modules screens x anonymous and the global roles.
@@ -372,6 +374,10 @@ def model_request(world, method, template, csrf, objects=None):
                 (world.p, model),
             )
         return client.post(path, data=token | {"model": str(model)}, follow_redirects=False)
+    if path.endswith("/retrain"):
+        ids = world.ids[objects or world.p]
+        form = {"train_dataset_id": str(ids["train"])}
+        return client.post(path, data=token | form, follow_redirects=False)
     if path.endswith("/explain"):  # the model has no training data: a dataset is chosen
         ids = world.ids[objects or world.p]
         return client.post(

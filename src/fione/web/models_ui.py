@@ -50,7 +50,7 @@ from fione.modules.registry import redact
 from fione.predict.batch import check_inputs
 from fione.projects import ingest
 from fione.projects import service as projects
-from fione.projects.service import DatasetNotFound
+from fione.projects.service import DatasetNotFound, DatasetType
 from fione.web.access import Ctx, action, context, dataset_in, model_in, page, same_site
 from fione.web.automl import Posted, _chart, _int_param, _text
 from fione.web.easyml import (
@@ -1127,6 +1127,20 @@ def describe_model(request: Request, conn: Conn, pid: str, mid: str, form: Poste
     return RedirectResponse(f"/projects/{pid}/models/{record.id}", 303)
 
 
+@router.post("/projects/{pid}/models/{mid}/retrain")
+def retrain_model(request: Request, conn: Conn, pid: str, mid: str, form: Posted) -> Response:
+    ctx = action(request, conn, pid, _text(form, "csrf_token"))
+    record = model_in(conn, ctx, mid)
+    dataset = dataset_in(conn, ctx, _text(form, "train_dataset_id"))
+    try:
+        job = models.submit_retrain(
+            conn, request.app.state.storage, ctx.auth.user, record.id, dataset.id
+        )
+    except ValueError:  # a ConfigError or a target the engine refuses
+        raise UiError(422, "retrain.error") from None
+    return RedirectResponse(f"/projects/{pid}/jobs/{job.id}", 303)
+
+
 @router.post("/projects/{pid}/model-aliases/{name}/{change}")
 def change_alias(
     request: Request, conn: Conn, pid: str, name: str, change: str, form: Posted
@@ -1304,6 +1318,9 @@ def _model_view(
         record=record,
         tab=tab,
         names=[a for a in aliases.list_aliases(conn, ctx.project.id) if a.model_id == record.id],
+        train_datasets=[
+            d for d in projects.list_datasets(conn, ctx.project.id) if d.type == DatasetType.TRAIN
+        ],
         rating=rating,
         sentence=_score_sentence(record, rating, baseline),
         elapsed=_clock(elapsed) if isinstance(elapsed, int | float) else None,

@@ -101,7 +101,8 @@ class AutomlIn(Body):
 
 
 class BatchPredictIn(Body):
-    model_id: DbId
+    model_id: DbId | None = None  # this or model_alias
+    model_alias: Annotated[str, StringConstraints(max_length=32)] | None = None
     dataset_id: DbId
     include_columns: list[str] | None = None
     name: Name | None = None
@@ -266,6 +267,7 @@ def model_out(record: ModelRecord, *, detail: bool = False) -> dict:
         "name": record.name,
         "description": record.description,
         "aliases": list(record.aliases),
+        "parent_model_id": record.parent_model_id,
         "task": record.task,
         "target": record.target,
         "best_model": record.best_model,
@@ -375,6 +377,11 @@ class ModelUpdateIn(Body):
 
 class AliasIn(Body):
     model_id: DbId
+
+
+class RetrainIn(Body):
+    dataset_id: DbId
+    name: Name | None = None
 
 
 def alias_out(alias) -> dict:

@@ -29,7 +29,10 @@ NO_API_TOKEN = {  # a password, the setup token or a one-time URL is the credent
     ("PUT", "/api/v1/uploads/{token}"),
     ("POST", "/api/v1/runs/{token}"),
 }
-TRAINS = {("POST", "/api/v1/projects/{project_id}/jobs/automl")}
+TRAINS = {
+    ("POST", "/api/v1/projects/{project_id}/jobs/automl"),
+    ("POST", "/api/v1/models/{model_id}/retrain"),
+}
 # what could give out more than the token has: they need every scope
 ALL_NEEDED = {
     ("POST", "/api/v1/users"),
@@ -241,7 +244,7 @@ MCP_WRITE = {
     "cancel_job",
     "set_model_alias",
 }
-MCP_TRAIN = {"start_training"}
+MCP_TRAIN = {"start_training", "retrain_model"}
 MCP_WRITE_AND_TRAIN = {"train_and_predict"}
 
 
