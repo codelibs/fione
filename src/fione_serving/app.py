@@ -26,7 +26,7 @@ from fastapi.responses import JSONResponse
 from fione.engine import explain
 from fione.engine.config import ConfigError
 from fione.engine.events import jsonable
-from fione.predict.batch import encodable, unreadable_numbers
+from fione.predict.batch import encodable, row_warnings, unreadable_numbers
 from fione_serving.loader import LoadedModel, load
 
 log = logging.getLogger(__name__)
@@ -165,7 +165,10 @@ class Predictor:
         frame = frame.iloc[keep].reset_index(drop=True)
         slots = [positions[at] for at in keep]
         outputs = self._predict_split(frame, contributions, top=True)
-        for slot, output in zip(slots, outputs, strict=True):
+        warned = row_warnings(self.model, frame)
+        for slot, output, found in zip(slots, outputs, warned, strict=True):
+            if found and "exception" not in output:
+                output["warnings"] = found
             results[slot] = output
 
     def _predict_split(

@@ -93,6 +93,23 @@ Whole-request errors answer `{"error": "..."}`: status 400 for a body that is no
 holds `NaN`/`Infinity`) or has no `instances` list, 413 for a body over 10 MiB or more than
 10,000 instances. Both limits can be changed (see below).
 
+#### Warnings
+
+A predicted row that is unlike the training rows also has `warnings`; other rows do not have the
+key. Each entry names the input column and the problem, never a value:
+
+```json
+{"label":"setosa","index":0,"class_probabilities":[0.97,0.02,0.01],
+ "warnings":[{"column":"sepal length (cm)","problem":"outside_range"}]}
+```
+
+| `problem` | Meaning |
+|---|---|
+| `unseen_value` | A text value the training rows never held, in a column whose values repeat (names and free text are not checked). |
+| `outside_range` | A number below the least or above the greatest training value: the model extrapolates there. |
+
+The row is predicted all the same. The time column of a model validated by time is not checked.
+
 #### Contributions
 
 Add `"contributions": true` to the request to get, for each predicted row, how much each input
