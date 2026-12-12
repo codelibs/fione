@@ -868,7 +868,7 @@
   "model.data_gone": "No longer available",
   "model.job": "Training job",
   "names.title": "Names and description",
-  "names.lead": "A name such as production points at one model of the project, and programs can predict with the name, so they need not change when you switch models.",
+  "names.lead": "A name such as production points at one model of the project, and programs can predict with the name, so they need not change when the name moves to another model that reads the same columns.",
   "names.alias": "Name to point at this model",
   "names.set": "Set",
   "names.revert": "Go back to model #{id}",

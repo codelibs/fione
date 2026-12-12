@@ -194,3 +194,13 @@ def test_extra_data_that_is_deleted_or_chosen_is_not_carried_over(world, retrain
     assert r.status_code == 201, r.text
     carried = payload(world, r.json()["id"]).get("extra_dataset_ids", [])
     assert carried == ([extra] if retrain_on == "iris" else [])
+
+
+def test_the_model_page_answers_with_a_page_when_the_data_file_is_gone(world):
+    client = world["client"]
+    csrf = login(client, "ed")
+    with closing(connect(client)) as conn:
+        client.app.state.storage.delete(projects.get_dataset(conn, world["newer"]).key)
+    path = f"/projects/{world['p']}/models/{world['model']}/retrain"
+    r = client.post(path, data={"csrf_token": csrf, "train_dataset_id": str(world["newer"])})
+    assert r.status_code == 404 and "text/html" in r.headers["content-type"], r.text
