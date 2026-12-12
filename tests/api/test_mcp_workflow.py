@@ -857,6 +857,62 @@ def test_get_predictions_when_the_file_is_gone_says_so(writes):  # noqa: F811
     assert "gone" in message and message != NOT_ALLOWED
 
 
+def search(client, headers, project_id, model_id, **extra):
+    arguments = {
+        "project_id": project_id,
+        "model_id": model_id,
+        "vary": {"petal length (cm)": {"min": 1, "max": 7}},
+        "goal": "maximize",
+        "class_name": "virginica",
+        "trials": 40,
+    }
+    return call(client, headers, "search_inputs", {**arguments, **extra})
+
+
+def test_search_inputs_returns_the_varied_values_only(writes):  # noqa: F811
+    client, user = writes
+    project, dataset = iris_dataset(client, user)
+    headers = bearer(client, user)
+    model_id = add_model(client, project.id)
+    out = search(client, headers, project.id, model_id, dataset_id=dataset.id, row=100)
+    assert out["isError"] is False, out
+    found = out["structuredContent"]
+    assert found["trials"] == 40 and found["typical_columns"] == []
+    assert found["held_hidden"] is True and "held" not in found  # cells of the base row
+    best = found["candidates"][0]
+    assert list(best["inputs"]) == ["petal length (cm)"] and best["prediction"] > 0.5
+    typical = search(client, headers, project.id, model_id)["structuredContent"]
+    assert typical["typical_columns"] == [c for c in FEATURES if c != "petal length (cm)"]
+    assert typical["held_hidden"] is True and "held" not in typical
+
+
+def test_search_inputs_follows_read_access_and_the_project(writes):  # noqa: F811
+    client, user = writes
+    project, _ = iris_dataset(client, user)
+    viewer = add_user(client, "vi", Role.VIEWER)
+    stranger = add_user(client, "st", Role.EDITOR)
+    with closing(connect(client)) as conn:
+        projects.share_project(conn, user, project.id, "vi", ProjectAccess.VIEWER)
+    model_id = add_model(client, project.id)
+    assert search(client, bearer(client, viewer), project.id, model_id)["isError"] is False
+    hidden = search(client, bearer(client, stranger), project.id, model_id)
+    assert one_line(hidden) == NOT_ALLOWED
+    other = iris_dataset(client, stranger)[1]
+    wrong = search(client, bearer(client, user), project.id, model_id, dataset_id=other.id)
+    assert one_line(wrong) == NOT_ALLOWED
+
+
+def test_search_inputs_says_what_is_wrong_in_one_line(writes):  # noqa: F811
+    client, user = writes
+    project, _ = iris_dataset(client, user)
+    headers = bearer(client, user)
+    model_id = add_model(client, project.id)
+    out = search(client, headers, project.id, model_id, class_name="nope")
+    assert "no such class" in one_line(out) and "setosa" not in one_line(out)
+    out = search(client, headers, project.id, model_id, vary={"nope": {"min": 0, "max": 1}})
+    assert "does not read" in one_line(out)
+
+
 def test_the_log_line_has_no_cell_values(writes, caplog):  # noqa: F811
     client, user = writes
     project, dataset = iris_dataset(client, user)
