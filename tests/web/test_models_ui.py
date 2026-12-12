@@ -1576,3 +1576,90 @@ def test_the_history_leaves_out_the_median_variants_whose_score_is_a_pinball_los
     chart = _history(record, "en")
     assert [s["name"] for s in chart["series"]] == ["LightGBM"]
     assert chart["line"]["points"] == [[1, 3.0]]
+
+
+# --- the metrics tab: decision threshold and profit ---------------------------------------
+
+
+def threshold_panel(world, query: str = "", **changes) -> tuple[str, str]:
+    """The page and its threshold card, for a binary model with stored diagnostics."""
+    world.login("vi")
+    changes.setdefault("diagnostics", binary_diagnostics())
+    mid = record_like(world, world.p, **changes)
+    r = world.client.get(world.path("/projects/{p}/models/") + f"{mid}?tab=metrics{query}")
+    assert r.status_code == 200
+    start = r.text.index('aria-labelledby="threshold-title"')
+    return r.text, r.text[start : r.text.index("</section>", start)]
+
+
+def outcome_rows(card: str) -> list[list[str]]:
+    """The result table: per row, its cells' text."""
+    body = card[card.index("<tbody>") : card.index("</tbody>")]
+    return [
+        [
+            re.sub(r"<[^>]+>", "", c).strip()
+            for c in re.findall(r"<t[hd][^>]*>(.*?)</t[hd]>", row, re.S)
+        ]
+        for row in re.findall(r"<tr>(.*?)</tr>", body, re.S)
+    ]
+
+
+def test_threshold_card_asks_for_values_before_it_shows_results(world):
+    page, card = threshold_panel(world)
+    for name in ("value_tp", "value_fp", "value_fn", "value_tn", "threshold"):
+        assert f'name="{name}"' in card
+    assert "<tbody>" not in card
+    assert "threshold-chart" not in chart_specs(page)
+
+
+def test_threshold_card_shows_the_most_profitable_threshold(world):
+    found = binary_diagnostics()
+    page, card = threshold_panel(world, "&value_tp=10&value_fp=-10", diagnostics=found)
+    n_neg, n_pos = (row["support"] for row in found["per_class"])
+    profits = [
+        10 * round(t * n_pos) - 10 * round(f * n_neg)
+        for f, t in zip(found["roc"]["fpr"], found["roc"]["tpr"], strict=True)
+    ]
+    best = profits.index(max(profits))
+    [row] = outcome_rows(card)
+    tp, fp = round(found["roc"]["tpr"][best] * n_pos), round(found["roc"]["fpr"][best] * n_neg)
+    assert row[2:6] == [f"{tp:,}", f"{fp:,}", f"{n_pos - tp:,}", f"{n_neg - fp:,}"]
+    assert row[-1] == f"{max(profits):,}"
+    spec = chart_specs(page)["threshold-chart"]
+    assert spec["type"] == "lines"  # the first point stands for no threshold: not drawn
+    assert sorted(y for _, y in spec["series"][0]["points"]) == sorted(profits[1:])
+    assert 'value="-10"' in card  # the form keeps what was asked
+
+
+def test_threshold_card_shows_the_counts_at_the_asked_threshold(world):
+    found = binary_diagnostics()
+    _, card = threshold_panel(world, "&threshold=0.5", diagnostics=found)
+    [row] = outcome_rows(card)
+    n_neg, n_pos = (r["support"] for r in found["per_class"])
+    assert int(row[2].replace(",", "")) + int(row[4].replace(",", "")) == n_pos
+    assert int(row[3].replace(",", "")) + int(row[5].replace(",", "")) == n_neg
+    assert float(row[1]) >= 0.5
+    _, both = threshold_panel(world, "&threshold=0.5&value_tp=1", diagnostics=found)
+    assert len(outcome_rows(both)) == 2
+
+
+@pytest.mark.parametrize(
+    "query", ["&value_tp=abc", "&value_fp=nan", "&value_fn=1e300", "&threshold=2", "&threshold=-1"]
+)
+def test_threshold_card_refuses_a_value_it_cannot_use(world, query):
+    _, card = threshold_panel(world, query)
+    assert 'role="alert"' in card and "<tbody>" not in card
+
+
+def test_threshold_card_does_not_run_markup_from_the_query(world):
+    page, _ = threshold_panel(world, "&value_tp=%22%3E%3Cscript%3Ex()%3C%2Fscript%3E")
+    assert "<script>x()" not in page
+
+
+def test_threshold_card_is_only_for_binary_classification(world):
+    rng = np.random.default_rng(0)
+    y = rng.normal(0, 1, 100)
+    page = diagnostics_page(
+        world, task="regression", diagnostics=diagnostics("regression", y, y, None)
+    )
+    assert "threshold-title" not in page

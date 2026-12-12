@@ -273,6 +273,51 @@
         {% if d.per_class.truncated %}<p class="text-muted text-sm">{{ t('model.diag.per_class_truncated', n=d.per_class.rows|length) }}</p>{% endif %}
       </section>
       {% endif %}
+      {% if d.threshold %}
+      {% set th = d.threshold %}
+      <section class="card card-padded stack" aria-labelledby="threshold-title">
+        <h2 class="section-header__title" id="threshold-title">{{ t('model.diag.threshold.title') }}</h2>
+        <p class="text-muted text-sm">{{ t('model.diag.threshold.hint', positive=th.positive) }}</p>
+        <form class="filters" method="get" action="#threshold-title">
+          <input type="hidden" name="tab" value="metrics">
+          {% for name in ("value_tp", "value_fp", "value_fn", "value_tn", "threshold") %}
+          <div class="field">
+            <label class="field__label" for="th-{{ name }}">{{ t('model.diag.threshold.' ~ name, positive=th.positive) }}</label>
+            <input class="input input-md" id="th-{{ name }}" name="{{ name }}" inputmode="decimal" value="{{ th.fields[name] }}">
+          </div>
+          {% endfor %}
+          <button type="submit" class="btn btn-secondary">{{ t('model.diag.threshold.show') }}</button>
+        </form>
+        {% if th.invalid %}<div class="alert alert-warning" role="alert">{{ icon("alert") }}<span>{{ t('model.diag.threshold.invalid') }}</span></div>{% endif %}
+        {% if th.rows %}
+        <div class="table-wrap" tabindex="0" role="region" aria-labelledby="threshold-title">
+          <table class="table table-compact table-data">
+            <thead><tr>
+              <th scope="col">{{ t('model.diag.threshold.case') }}</th>
+              <th scope="col" class="num">{{ t('model.diag.threshold.threshold') }}</th>
+              {% for key in ("tp", "fp", "fn", "tn") %}<th scope="col" class="num">{{ t('model.diag.threshold.' ~ key) }}</th>{% endfor %}
+              <th scope="col" class="num">{{ t('model.diag.col.precision') }}</th>
+              <th scope="col" class="num">{{ t('model.diag.col.recall') }}</th>
+              <th scope="col" class="num">{{ t('model.diag.threshold.profit') }}</th>
+            </tr></thead>
+            <tbody>
+              {% for row in th.rows %}
+              <tr>
+                <th scope="row">{{ row.name }}</th>
+                <td class="num">{{ row.threshold }}</td>
+                {% for count in row.counts %}<td class="num">{{ count }}</td>{% endfor %}
+                <td class="num">{{ row.precision }}</td>
+                <td class="num">{{ row.recall }}</td>
+                <td class="num">{{ row.profit }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% endif %}
+        {% if th.chart %}{{ chart(t, "threshold-chart", th.chart) }}{% endif %}
+      </section>
+      {% endif %}
       {% for key, title, hint in (
         ("roc_chart", "model.diag.roc", "model.diag.roc_hint"),
         ("pr_chart", "model.diag.pr", "model.diag.pr_hint"),
