@@ -15,6 +15,7 @@ from fione.jobs.handlers import JobContext, JobUserError, register_handler
 from fione.models import service as models_service
 from fione.predict import batch
 from fione.predict.batch import CHUNK_ROWS, PredictInputError, included_columns, predict_chunks
+from fione.predict.scoring import labelled_scores
 from fione.projects import ingest
 from fione.projects import service as projects
 from fione.projects.service import DatasetType
@@ -143,7 +144,7 @@ def batch_predict(ctx: JobContext) -> None:
         if predicted:
             answers = pd.concat(predicted, ignore_index=True)
             weight = model.config.weight_column
-            scores = batch.labelled_scores(
+            scores = labelled_scores(
                 model,
                 frame[model.target],
                 answers,
