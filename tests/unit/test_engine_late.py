@@ -67,6 +67,9 @@ def _schedule(
     exhaust=False,
     spend=None,
     base=FAMILY_ORDER,
+    passes=0,
+    kept=None,
+    seed=0,
 ):
     """Run ``AutoML._search`` over the ``base`` families and ``late`` with a ``run_family`` that
     takes no time (with ``exhaust``, the last base family takes the whole search time, 0.3 s).
@@ -78,6 +81,8 @@ def _schedule(
 
     def fake(name, X, y, folds, task, prep, deadline, *args, max_trials=None, **kwargs):
         calls.append((name, deadline.remaining(), max_trials))
+        if kept is not None:
+            kept.setdefault("kwargs", []).append((name, kwargs))
         if exhaust and name == FAMILY_ORDER[-1]:
             time.sleep(total.remaining())
         if spend and name in FAMILY_ORDER:
@@ -103,9 +108,12 @@ def _schedule(
         )
 
     monkeypatch.setattr(automl_module, "run_family", fake)
-    runner = AutoML(TrainConfig(target="y", max_models=max_models))
+    runner = AutoML(TrainConfig(target="y", max_models=max_models, seed=seed))
     families = [*base, *late]
-    runner._search(families, None, None, None, "classification", None, total, None, None)
+    runner.passes = passes
+    out = runner._search(families, None, None, None, "classification", None, total, None, None)
+    if kept is not None:
+        kept["out"] = out
     return calls
 
 
@@ -804,3 +812,114 @@ def test_an_extra_family_whose_first_trial_would_not_fit_is_left_out_without_a_n
     )
     assert [name for name, _, _ in calls] == list(FAMILY_ORDER)
     assert not notes
+
+
+# --- more passes: a family that stopped by itself is searched again with another seed ---------
+
+
+def _again():
+    return [f for f in FAMILY_ORDER if f not in ("Linear", "TextLinear")]
+
+
+def test_search_time_left_buys_more_passes_with_other_seeds(monkeypatch):
+    kept = {}
+    calls = _schedule(
+        monkeypatch,
+        reference_secs=0.1,
+        late=(),
+        base=[*FAMILY_ORDER, *EXTRA_ORDER],
+        passes=2,
+        kept=kept,
+    )
+    names = [name for name, _, _ in calls]
+    first = [*FAMILY_ORDER, *EXTRA_ORDER]
+    again = [f for f in first if f not in ("Linear", "TextLinear")]
+    assert names == [*first, *again, *again]
+    seeds = {}
+    for name, kwargs in kept["kwargs"]:
+        seeds.setdefault(name, []).append(kwargs["seed"])
+    assert all(len(set(v)) == len(v) for v in seeds.values())  # another seed in each pass
+    assert len(seeds["LightGBM"]) == 3 and len(seeds["Linear"]) == 1
+
+
+def test_a_further_pass_adds_candidates_under_new_names_and_trial_numbers(monkeypatch):
+    kept = {}
+    _schedule(
+        monkeypatch,
+        reference_secs=0.1,
+        late=(),
+        base=["Linear", "LightGBM"],
+        passes=1,
+        kept=kept,
+    )
+    results = kept["out"][0]
+    assert set(results) == {"Linear", "LightGBM", "LightGBM#2"}
+    offsets = [kw.get("trial_offset", 0) for name, kw in kept["kwargs"] if name == "LightGBM"]
+    assert offsets == [0, 1]  # the fake ran one trial: the next pass numbers on from it
+
+
+def test_no_further_pass_when_the_others_used_the_search_time(monkeypatch):
+    calls = _schedule(
+        monkeypatch,
+        reference_secs=0.01,
+        late=(),
+        base=[*FAMILY_ORDER, *EXTRA_ORDER],
+        spend=1.0,
+        passes=3,
+    )
+    assert [name for name, _, _ in calls] == list(FAMILY_ORDER)
+
+
+def test_a_further_pass_stays_within_the_trial_limit(monkeypatch):
+    calls = _schedule(
+        monkeypatch,
+        reference_secs=0.1,
+        late=(),
+        base=["Linear", "LightGBM"],
+        passes=3,
+        max_models=2,
+    )
+    assert [name for name, _, _ in calls] == ["Linear", "LightGBM"]
+
+
+def test_a_further_pass_is_skipped_when_a_trial_would_not_fit(monkeypatch):
+    # LightGBM's trials took 1,000 s each and 100 s are left: no pass of it
+    calls = _schedule(
+        monkeypatch,
+        reference_secs=1000.0,
+        late=(),
+        base=["Linear", "LightGBM"],
+        passes=2,
+    )
+    assert [name for name, _, _ in calls] == ["Linear", "LightGBM"]
+
+
+def test_a_further_pass_takes_the_late_linear_families_and_leaves_out_linear_and_text(monkeypatch):
+    kept = {}
+    calls = _schedule(
+        monkeypatch,
+        reference_secs=0.1,
+        late=("LinearBoost", "TextLinearChar"),
+        base=["Linear", "LightGBM", "TextLinear"],
+        passes=1,
+        kept=kept,
+    )
+    names = [name for name, _, _ in calls]
+    assert names[-2:] == ["LightGBM", "LinearBoost"]  # the second pass: no Linear, no text
+    assert not any(key.endswith("@1") for key in kept["out"][2])  # a pass is no end reason
+
+
+def test_the_seed_of_a_pass_stays_a_seed_the_libraries_take_when_the_seed_is_large(monkeypatch):
+    kept = {}
+    _schedule(
+        monkeypatch,
+        reference_secs=0.1,
+        late=(),
+        base=["Linear", "LightGBM"],
+        passes=3,
+        kept=kept,
+        seed=2**32 - 1,
+    )
+    seeds = [kw["seed"] for name, kw in kept["kwargs"] if name == "LightGBM"]
+    assert len(seeds) == 4  # the first search and three passes
+    assert all(0 <= seed < automl_module.BAG_SEED_SPACE for seed in seeds[1:])

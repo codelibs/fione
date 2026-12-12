@@ -56,6 +56,14 @@ def _no_extra_seeds(request, monkeypatch):
         monkeypatch.setattr(automl, "BAG_EXTRA", 0)
 
 
+@pytest.fixture(autouse=True)
+def _no_more_passes(request, monkeypatch):
+    """Further passes of the search run until the search time is used, which makes every fit
+    that does not name its families slower: only the timing tests train with them."""
+    if not request.node.get_closest_marker("timing"):
+        monkeypatch.setattr(automl, "SEARCH_PASSES", 0)
+
+
 def _kill_workers(app) -> None:
     if app.state.runner is not None:
         app.state.runner.shutdown(kill_running=True)
