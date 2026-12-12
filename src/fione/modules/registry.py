@@ -25,6 +25,7 @@ MAX_OUTPUT_CELLS = 150_000_000
 # A predict module only accepts a state made by its train module.
 TRAIN_FOR = {
     "kmeans_predict": "kmeans_train",
+    "impute_predict": "impute_train",
     "gmm_predict": "gmm_train",
     "lowrank_predict": "lowrank_train",
     "uplift_predict": "uplift_train",

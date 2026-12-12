@@ -70,6 +70,8 @@ def test_the_built_in_ids_and_kinds():
     assert ids == sorted(frame_ops.split()) + [
         "gmm_predict",
         "gmm_train",
+        "impute_predict",
+        "impute_train",
         "isolation_predict",
         "isolation_train",
         "kmeans_predict",
@@ -84,6 +86,8 @@ def test_the_built_in_ids_and_kinds():
     assert {m.id: m.kind for m in modules if m.id.endswith(("_train", "_predict"))} == {
         "gmm_train": "train",
         "gmm_predict": "predict",
+        "impute_train": "train",
+        "impute_predict": "predict",
         "isolation_train": "train",
         "isolation_predict": "predict",
         "kmeans_train": "train",
