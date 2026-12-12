@@ -270,6 +270,7 @@ def term_frequency(df, params, ctx):
     """The words of a column with how often they occur, in how many rows, and ``tfidf``: the
     count times the inverse document frequency over all rows; per value of ``group_column``."""
     texts = text_column(df, params["target_column"])
+    params = with_mode(params, texts)  # the note below reads the mode chosen
     group = params["group_column"]
     if group:
         require_column(df, group)
@@ -318,6 +319,7 @@ def cooccurrence(df, params, ctx):
     """Pairs of words that occur in the same rows: the number of rows and the Jaccard similarity
     (those rows over the rows with either word)."""
     texts = text_column(df, params["target_column"])
+    params = with_mode(params, texts)  # the note below reads the mode chosen
     words, counts, _ = _documents(texts, params)
     presence = _presence(counts)
     found = np.bincount(presence.indices, minlength=len(words))

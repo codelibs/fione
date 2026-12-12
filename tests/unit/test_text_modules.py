@@ -162,6 +162,13 @@ def test_topics_keep_the_mode_they_were_learned_with():
     assert out.state["tokens"]["mode"] == "japanese"
 
 
+@pytest.mark.parametrize("op", ["term_frequency", "cooccurrence"])
+def test_a_few_japanese_texts_among_many_still_get_the_note(op):
+    df = pd.DataFrame({"text": ["red apples"] * 30 + ["東京都の会議室はとても静かでした"]})
+    _, out = run(op, df, {"target_column": "text"})
+    assert [n["kind"] for n in out.notes] == ["japanese_text"]
+
+
 def test_english_common_words_are_dropped_by_default():
     df = pd.DataFrame({"text": ["The cat and the dog", "a cat"]})
     out, _ = run("term_frequency", df, {"target_column": "text"})
