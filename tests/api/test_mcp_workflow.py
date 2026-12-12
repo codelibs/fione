@@ -575,6 +575,24 @@ def test_predict_does_not_echo_inputs(writes):  # noqa: F811
     assert set(out["structuredContent"]) == {"_data_notice", "predictions"}
 
 
+def test_predict_warns_about_rows_unlike_the_training_rows(writes):  # noqa: F811
+    client, user = writes
+    project, _ = iris_dataset(client, user)
+    model_id = add_model(client, project.id, model=colour_model())
+    rows = [{**row, "colour": "red"} for row in iris_rows([0, 1])]
+    rows[1].update({"colour": "purple", "sepal length (cm)": 99.0})
+    out = predict(client, bearer(client, user), project.id, model_id, rows)
+    assert out["isError"] is False, out
+    plain, unfamiliar = out["structuredContent"]["predictions"]
+    assert "warnings" not in plain
+    assert unfamiliar["warnings"] == [
+        {"column": "colour", "problem": "unseen_value"},
+        {"column": "sepal length (cm)", "problem": "outside_range"},
+    ]
+    shown = json.dumps(out["structuredContent"])
+    assert "purple" not in shown and "99" not in json.dumps(unfamiliar["warnings"])
+
+
 def test_predict_ignores_keys_the_model_does_not_read(writes):  # noqa: F811
     client, user = writes
     project, _ = iris_dataset(client, user)

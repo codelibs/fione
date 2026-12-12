@@ -105,7 +105,8 @@ def batch_predict(ctx: JobContext) -> None:
                 data={"model_id": record.id, "dataset_id": dataset.id, "n_rows": len(frame)},
             )
         )
-        for notice in (batch.emptier_notice(model, frame), batch.outside_notice(model, frame)):
+        for check in (batch.emptier_notice, batch.outside_notice, batch.unseen_notice):
+            notice = check(model, frame)
             if notice is not None:
                 ctx.emit(Event("notice", data=notice))
         created = ingest.ingest_batches(

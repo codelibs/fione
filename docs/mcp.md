@@ -116,7 +116,10 @@ redact paths that start with `/api/v1/uploads/` there.
 
 **Predicting.** `predict` takes `rows`, each an object with a value for every column the model
 reads (other keys are ignored), and returns one prediction per row in order: `predict` and, for
-classification, `p_<class>` for each class. The rows are not stored. The result must fit in
+classification, `p_<class>` for each class. A row unlike the training rows also has `warnings`,
+a list of `{"column", "problem"}`: `unseen_value` (a text value the training rows never held, in a
+column whose values repeat) or `outside_range` (a number below the least or above the greatest
+training value). No value is named. The rows are not stored. The result must fit in
 32 KiB; a larger request is refused with about how many rows fit, and for more rows you
 upload a `predict` dataset, run `start_batch_predict` and read the result with
 `get_predictions`. `get_predictions` returns the prediction columns only, never the input

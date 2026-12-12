@@ -441,6 +441,29 @@ def test_number_inputs_outside_the_training_range_are_reported(reg):
     assert batch.outside_notice(old, df) is None
 
 
+def test_unseen_categories_in_a_batch_are_reported(reg):
+    df = features(40)
+    df.loc[:9, "color"] = "purple"
+    notice = batch.unseen_notice(reg, df)
+    assert notice["kind"] == "categories_unseen"
+    assert notice["columns"] == [{"column": "color", "share": 0.25}]
+    assert "color (25% of the rows)" in notice["message"]
+    assert "purple" not in notice["message"]
+    assert batch.unseen_notice(reg, features(40)) is None
+    assert batch.unseen_notice(reg, df.head(5)) is None  # too few rows to speak of a share
+
+
+def test_row_warnings_name_the_columns_and_the_problem(reg):
+    df = features(3)
+    df.loc[1, "color"] = "purple"
+    df.loc[2, "x"] = 50.0
+    assert batch.row_warnings(reg, df) == [
+        [],
+        [{"column": "color", "problem": "unseen_value"}],
+        [{"column": "x", "problem": "outside_range"}],
+    ]
+
+
 def test_a_column_learned_as_thousands_separated_text_but_read_as_numbers_is_refused():
     model = thousands_text_regressor()
     text = features(10).assign(color=["1,200", "2,500", "13,000", *["2,500"] * 7])

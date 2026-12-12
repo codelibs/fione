@@ -35,7 +35,7 @@ router = APIRouter(prefix="/runs", tags=["runs"])
 
 MAX_ID_COLUMNS = 10
 # The notices of a batch prediction that name only columns and numbers; others may quote values.
-KNOWN_NOTICES = ("columns_emptier", "inputs_outside")
+KNOWN_NOTICES = ("columns_emptier", "inputs_outside", "categories_unseen")
 _SHOWN_COLUMNS = 40
 _SHOWN_WARNINGS = 10
 _WARNING_CHARS = 400

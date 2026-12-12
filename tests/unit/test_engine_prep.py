@@ -1469,3 +1469,64 @@ def test_a_model_that_reads_the_value_itself_learns_nothing_from_the_rate_of_ran
         )
         oof[b] = model.fit(view.iloc[a], y[a], cat_features=cats).predict_proba(view.iloc[b])[:, 1]
     assert roc_auc_score(y, oof) < 0.55  # a rate read out of the fold sums scored 0.80
+
+
+def _unfamiliar_frame(n: int = 100) -> pd.DataFrame:
+    rng = np.random.default_rng(0)
+    return pd.DataFrame(
+        {
+            "size": np.linspace(0.0, 10.0, n),
+            "colour": rng.choice(["red", "green"], n),
+            "name": [f"item {i}" for i in range(n)],  # every value different: no set of values
+        }
+    )
+
+
+def test_unfamiliar_marks_unseen_values_and_numbers_beyond_the_training_range():
+    prep = Prep().fit(_unfamiliar_frame())
+    df = pd.DataFrame(
+        {
+            "size": [5.0, 10.5, -1.0, None, "x"],
+            "colour": ["red", "blue", None, "green", "RED"],
+            "name": ["new"] * 5,
+        }
+    )
+    found = {(column, problem): rows.tolist() for column, problem, rows in prep.unfamiliar(df)}
+    assert found == {
+        ("colour", "unseen_value"): [False, True, False, False, True],
+        ("size", "outside_range"): [False, True, True, False, False],
+    }
+
+
+def test_unfamiliar_is_empty_for_rows_like_the_training_rows():
+    frame = _unfamiliar_frame()
+    assert Prep().fit(frame).unfamiliar(frame) == []
+
+
+def test_unfamiliar_checks_only_numbers_for_a_model_that_kept_no_repeating_columns():
+    prep = Prep().fit(_unfamiliar_frame())
+    del prep.repeating  # as a model pickled without it: which values repeat is not known
+    df = pd.DataFrame({"size": [99.0], "colour": ["blue"], "name": ["new"]})
+    assert [(c, p) for c, p, _ in prep.unfamiliar(df)] == [("size", "outside_range")]
+
+
+def test_unfamiliar_takes_a_number_too_large_to_read_as_missing():
+    prep = Prep().fit(_unfamiliar_frame())
+    df = pd.DataFrame({"size": ["1e999", "-inf"], "colour": ["red", "red"], "name": ["a", "b"]})
+    assert prep.unfamiliar(df) == []
+
+
+def test_unfamiliar_leaves_out_free_text_even_when_its_sentences_repeat():
+    rng = np.random.default_rng(0)
+    words = "the delivery was late and the box arrived damaged but support helped quickly".split()
+    sentences = [" ".join(rng.choice(words, 12)) for _ in range(60)]
+    frame = _unfamiliar_frame(300).assign(review=rng.choice(sentences, 300))
+    prep = Prep().fit(frame)
+    assert "review" in prep.prose
+    assert "review" not in prep.repeating and "colour" in prep.repeating
+
+
+def test_outside_takes_a_number_too_large_to_read_as_missing():
+    prep = Prep().fit(_unfamiliar_frame())
+    df = pd.DataFrame({"size": ["1e999"] * 5 + ["5"] * 15, "colour": "red", "name": "a"})
+    assert prep.outside(df) == []

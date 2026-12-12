@@ -101,7 +101,9 @@ probability column per class. The result page warns when a number column of the 
 lies outside the range of the training rows (below their least or above their greatest value) on
 5% of the rows or more: there the model extrapolates, which its validation could not test. It
 names each such column, the share of rows and the training range; the time column of a time split,
-whose later rows lie beyond by design, is not checked.
+whose later rows lie beyond by design, is not checked. It also warns when a text column holds, on
+5% of the rows or more, values that the training rows never held (checked in columns whose values
+repeat, not in names or free text).
 
 ## 7. Serve the model
 

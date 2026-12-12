@@ -18,7 +18,13 @@ from fione.jobs.store import TERMINAL, Job, JobStatus
 from fione.models import service as models
 from fione.models.live import Busy, TooLarge, Untrusted
 from fione.models.service import ModelNotFound
-from fione.predict.batch import PredictInputError, batch_predict, class_columns, instances_frame
+from fione.predict.batch import (
+    PredictInputError,
+    batch_predict,
+    class_columns,
+    instances_frame,
+    row_warnings,
+)
 from fione.projects import run_tokens, upload_tokens
 from fione.projects import service as projects
 from fione.projects.ingest import IngestError, ingest_csv, ingest_error_message, read_dataset_rows
@@ -313,7 +319,9 @@ def _predict(ctx: ToolContext, args: dict) -> dict:
         raise ToolError("predictions are not available")
     try:
         with ctx.live_models.use(record) as model:
-            predictions = batch_predict(model, instances_frame(model, rows, "row"), [])
+            frame = instances_frame(model, rows, "row")
+            predictions = batch_predict(model, frame, [])
+            warned = row_warnings(model, frame)
     except Untrusted:
         raise ToolError(
             "this model is an import this install did not sign; use start_batch_predict"
@@ -336,6 +344,9 @@ def _predict(ctx: ToolContext, args: dict) -> dict:
             for row in predictions.to_dict("records")
         ]
     }
+    for row, found in zip(result["predictions"], warned, strict=True):
+        if found:
+            row["warnings"] = [{**w, "column": clean_text(w["column"])} for w in found]
     if not fits(result, ctx.max_result_bytes):  # never a silent cut: the rows are not stored
         limit = min(ctx.max_result_bytes, MAX_RESULT_BYTES)
         fitting = max(1, len(rows) * limit * 9 // 10 // len(json.dumps(result)))
@@ -507,7 +518,9 @@ for _tool in (
         f"Predict rows now with a trained model of a project (1 to {MAX_PREDICT_ROWS} rows, each "
         "an object with a value for every column the model reads; other keys are ignored). "
         "Returns one prediction per row, in order: `predict` and, for classification, the "
-        "probability `p_<class>` of each class. The rows are not stored; an error for a bad "
+        "probability `p_<class>` of each class. A row unlike the training rows also has "
+        "`warnings`, a list of `column` and `problem` (`unseen_value` or `outside_range`). "
+        "The rows are not stored; an error for a bad "
         "value may name up to 3 of the values you sent. The result must fit in 32 KiB (a few "
         "hundred rows of a 3-class model; a larger batch is "
         "refused with the number of rows that fits). For more rows use upload_dataset or "
