@@ -8,8 +8,10 @@
   <ul>
     {% for side in ("left", "right") %}
     <li>
-      {% if found.category is none %}
-        <span class="cell-name">{{ found.column }}</span> {{ "≤" if side == "left" else ">" }} {{ found.threshold|cellnum }}{% if found.gaps_left == (side == "left") %} <span class="text-muted">{{ t('rules.or_empty') }}</span>{% endif %}
+      {% if found.category is none and found.threshold is none %}
+        <span class="cell-name">{{ found.column }}</span> {{ t('rules.empty' if found.gaps_left == (side == "left") else 'rules.filled') }}
+      {% elif found.category is none %}
+        <span class="cell-name">{{ found.column }}</span> {{ "≤" if side == "left" else ">" }} {{ found.threshold }}{% if found.gaps_left == (side == "left") %} <span class="text-muted">{{ t('rules.or_empty') }}</span>{% endif %}
       {% else %}
         <span class="cell-name">{{ found.column }}</span> {{ t('rules.is_not' if side == "left" else 'rules.is', value=found.category|truncate(40)) }}
       {% endif %}

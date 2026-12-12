@@ -8,6 +8,7 @@ from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 DEPTH = 3
 MAX_CATEGORIES = 20  # most values of a column that is not numbers
 MIN_ROWS = 20
+_LARGEST = np.finfo(np.float32).max  # the trees compare in float32
 
 
 def _view(rows: pd.DataFrame) -> tuple[np.ndarray, list[tuple], list[str]]:
@@ -18,7 +19,7 @@ def _view(rows: pd.DataFrame) -> tuple[np.ndarray, list[tuple], list[str]]:
         values = rows[name]
         if pd.api.types.is_numeric_dtype(values) or pd.api.types.is_bool_dtype(values):
             numbers = values.to_numpy(dtype=float, na_value=np.nan)
-            arrays.append(np.where(np.isfinite(numbers), numbers, np.nan))
+            arrays.append(np.where(np.abs(numbers) <= _LARGEST, numbers, np.nan))
             inputs.append((name, None))
             continue
         text = values.astype(object).where(values.notna(), None).map(str, na_action="ignore")
@@ -33,11 +34,27 @@ def _view(rows: pd.DataFrame) -> tuple[np.ndarray, list[tuple], list[str]]:
     return x, inputs, left_out
 
 
+def _between(low: float, high: float) -> str:
+    """The shortest number from ``low`` up to, not including, ``high``, so that "at most this"
+    parts the rows as the tree does (which compares rounded, float32 values)."""
+    middle = low + (high - low) / 2
+    for digits in range(1, 18):
+        number = float(f"{middle:.{digits}g}")
+        if low <= number < high:
+            break
+    else:
+        number = low
+    if abs(number) >= 1e16 or 0 < abs(number) < 1e-6:
+        return repr(number)
+    return np.format_float_positional(number, trim="-")
+
+
 def surrogate_tree(rows: pd.DataFrame, predicted: pd.Series, classification: bool) -> dict | None:
     """The tree fitted to what the model ``predicted`` for ``rows``: ``tree`` (nested nodes),
     ``fidelity`` on rows it was not fitted to (the share of equal classes, or R²; None where
-    every prediction is the same), ``rows`` and ``left_out``. None with too few rows or no
-    column a tree can read."""
+    every number predicted is the same), ``rows`` and ``left_out``. None with too few rows or
+    no column a tree can read. A split on numbers has its ``threshold`` as text, or None where
+    it parts the rows with a value (left or right, by ``gaps_left``) from the empty ones."""
     x, inputs, left_out = _view(rows)
     if len(rows) < MIN_ROWS or not inputs:
         return None
@@ -57,9 +74,10 @@ def surrogate_tree(rows: pd.DataFrame, predicted: pd.Series, classification: boo
     if classification:
         fidelity = float((guessed == y[held]).mean())
     else:
-        spread = float(((y[held] - y[held].mean()) ** 2).sum())
-        fidelity = 1 - float(((y[held] - guessed) ** 2).sum()) / spread if spread > 0 else None
+        spread = float(y.var())  # of all rows: the held ones alone may all be the same
+        fidelity = 1 - float(((y[held] - guessed) ** 2).mean()) / spread if np.ptp(y) else None
     tree = fit.tree_
+    reached = fit.decision_path(x).toarray().astype(bool)  # rows x nodes
 
     def node(at: int) -> dict:
         if tree.children_left[at] == -1:
@@ -71,13 +89,23 @@ def surrogate_tree(rows: pd.DataFrame, predicted: pd.Series, classification: boo
                 return found | {"value": label, "share": float(shares[best])}
             return found | {"value": float(tree.value[at][0][0])}
         name, value = inputs[tree.feature[at]]
+        left, right = tree.children_left[at], tree.children_right[at]
+        threshold, gaps_left = None, None
+        if value is None:
+            column = x[:, tree.feature[at]]
+            below, above = (column[reached[:, side] & ~np.isnan(column)] for side in (left, right))
+            gaps_left = bool(tree.missing_go_to_left[at])
+            if len(below) and len(above):
+                threshold = _between(float(below.max()), float(above.min()))
+            else:
+                gaps_left = not len(below)
         return {
             "column": name,
             "category": value,
-            "threshold": float(tree.threshold[at]),
-            "gaps_left": bool(tree.missing_go_to_left[at]) if value is None else None,
-            "left": node(tree.children_left[at]),
-            "right": node(tree.children_right[at]),
+            "threshold": threshold,
+            "gaps_left": gaps_left,
+            "left": node(left),
+            "right": node(right),
         }
 
     return {"tree": node(0), "fidelity": fidelity, "rows": len(rows), "left_out": left_out}

@@ -14,6 +14,7 @@ from fione.web.easyml import Refused, refusals
 from fione.web.views import render
 from fione.web.whatif import _REFUSALS
 
+_WORDS = _REFUSALS | {"explain.failed": "rules.failed"}
 router = APIRouter(include_in_schema=False)
 
 ROWS = 2000  # of the training data, spread over it
@@ -46,7 +47,7 @@ def rules(request: Request, conn: Conn, pid: str, mid: str) -> Response:
             if found is None:
                 raise Refused("rules.too_little")
     except Refused as e:
-        error = (_REFUSALS.get(e.key, e.key), e.detail)
+        error = (_WORDS.get(e.key, e.key), e.detail)
     return render(
         request,
         "rules.html",
