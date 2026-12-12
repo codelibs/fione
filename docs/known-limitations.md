@@ -75,6 +75,16 @@ What this release does not do, or does with a catch. Japanese summary at the end
   is scored on. The leaderboard's ensemble row and the star rating inherit this; test data held
   back from training gives the honest number. On a few hundred rows the score can be much too high, and the same fit
   repeated can differ by about as much; a notice says so.
+- **The range of a regression prediction is not a guarantee.** On rows like the training ones,
+  about 9 in 10 true values fall between `predict_lower` and `predict_upper`; the width is the
+  same for every row, so it is too wide where a value is easy to predict and too narrow where it
+  is hard. It is measured on the cross-validation predictions that also picked the settings and
+  the ensemble, so it can be a little narrow, and with few rows the share inside differs much
+  from one training to the next. It does not cover rows unlike the training ones, such as later
+  periods or new groups of related rows when no `time_column` or `cv_group_column` names them,
+  and `get_predictions` over MCP does not return it. There is no range for classification, a
+  quantile, a survival score, `rounded_qwk`, a model with a `time_column` (how far off it is
+  changes over time), or fewer than 9 training rows or groups of `cv_group_column`.
 - **The engine uses about two thirds of the maximum run time** in practice (search and final
   refit leave budget unused). For data with text columns, the late TextLinear candidates
   (TextLinearWide, TextLinearChar, TextLinearPlain) run after the other families, in 15% of the
@@ -404,6 +414,7 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - Fione Serving には認証も、予測のリクエスト数・同時実行数の制限もありません。寄与度を求めるリクエストだけは同時に 2 件まで（それ以上は 503）ですが、計算中はモデルを占有するので、通常の予測はその間待たされます。最大のリクエストでは約 100 MiB のメモリを使います。画面に出る `-p 8081:8080` はすべてのネットワークインターフェースで公開するので、このマシンだけで使うなら `-p 127.0.0.1:8081:8080` にしてください。
 - 学習・バッチ予測・Python モジュールはデータセット全体をメモリに読み込みます。16 コアの Mac で、150 MB の CSV（20 万行 × 42 列）で最大約 1.9 GB、750 MB の CSV（100 万行 × 42 列）で約 2.5 GB でした（うち約 1.5〜1.7 GB はデータの大きさによらない分）。メモリは 4 GB 以上を目安にしてください。Linear と DeepLearning は文字列列を最大 15 列に展開したコピー（分割ごとにさらにコピー）を使うため、そのコピーが 1 億セルを超えるときは、通知を出してこの 2 種類を実行から外します。
 - CV のスコアはやや楽観的です（早期終了とアンサンブルの重みが同じ fold の予測で決まるため）。正直な数値は、学習に使わないテストデータで確かめてください。
+- 数値の予測の幅（`predict_lower`〜`predict_upper`）は保証ではありません。学習データと同じような行では、実際の値の約 9 割がこの幅に入ります。幅はどの行でも同じで、当てやすい行には広すぎ、難しい行には狭すぎます。設定とアンサンブルを選んだのと同じ交差検証の予測から測るため少し狭めになることがあり、行が少ないと幅に入る割合は学習ごとに大きく変わります。学習データと違う行（`time_column` や `cv_group_column` を指定していない場合の、後の期間や新しいグループ）には当てはまりません。MCP の `get_predictions` は幅を返しません。分類、分位点、生存のスコア、`rounded_qwk`、`time_column` を指定したモデル（外れ方が時間とともに変わります）、学習の行や `cv_group_column` のグループが 9 未満のモデルには幅がありません。
 - Linux では XGBoost が NVIDIA の NCCL ライブラリ（`nvidia-nccl-cu13`、イメージ内で約 350 MB）を取り込みます。パッケージのメタデータはライセンスを `LicenseRef-NVIDIA-Proprietary` としており、ホイール内のライセンス文は BSD-3-Clause 型です。イメージを再配布する前に確認してください（CPU 専用の `xgboost-cpu` は macOS 用のホイールがないため使っていません）。
 - 1 プロセス・1 ワーカーで動かしてください。イメージは約 1.65 GB / 1.7 GB で、まだ公開していません（リリースは amd64 のみ、タグは CI が通ったコミットにだけ付けてください）。ベースイメージはタグ固定で、ダイジェスト固定ではありません。
 - モデルはイメージのタグに結び付いています。古い版のモデルが新しい版で読み込める保証はありません。

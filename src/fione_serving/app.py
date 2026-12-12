@@ -208,6 +208,9 @@ class Predictor:
         if self.classes is None:
             rows = [{"value": jsonable(float(v))} for v in output]
             best = np.zeros(len(rows), dtype=int)
+            if self.model.half_width is not None:
+                for row, low, high in zip(rows, *self.model.bounds(output), strict=True):
+                    row["lower"], row["upper"] = jsonable(float(low)), jsonable(float(high))
         else:
             best = self.model.choose(output)
             rows = [

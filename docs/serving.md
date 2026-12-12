@@ -85,7 +85,10 @@ The response has one prediction per instance, in order. A row that cannot be pre
 
 - Classification (two or more classes): `label` (the predicted class), `index` (its position
   in the class list of `GET /model`) and `class_probabilities` (in that order).
-- Regression: `{"value": 12.3}`.
+- Regression: `{"value": 12.3, "lower": 9.8, "upper": 14.8}`. `lower` to `upper` is the range
+  of the prediction: on rows like the training ones, about 9 in 10 true values fall inside it,
+  and it is as wide for every row (see [known limitations](known-limitations.md)). A model
+  without a range answers `{"value": 12.3}`.
 - A number column given text that is not a number, a missing column or a row that is not an
   object: `{"exception": "..."}` for that row.
 
