@@ -26,7 +26,7 @@ from fione.api.routes_jobs import delete_finished_job, delete_finished_jobs_of
 from fione.api.schemas import job_out
 from fione.data.profile import SCORE_REASONS, leak_code
 from fione.engine import metrics
-from fione.engine.config import MAX_CV_REPEATS, ConfigError, TargetError, TrainConfig
+from fione.engine.config import ALGORITHMS, MAX_CV_REPEATS, ConfigError, TargetError, TrainConfig
 from fione.jobs import store
 from fione.jobs.store import TERMINAL, Job, JobStatus
 from fione.models import service as models
@@ -84,7 +84,7 @@ DECISIONS = ("argmax", "balanced", "tuned")
 TRANSFORMS = ("none", "log1p", "auto")
 MAX_RUNTIME_DIGITS = 6  # minutes, as in the wizard
 SEED_MAX = 2**32 - 1  # numpy's RandomState (the folds) takes 0..2**32-1
-# Training form fields: one value each, except ``inputs`` (one per checked column).
+# Training form fields: one value each, except ``MULTI_FIELDS`` (one per checked or chosen item).
 SINGLE_FIELDS = (
     "csrf_token",
     "target",
@@ -102,6 +102,7 @@ SINGLE_FIELDS = (
     "target_transform",
     "base_column",
     "cv_group_column",
+    "weight_column",
     "feature_engineering",
     "stopping_rounds",
     "stopping_metric",
@@ -118,6 +119,7 @@ FLAGS = (
     "keep_cv_models",
     "keep_cv_fold_assignment",
 )
+MULTI_FIELDS = ("inputs", "exclude_algorithms", "monotone_up", "monotone_down")
 _WHOLE = re.compile(r"[0-9]{1,18}")
 _DECIMAL = re.compile(r"[0-9]{1,12}(\.[0-9]{1,12})?")
 
@@ -600,6 +602,9 @@ def _form_values(defaults: dict) -> dict:
         values[name] = str(defaults[name])
     values["cv_group_column"] = defaults["cv_group_column"] or ""
     values["base_column"] = defaults["base_column"] or ""
+    values["weight_column"] = defaults["weight_column"] or ""
+    for name in MULTI_FIELDS[1:]:
+        values[name] = []
     values["stopping_tolerance"] = f"{defaults['stopping_tolerance']:g}"
     for name in FLAGS:
         values[name] = defaults[name]
@@ -665,6 +670,7 @@ def _train_view(
         tasks=TASKS,
         decisions=DECISIONS,
         transforms=TRANSFORMS,
+        algorithms=ALGORITHMS,
         metric_options=_metric_options(),
         errors=errors or {},
         detail=detail,
@@ -695,9 +701,9 @@ def _parse_train(form: FormData, names: list[str], inferred_task: str):
     counts: dict[str, int] = {}
     for key, _ in form.multi_items():
         counts[key] = counts.get(key, 0) + 1
-    if any(key not in SINGLE_FIELDS and key != "inputs" for key in counts):
+    if any(key not in SINGLE_FIELDS and key not in MULTI_FIELDS for key in counts):
         errors["form"] = "train.error.unknown_field"
-    elif any(counts[key] > 1 for key in counts if key != "inputs"):
+    elif any(counts[key] > 1 for key in counts if key not in MULTI_FIELDS):
         errors["form"] = "train.error.duplicate_field"
     values = {key: _text(form, key) for key in SINGLE_FIELDS if key not in FLAGS}
     for flag in FLAGS:
@@ -729,6 +735,21 @@ def _parse_train(form: FormData, names: list[str], inferred_task: str):
     if group and (group == target or group not in names):
         errors["cv_group_column"] = "train.error.cv_group_column"
     config["cv_group_column"] = group or None
+    for name in MULTI_FIELDS[1:]:
+        values[name] = [v for v in form.getlist(name) if isinstance(v, str)]
+    excluded = set(values["exclude_algorithms"])
+    if not excluded < set(ALGORITHMS):  # an unknown one, or none left to search
+        errors["exclude_algorithms"] = "train.error.exclude_algorithms"
+    config["exclude_algorithms"] = [a for a in ALGORITHMS if a in excluded]
+    weight = values["weight_column"]
+    if weight and (weight == target or weight not in names):
+        errors["weight_column"] = "train.error.weight_column"
+    config["weight_column"] = weight or None
+    up, down = set(values["monotone_up"]), set(values["monotone_down"])
+    if up & down or not up | down <= set(names) - {target}:
+        errors["monotone"] = "train.error.monotone"
+    signs = {n: 1 for n in names if n in up} | {n: -1 for n in names if n in down}
+    config["monotone_constraints"] = signs
     time_column = values["time_column"]
     if time_column and (time_column not in names or time_column == target):
         errors["time_column"] = "train.error.time_column"

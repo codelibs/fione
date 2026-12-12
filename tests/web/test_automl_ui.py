@@ -17,7 +17,7 @@ from api_helpers import connect, iris_csv
 from fione import i18n
 from fione.auth import service as auth
 from fione.data.profile import profile_dataset
-from fione.engine.config import TrainConfig
+from fione.engine.config import ALGORITHMS, TrainConfig
 from fione.jobs import store
 from fione.jobs.store import JobStatus
 from fione.projects import service as projects
@@ -455,6 +455,10 @@ def test_every_training_parameter_round_trips_into_the_job(world):
         "ignored_columns": ["sepal width (cm)", "petal length (cm)"],
         "cv_group_column": None,
         "base_column": None,
+        "algorithms": None,  # not on the form
+        "exclude_algorithms": [],
+        "weight_column": None,
+        "monotone_constraints": {},
         "cv_repeats": None,
         "quantile": None,  # not on the form
         "event_column": None,  # not on the form
@@ -909,3 +913,29 @@ def test_the_form_does_not_offer_the_pinball_loss_that_needs_a_quantile():
     assert "rmse" in offered
     assert "pinball" not in offered
     assert "concordance" not in offered
+
+
+def test_the_form_takes_algorithms_weights_and_constraints(world):
+    csrf = world.login("ed")
+    url = world.path("/projects/{p}/datasets/{train}/train")
+    chosen = form_for(
+        csrf,
+        time_column="",
+        time_window="",
+        exclude_algorithms=["Linear", "DeepLearning"],
+        weight_column="sepal width (cm)",
+        monotone_up=["sepal length (cm)"],
+    )
+    r = world.client.post(url, data=chosen, follow_redirects=False)
+    job_id = int(location(r).rsplit("/", 1)[1])
+    with closing(connect(world.client)) as conn:
+        config = store.get_job(conn, job_id).payload["config"]
+    assert config["exclude_algorithms"] == ["Linear", "DeepLearning"]
+    assert config["weight_column"] == "sepal width (cm)"
+    assert config["monotone_constraints"] == {"sepal length (cm)": 1}
+    both = {**chosen, "monotone_down": ["sepal length (cm)"]}
+    r = world.client.post(url, data=both)
+    assert r.status_code == 422 and i18n.t("train.error.monotone", "en") in r.text
+    none_left = {**chosen, "exclude_algorithms": list(ALGORITHMS)}
+    r = world.client.post(url, data=none_left)
+    assert r.status_code == 422 and i18n.t("train.error.exclude_algorithms", "en") in r.text

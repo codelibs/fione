@@ -339,6 +339,9 @@ def _history(record: ModelRecord, lang: str) -> dict | None:
     }
 
 
+_SHOWN_WHEN_SET = ("algorithms", "exclude_algorithms", "weight_column", "monotone_constraints")
+
+
 def _config(record: ModelRecord) -> list[tuple[str, tuple[str, str | None]]]:
     """The training settings in ``TrainConfig`` order (unknown keys left out), each as
     ``(text, i18n key)``: flags, the task and metrics are shown in words."""
@@ -348,6 +351,8 @@ def _config(record: ModelRecord) -> list[tuple[str, tuple[str, str | None]]]:
         if name not in config or (
             name in ("cost_miss", "cost_false_alarm") and config[name] is None
         ):
+            continue
+        if name in _SHOWN_WHEN_SET and not config.get(name):
             continue
         if name.startswith("embedding_") and not config.get("embedding_backend"):
             continue  # the settings of a backend that is not used
@@ -368,6 +373,10 @@ def _config(record: ModelRecord) -> list[tuple[str, tuple[str, str | None]]]:
         if name == "embedding_extra":
             value = ", ".join(
                 f"{v['model']} ({v['layer']})" if "layer" in v else str(v["model"]) for v in value
+            )
+        if name == "monotone_constraints" and isinstance(value, dict):
+            value = ", ".join(
+                f"{column} {'↑' if sign == 1 else '↓'}" for column, sign in value.items()
             )
         if isinstance(value, list):
             value = ", ".join(str(v) for v in value) or "—"

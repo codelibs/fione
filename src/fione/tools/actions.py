@@ -7,7 +7,7 @@ write access to the project, the same job. The chat assistant never lists or cal
 import pyarrow as pa
 
 from fione.auth.roles import can_access_project
-from fione.engine.config import TargetError
+from fione.engine.config import ALGORITHMS, TargetError
 from fione.jobs.store import Job
 from fione.models import service as models
 from fione.modules import service as modules
@@ -154,7 +154,11 @@ for _tool in (
         "start_training",
         "Queue AutoML training on a train dataset of a project; returns the job to follow. "
         "`config` is the training configuration (`target` is required); "
-        "propose_training_config suggests one. `extra_dataset_ids` lists other train datasets "
+        "propose_training_config suggests one. It also takes `algorithms` or "
+        "`exclude_algorithms` (names among " + ", ".join(ALGORITHMS) + "), `weight_column` "
+        "(how much each row counts) and `monotone_constraints` ({column: 1 or -1}: the "
+        "prediction never falls, or never rises, with the column; regression or two classes). "
+        "`extra_dataset_ids` lists other train datasets "
         "of the project (with the target and the same columns) whose rows are only learned "
         "from, never validated.",
         _schema(
