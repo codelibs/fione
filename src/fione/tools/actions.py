@@ -157,7 +157,8 @@ for _tool in (
         "propose_training_config suggests one. It also takes `algorithms` or "
         "`exclude_algorithms` (names among " + ", ".join(ALGORITHMS) + "), `weight_column` "
         "(how much each row counts) and `monotone_constraints` ({column: 1 or -1}: the "
-        "prediction never falls, or never rises, with the column; regression or two classes). "
+        "prediction never falls, or never rises, with the column; regression or two classes, "
+        "there the probability of the class that sorts second). "
         "`extra_dataset_ids` lists other train datasets "
         "of the project (with the target and the same columns) whose rows are only learned "
         "from, never validated.",
