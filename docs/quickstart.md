@@ -625,6 +625,27 @@ other rows, with `error` too.
 read the same way. When some rows are labelled as unusual, a classification learned from them is
 usually far better.
 
+## Mining a text column
+
+Four built-in modules read the words of a text column (`target_column`):
+
+- **Term frequency and TF-IDF** (`term_frequency`) makes a table of `term`, `count`, the number of
+  rows holding it (`documents`) and `tfidf` (the count times a weight that is larger for a word in
+  few rows), for the whole column or for each value of `group_column`.
+- **Word co-occurrence** (`cooccurrence`) pairs words found in the same rows, with the number of
+  rows and the Jaccard similarity.
+- **Topics (train)** (`topics_train`) finds `n_topics` groups of words that go together (NMF on
+  TF-IDF weights). It adds to every row its main `topic`, that topic's `topic_words` and a weight
+  per topic, and the job lists the top words of each topic. **Topics (assign)** (`topics_predict`)
+  applies the model to other rows.
+- **Tokenize text** (`tokenize`) makes one row per word, with an empty row after each text.
+
+For Japanese, set `mode` to `japanese`: the text is split into words with
+[SudachiPy](https://github.com/WorksApplications/SudachiPy), verbs and adjectives in their
+dictionary form, and `content_words` keeps only nouns, verbs, adjectives and adverbs. For
+languages written with spaces, use `word` or `whitespace`. `stop_words` lists words to leave out;
+`use_stop_words` also leaves out common English words.
+
 ## Learning a skewed target
 
 For a regression target of 0 or more that is skewed (prices, counts, durations) and is
