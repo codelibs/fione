@@ -23,6 +23,7 @@ from api_helpers import (
     connected_client,
     login,
 )
+from fione.api import routes_oauth
 from fione.auth import oauth
 from fione.auth import service as auth_service
 from fione.auth.roles import Role, Scope
@@ -332,6 +333,20 @@ def test_registration_takes_only_small_json(client):
     assert count(client, "oauth_clients") == 0
 
 
+@pytest.mark.parametrize(
+    ("address", "counted_as"),
+    [
+        ("192.0.2.7", "192.0.2.7"),
+        ("2001:db8:1:2:3:4:5:6", "2001:db8:1:2::/64"),
+        ("2001:db8:1:2:ffff::1", "2001:db8:1:2::/64"),
+        ("::ffff:192.0.2.7", "::ffff:192.0.2.7"),
+        ("unknown", "unknown"),
+    ],
+)
+def test_registrations_are_counted_by_the_source_network(address, counted_as):
+    assert routes_oauth._source(address) == counted_as
+
+
 def test_an_address_can_only_register_so_often(client):
     for _ in range(20):
         assert register(client).status_code == 201
@@ -530,39 +545,34 @@ def test_an_https_redirect_must_match_exactly(client):
 
 
 @pytest.mark.parametrize(
-    ("changes", "error"),
+    "changes",
     [
-        ({"response_type": "token"}, "unsupported_response_type"),
-        ({"response_type": None}, "unsupported_response_type"),
-        ({"code_challenge": None}, "invalid_request"),
-        ({"code_challenge": "short"}, "invalid_request"),
-        ({"code_challenge_method": None}, "invalid_request"),
-        ({"code_challenge_method": "plain"}, "invalid_request"),
-        ({"resource": "https://evil.example/mcp"}, "invalid_target"),
-        ({"resource": ISSUER}, "invalid_target"),
-        ({"resource": ISSUER + "/api/v1"}, "invalid_target"),
-        ({"state": "x" * 2000}, "invalid_request"),
+        {"response_type": "token"},
+        {"response_type": None},
+        {"code_challenge": None},
+        {"code_challenge": "short"},
+        {"code_challenge_method": None},
+        {"code_challenge_method": "plain"},
+        {"resource": "https://evil.example/mcp"},
+        {"resource": ISSUER},
+        {"resource": ISSUER + "/api/v1"},
+        {"state": "x" * 2000},
     ],
 )
-def test_a_faulty_request(client, changes, error):
-    path = authorize_path(new_client(client), pkce()[1], **changes)
-    params = answer(get(client, path))
-    assert params["error"] == error and params["iss"] == ISSUER and "code" not in params
-    if "state" not in changes:
-        assert params["state"] == "state-123"
-    remote = new_client(client, [REMOTE])
-    path = authorize_path(remote, pkce()[1], redirect_uri=REMOTE, response_type="token")
-    r = get(client, path)  # an https client is not redirected to without the user's answer
+def test_a_faulty_request(client, changes):
+    login(client, "ed")
+    r = get(client, authorize_path(new_client(client), pkce()[1], **changes))
+    # not sent back to the client: a link must not move the visitor on unasked
     assert r.status_code == 400 and "location" not in r.headers
 
 
 def test_a_repeated_parameter(client):
     path = authorize_path(new_client(client), pkce()[1])
-    assert answer(get(client, path + "&scope=read"))["error"] == "invalid_request"
-    r = get(client, path + "&redirect_uri=" + quote(CALLBACK, safe=""))
-    assert r.status_code == 400 and "location" not in r.headers
     other = quote("https://evil.example/mcp", safe="")
-    assert answer(get(client, f"{path}&resource={other}"))["error"] == "invalid_target"
+    for extra in ("&scope=read&scope=read", "&redirect_uri=" + quote(CALLBACK, safe=""),
+                  f"&resource={other}"):  # fmt: skip
+        r = get(client, path + extra)
+        assert r.status_code == 400 and "location" not in r.headers, extra
 
 
 @pytest.mark.parametrize("resource", [None, RESOURCE + "/", "HTTPS://FIONE.EXAMPLE:443/mcp"])

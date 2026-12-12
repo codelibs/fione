@@ -229,10 +229,9 @@ def _prune(conn: sqlite3.Connection, now: float) -> None:
     )
 
 
-def check_challenge(challenge: str | None, method: str | None) -> None:
+def valid_challenge(challenge: str | None, method: str | None) -> bool:
     """PKCE with S256 is required; an absent method means ``plain``, which is refused."""
-    if method != "S256" or not challenge or not _PKCE_CHALLENGE.fullmatch(challenge):
-        raise OAuthError("invalid_request", "PKCE with code_challenge_method S256 is required")
+    return method == "S256" and bool(challenge and _PKCE_CHALLENGE.fullmatch(challenge))
 
 
 def create_code(

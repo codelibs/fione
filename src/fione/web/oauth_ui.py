@@ -1,10 +1,8 @@
 """The consent page: ``/oauth/authorize``, where the signed-in user lets an MCP client act for
 them (``fione.auth.oauth``).
 
-An unknown client or a redirect URI it did not register is answered with an error page, never
-with a redirect. Other faults in the request go back to the client only when its redirect URI
-is on this machine: anyone can register an https one, and a link to this page must not forward
-the visitor to it without being asked.
+A faulty request is answered with an error page, never with a redirect: anyone can register a
+client, and a link to this page must not send the visitor on without being asked.
 """
 
 from dataclasses import dataclass
@@ -35,16 +33,6 @@ class AuthRequest:
     scopes: frozenset[Scope]  # asked for
 
 
-class Refused(Exception):
-    """A faulty request from a client whose redirect URI is known to be its own."""
-
-    def __init__(self, redirect_uri: str, state: str | None, error: oauth.OAuthError):
-        super().__init__(error.description)
-        self.redirect_uri = redirect_uri
-        self.state = state
-        self.error = error
-
-
 def _parse(request: Request, conn, issuer: str) -> AuthRequest:
     """The authorization request in the query string (the form on the page posts to the same
     one, so it is checked again)."""
@@ -65,17 +53,15 @@ def _parse(request: Request, conn, issuer: str) -> AuthRequest:
         len(state) <= MAX_STATE_LENGTH and state.isascii() and state.isprintable()
     ):
         state = None  # not sent back; refused below
-    try:
-        names = [name for name, _ in query.multi_items() if name != "resource"]
-        if len(names) != len(set(names)) or state != one("state"):
-            raise oauth.OAuthError("invalid_request", "a parameter is repeated or malformed")
-        if one("response_type") != "code":
-            raise oauth.OAuthError("unsupported_response_type", "response_type must be code")
-        oauth.check_challenge(one("code_challenge"), one("code_challenge_method"))
-        if not all(oauth.is_resource(r, issuer) for r in query.getlist("resource")):
-            raise oauth.OAuthError("invalid_target", "this server only issues tokens for /mcp")
-    except oauth.OAuthError as e:
-        raise Refused(redirect_uri, state, e) from None
+    names = [name for name, _ in query.multi_items() if name != "resource"]
+    if not (
+        len(names) == len(set(names))  # no parameter twice, but resource (RFC 8707)
+        and state == one("state")
+        and one("response_type") == "code"
+        and oauth.valid_challenge(one("code_challenge"), one("code_challenge_method"))
+        and all(oauth.is_resource(r, issuer) for r in query.getlist("resource"))
+    ):
+        raise UiError(400, "oauth.error.request")
     scopes = oauth.requested_scopes(one("scope"))
     return AuthRequest(client, redirect_uri, state, one("code_challenge"), scopes)
 
@@ -87,19 +73,6 @@ def _back(issuer: str, redirect_uri: str, state: str | None, **params: str) -> R
     params["iss"] = issuer  # RFC 9207
     separator = "&" if "?" in redirect_uri else "?"
     return RedirectResponse(redirect_uri + separator + urlencode(params), 303)
-
-
-def _refused(issuer: str, refused: Refused) -> Response:
-    if not oauth.is_loopback(refused.redirect_uri):
-        raise UiError(400, "oauth.error.request")
-    error = refused.error
-    return _back(
-        issuer,
-        refused.redirect_uri,
-        refused.state,
-        error=error.code,
-        error_description=error.description,
-    )
 
 
 def _policy(redirect_uri: str) -> str:
@@ -132,10 +105,7 @@ def _page(request: Request, auth: Auth, asked: AuthRequest) -> Response:
 @router.get(AUTHORIZE_PATH)
 def consent_page(request: Request, conn: Conn) -> Response:
     issuer = served_issuer(request, conn)
-    try:
-        asked = _parse(request, conn, issuer)
-    except Refused as e:
-        return _refused(issuer, e)
+    asked = _parse(request, conn, issuer)
     auth = cookie_auth(request, conn)
     if auth is None:
         return to_login(request)
@@ -146,10 +116,7 @@ def consent_page(request: Request, conn: Conn) -> Response:
 def decide(request: Request, conn: Conn, form: SmallForm) -> Response:
     issuer = served_issuer(request, conn)
     auth = form_auth(request, conn, form)
-    try:
-        asked = _parse(request, conn, issuer)
-    except Refused as e:
-        return _refused(issuer, e)
+    asked = _parse(request, conn, issuer)
     decision = field(form, "decision")
     if decision == "deny":
         return _back(issuer, asked.redirect_uri, asked.state, error="access_denied")
