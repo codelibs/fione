@@ -325,13 +325,16 @@ def _rows(rows: list) -> list[dict]:
 
 
 @contextmanager
-def _loaded(ctx: ToolContext, record: models.ModelRecord, instead: str) -> Iterator:
+def _loaded(
+    ctx: ToolContext, record: models.ModelRecord, instead: str, *, search: bool = False
+) -> Iterator:
     """The record's model among the ones loaded in the web process, its refusals and the
     input's as tool errors; ``instead`` says what to do about a model that is not loaded."""
     if ctx.live_models is None:
         raise ToolError("predictions are not available")
     try:
-        with ctx.live_models.use(record) as model:
+        live = ctx.live_models
+        with (live.search if search else live.use)(record) as model:
             yield model
     except Untrusted:
         raise ToolError(f"this model is an import this install did not sign{instead}") from None
@@ -381,7 +384,7 @@ def _search_inputs(ctx: ToolContext, args: dict) -> dict:
         dataset = projects.get_dataset(ctx.conn, args["dataset_id"])
         if dataset.project_id != record.project_id:
             raise PermissionError("the dataset belongs to another project")
-    with _loaded(ctx, record, "") as model:
+    with _loaded(ctx, record, "", search=True) as model:
         base = None
         if dataset is not None:
             base = read_base_row(ctx.storage, dataset, args["row"], model)

@@ -599,6 +599,20 @@ def test_live_models_refuse_waiters_beyond_the_cap(env):
     assert entered == [True] and live._waiting == 0
 
 
+def test_live_models_run_one_search_at_a_time(env):
+    """A second search is refused at once; other requests still get the slot after it."""
+    record = env.model()
+    live = LiveModels(env.storage, env.client.app.state.secret, wait_secs=0.01)
+    with live.search(record):
+        with pytest.raises(Busy, match="another search"), live.search(record):
+            pass
+        assert live._waiting == 0
+    with live.use(record):
+        pass
+    with live.search(record):
+        pass
+
+
 def test_live_models_lru_is_bounded(env):
     secret = env.client.app.state.secret
     first, second, third = (env.model() for _ in range(3))
