@@ -105,6 +105,7 @@ def _fit(task: str) -> TrainedModel:
         max_models=len(FAMILY_ORDER),
         nfolds=3,
         keep_cv_models=True,
+        calibrate_probabilities=False,  # the members alone; see test_engine_calibration
     )
     frame = _task_frame(task, _frame())
     model = AutoML(config).fit(frame)
