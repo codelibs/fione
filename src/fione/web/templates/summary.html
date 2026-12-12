@@ -97,6 +97,7 @@
   <p class="cluster">
     <a class="btn btn-ghost" href="/projects/{{ pid }}">{{ icon("back") }}{{ t('action.back_project') }}</a>
     <a class="btn btn-secondary" href="/projects/{{ pid }}/models/{{ record.id }}">{{ t('summary.advanced') }}</a>
+    <a class="btn btn-ghost" href="/projects/{{ pid }}/models/{{ record.id }}/report">{{ t('report.link') }}</a>
   </p>
 </div>
 {% endblock %}

@@ -24,6 +24,7 @@ from fione.web import (
     easyml,
     models_ui,
     modules_ui,
+    report,
     sharing_ui,
     views,
 )
@@ -198,6 +199,7 @@ MODEL_ROUTES = {
     ("POST", P + "/models/import"): ADMIN_POST,
     ("GET", P + "/models/{model}"): READ,
     ("GET", P + "/models/{model}/export"): (303, 200, 200, 200, 404, 200),
+    ("GET", P + "/models/{model}/report"): READ,
     ("POST", P + "/models/{model}/delete"): WRITE_POST,
     ("GET", P + "/models/{model}/explain/pd"): READ,
     ("POST", P + "/models/{model}/explain"): WRITE_POST,
@@ -208,6 +210,7 @@ MODEL_PATHS = {
     "/projects/{pid}/models/import": P + "/models/import",
     "/projects/{pid}/models/{mid}": P + "/models/{model}",
     "/projects/{pid}/models/{mid}/export": P + "/models/{model}/export",
+    "/projects/{pid}/models/{mid}/report": P + "/models/{model}/report",
     "/projects/{pid}/models/{mid}/delete": P + "/models/{model}/delete",
     "/projects/{pid}/models/{mid}/explain/pd": P + "/models/{model}/explain/pd",
     "/projects/{pid}/models/{mid}/explain": P + "/models/{model}/explain",
@@ -375,7 +378,9 @@ def test_table_covers_every_ui_route():
     routes = {(m, AUTOML_PATHS[r.path]) for r in automl.router.routes for m in r.methods - {"HEAD"}}
     assert routes == set(AUTOML_ROUTES)
     routes = {
-        (m, MODEL_PATHS[r.path]) for r in models_ui.router.routes for m in r.methods - {"HEAD"}
+        (m, MODEL_PATHS[r.path])
+        for r in [*models_ui.router.routes, *report.router.routes]
+        for m in r.methods - {"HEAD"}
     }
     assert routes == set(MODEL_ROUTES)
     routes = {(m, r.path) for r in modules_ui.router.routes for m in r.methods - {"HEAD"}}
