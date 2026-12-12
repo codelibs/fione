@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 from test_modules import run_op
 
+from fione.modules import uplift
 from fione.modules.registry import ModuleContext, ModuleError, get_builtin
 from fione.schema import validate_args
 
@@ -67,9 +68,67 @@ def test_other_rows_are_scored_from_the_stored_models():
 
     with pytest.raises(ModuleError, match="missing columns"):
         run_op("uplift_predict", other[["age"]], {"module_model_id": 1}, state=state)
-    for damaged in ({"treated": "x"}, {"columns": ["age"]}, {"type": "kmeans"}):
-        with pytest.raises(ModuleError, match="damaged|not an uplift"):
-            run_op("uplift_predict", other, {"module_model_id": 1}, state=state | damaged)
+
+
+def test_the_stored_trees_predict_as_the_library_does():
+    """Numbers with gaps and zeros, and a text column with many values: the two kinds of split."""
+    rng = np.random.default_rng(0)
+    n = 3000
+    x = np.column_stack(
+        [rng.normal(size=n), rng.integers(0, 3, n), rng.integers(0, 40, n), rng.random(n)]
+    )
+    y = ((x[:, 0] > 0) ^ (x[:, 2] % 3 == 0) | (x[:, 1] == 0)).astype(float)
+    x[rng.random(n) < 0.1, 0] = np.nan
+    for binary in (True, False):
+        booster = uplift._fit(x, y, [2], binary, 0)
+        trees = json.loads(json.dumps(uplift._trees(booster)))
+        assert any(found for tree in trees for found in tree["categories"])
+        rows = x.copy()
+        rows[:500, :] = np.nan
+        rows[500:600, 2] = 1000.0
+        rows[600:700, :] = 0.0
+        found = uplift._predict(rows, [uplift._checked(tree, 4) for tree in trees], binary)
+        np.testing.assert_allclose(found, booster.predict(rows), rtol=0, atol=1e-12)
+
+
+def test_numbers_learned_as_text_are_found_again():
+    df, _ = campaign()
+    df["code"] = np.where(df["age"] < 40, "1", "2")
+    _, state = run_op("uplift_train", df.drop(columns="age"), TRAIN)
+    other = pd.DataFrame({"region": ["north", "north"], "code": [1.0, 2.0]})
+    out, _ = run_op("uplift_predict", other, {"module_model_id": 1}, state=state)
+    assert out["uplift"][0] > 0.2 > abs(out["uplift"][1])
+
+
+def test_a_damaged_state_is_refused():
+    df, _ = campaign(200)
+    _, state = run_op("uplift_train", df, TRAIN)
+    state = json.loads(json.dumps(state))
+    tree = state["treated"][0]
+
+    def refused(**changed):
+        with pytest.raises(ModuleError, match="damaged|not an uplift|missing columns"):
+            run_op("uplift_predict", df, {"module_model_id": 1}, state=state | changed)
+
+    def with_tree(**changed):
+        refused(treated=[tree | changed])
+
+    nodes = len(tree["feature"])
+    with_tree(left=[0] * nodes)  # a walk that would never end
+    with_tree(left=[500] * nodes)
+    with_tree(feature=[1000] * nodes)
+    with_tree(value=[[0.0]] * nodes)
+    with_tree(categories=[["a"]] * nodes)
+    refused(treated=[tree] * 101)
+    refused(treated="x")
+    refused(treated=5)
+    refused(columns=["age"])
+    refused(columns=[["age"], "region", "x"])
+    refused(categories=["region"])
+    refused(categories={"region": ["north", "north"]})
+    refused(categories={"region": 5})
+    refused(binary="yes")
+    refused(type="kmeans")
 
 
 def test_a_number_outcome_is_a_difference_of_values():

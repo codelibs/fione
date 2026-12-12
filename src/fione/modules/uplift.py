@@ -13,6 +13,10 @@ MIN_GROUP_ROWS = 20  # fewest rows with the action, and without it
 MAX_CATEGORIES = 1000  # most values of a text column
 _FOLDS = 5
 _ROUNDS = 100
+_LEAVES = 15
+_MISSING = {"None": 0, "Zero": 1, "NaN": 2}  # which values take a split's default side
+_ZERO = 1e-35  # as LightGBM reads a zero
+_NODE_KEYS = ("feature", "threshold", "left", "right", "value", "missing", "default_left")
 _POINTS = 101  # of the curve: every 1 % of the rows
 _NAME = {"type": "string"}
 _NAMES = {"type": "array", "items": {"type": "string"}, "maxItems": 1000, "default": []}
@@ -66,6 +70,8 @@ def _matrix(df: pd.DataFrame, columns: list[str], categories: dict) -> np.ndarra
     for i, name in enumerate(columns):
         values = df[name]
         if name in categories:
+            if pd.api.types.is_float_dtype(values) and (values.dropna() % 1 == 0).all():
+                values = values.astype("Int64")  # whole numbers read as 1, not 1.0
             text = values.astype(object).where(values.notna(), None).map(str, na_action="ignore")
             codes = pd.Index(categories[name]).get_indexer(text)
             out[:, i] = np.where(codes >= 0, codes, np.nan)
@@ -77,20 +83,111 @@ def _matrix(df: pd.DataFrame, columns: list[str], categories: dict) -> np.ndarra
 
 
 def _fit(x, y, categorical: list[int], binary: bool, seed: int) -> lgb.Booster:
-    # on few rows, starting and synchronising many threads costs more than they share
-    threads = min(os.cpu_count() or 1, 4) if len(y) < 20_000 else 0  # 0: all
     params = {
         "objective": "binary" if binary else "regression",
         "learning_rate": 0.05,
-        "num_leaves": 15,
+        "num_leaves": _LEAVES,
         "min_data_in_leaf": max(10, len(y) // 100),
         "seed": seed,
         "deterministic": True,
-        "num_threads": threads,
+        # module jobs run beside each other, and few rows do not pay for many threads
+        "num_threads": min(os.cpu_count() or 1, 4),
         "verbosity": -1,
     }
     data = lgb.Dataset(x, y, categorical_feature=categorical, params={"verbosity": -1})
     return lgb.train(params, data, _ROUNDS)
+
+
+# The models are kept as arrays of their nodes and read here: LightGBM ends the process, loops or
+# reads out of bounds on a model text that was damaged.
+
+
+def _trees(booster: lgb.Booster) -> list[dict]:
+    """Every tree of ``booster`` as lists over its nodes, a parent before its children."""
+    trees = []
+    for info in booster.dump_model()["tree_info"]:
+        tree = {key: [] for key in (*_NODE_KEYS, "categories")}
+        pending = [(info["tree_structure"], None, None)]
+        while pending:
+            node, parent, side = pending.pop()
+            at = len(tree["feature"])
+            if parent is not None:
+                tree[side][parent] = at
+            leaf = "split_feature" not in node
+            equals = not leaf and node["decision_type"] == "=="
+            tree["feature"].append(-1 if leaf else node["split_feature"])
+            tree["threshold"].append(0.0 if leaf or equals else node["threshold"])
+            tree["categories"].append(
+                [int(v) for v in node["threshold"].split("||")] if equals else None
+            )
+            tree["left"].append(-1)
+            tree["right"].append(-1)
+            tree["value"].append(node["leaf_value"] if leaf else 0.0)
+            tree["missing"].append(0 if leaf else _MISSING[node["missing_type"]])
+            tree["default_left"].append(0 if leaf else int(node["default_left"]))
+            if not leaf:
+                pending.append((node["left_child"], at, "left"))
+                pending.append((node["right_child"], at, "right"))
+        trees.append(tree)
+    return trees
+
+
+def _checked(tree: dict, width: int) -> dict:
+    """A stored tree as arrays, or ``ValueError`` where a fit could not have made it."""
+    kinds = {"threshold": float, "value": float}
+    nodes = {key: np.asarray(tree[key], dtype=kinds.get(key)) for key in _NODE_KEYS}
+    count = len(tree["categories"])
+    if not 0 < count < 2 * _LEAVES or any(a.shape != (count,) for a in nodes.values()):
+        raise ValueError
+    left, right, feature = nodes["left"], nodes["right"], nodes["feature"]
+    if not all(np.issubdtype(a.dtype, np.integer) for a in (left, right, feature)):
+        raise ValueError
+    inner = feature != -1
+    children = np.concatenate([left[inner], right[inner]])
+    parents = np.tile(np.arange(count)[inner], 2)
+    if not (
+        ((feature >= 0) & (feature < width))[inner].all()
+        and ((children > parents) & (children < count)).all()
+        and len(np.unique(children)) == len(children)  # one parent each
+    ):
+        raise ValueError
+    nodes["categories"] = [
+        None if found is None else np.asarray([int(v) for v in found])
+        for found in tree["categories"]
+    ]
+    return nodes
+
+
+def _predict(x: np.ndarray, trees: list[dict], binary: bool) -> np.ndarray:
+    """What the model of ``trees`` predicts for the rows of ``x``, as LightGBM does."""
+    total = np.zeros(len(x))
+    for tree in trees:
+        pending = [(0, np.arange(len(x)))]
+        while pending:
+            node, rows = pending.pop()
+            feature = tree["feature"][node]
+            if feature == -1:
+                total[rows] += tree["value"][node]
+                continue
+            values = x[rows, feature]
+            categories = tree["categories"][node]
+            if categories is not None:
+                low = np.isin(np.trunc(values), categories)  # a gap goes right
+            else:
+                missing = tree["missing"][node]
+                if missing != _MISSING["NaN"]:
+                    values = np.where(np.isnan(values), 0.0, values)
+                default = np.isnan(values)
+                if missing == _MISSING["Zero"]:
+                    default = np.abs(values) <= _ZERO
+                elif missing == _MISSING["None"]:
+                    default = np.zeros(len(values), dtype=bool)
+                low = np.where(
+                    default, bool(tree["default_left"][node]), values <= tree["threshold"][node]
+                )
+            pending.append((tree["left"][node], rows[low]))
+            pending.append((tree["right"][node], rows[~low]))
+    return 1 / (1 + np.exp(-total)) if binary else total
 
 
 def _result(df: pd.DataFrame, with_: np.ndarray, without: np.ndarray, names) -> pd.DataFrame:
@@ -137,7 +234,7 @@ def uplift_train(df, params, ctx):
     for group in (treated, ~treated):
         fold[group] = rng.permutation(np.arange(group.sum()) % _FOLDS)
     scored = {True: np.empty(len(df)), False: np.empty(len(df))}
-    state = {"type": "uplift", "columns": columns, "categories": categories}
+    state = {"type": "uplift", "columns": columns, "categories": categories, "binary": binary}
     for given, key in ((True, "treated"), (False, "control")):
         group = treated == given
         for k in range(_FOLDS):
@@ -145,24 +242,45 @@ def uplift_train(df, params, ctx):
             model = _fit(x[rows], y[rows], categorical, binary, params["seed"])
             scored[given][fold == k] = model.predict(x[fold == k])
         model = _fit(x[group], y[group], categorical, binary, params["seed"])
-        state[key] = model.model_to_string()
+        state[key] = _trees(model)
     result = _result(df, scored[True], scored[False], params["output_columns"])
     return ModuleOutput(result, state)
+
+
+def _stored(state: dict) -> tuple[list[str], dict, bool, list[list[dict]]]:
+    """The inputs, their categories and the two models of a stored state."""
+    try:
+        columns, categories, binary = state["columns"], state["categories"], state["binary"]
+        if not (
+            isinstance(columns, list)
+            and all(isinstance(c, str) for c in columns)
+            and isinstance(categories, dict)
+            and all(
+                isinstance(values, list)
+                and all(isinstance(v, str) for v in values)
+                and len(set(values)) == len(values)
+                for values in categories.values()
+            )
+            and type(binary) is bool
+        ):
+            raise ValueError
+        models = []
+        for key in ("treated", "control"):
+            if not 0 < len(state[key]) <= _ROUNDS:
+                raise ValueError
+            models.append([_checked(tree, len(columns)) for tree in state[key]])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        raise ModuleError("the model state is damaged") from None
+    return columns, categories, binary, models
 
 
 def uplift_predict(df, params, ctx):
     state = ctx.state
     if not isinstance(state, dict) or state.get("type") != "uplift":
         raise ModuleError("the model is not an uplift model")
-    try:
-        columns, categories = state["columns"], state["categories"]
-        models = [lgb.Booster(model_str=state[key]) for key in ("treated", "control")]
-        if any(model.num_feature() != len(columns) for model in models):
-            raise ValueError
-    except (KeyError, TypeError, ValueError, lgb.basic.LightGBMError):
-        raise ModuleError("the model state is damaged") from None
+    columns, categories, binary, models = _stored(state)
     x = _matrix(df, columns, categories)
-    with_, without = (model.predict(x) for model in models)
+    with_, without = (_predict(x, trees, binary) for trees in models)
     return ModuleOutput(_result(df, with_, without, params["output_columns"]))
 
 
