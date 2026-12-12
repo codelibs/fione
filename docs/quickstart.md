@@ -109,6 +109,11 @@ lies outside the range of the training rows (below their least or above their gr
 names each such column, the share of rows and the training range; the time column of a time split,
 whose later rows lie beyond by design, is not checked.
 
+When the data to predict holds the column to predict too, the prediction is also scored: the
+result page shows each metric on these rows next to the one of the cross-validation (in the API,
+`scores` of the job's result: the rows compared, the rows left out for having no usable value, and
+the metrics). Use rows the model did not learn from; scores on training rows are far too good.
+
 ## 7. Serve the model
 
 The summary's card *Serve it from your own system* offers **Download the serving bundle** and

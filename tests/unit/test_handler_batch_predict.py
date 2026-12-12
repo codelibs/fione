@@ -14,7 +14,7 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from predict_models import classifier, features, regressor
+from predict_models import classifier, features, regressor, training_frame
 
 from fione import db
 from fione.auth import service as auth
@@ -816,3 +816,51 @@ def test_contribution_headers_are_csv_safe(conn, storage, project):
     out = ingest.ingest_batches(storage, conn, project.id, "c", DatasetType.PREDICT, [frame])
     text = b"".join(ingest.export_csv(storage, out)).decode()
     assert next(csv.reader(io.StringIO(text))) == names
+
+
+# --- data that holds the answers ---------------------------------------------------------
+
+
+def labelled(model, rows: int = 40):
+    """Rows to predict that hold the target, and what the model predicts for them."""
+    df = training_frame(rows, 1)
+    return df, batch_predict(model, df.drop(columns=[model.target]))
+
+
+def test_a_labelled_classification_is_scored(conn, run_job, owner, project, record, storage):
+    df, predicted = labelled(classifier())
+    df.loc[0, "判定"] = np.nan
+    df.loc[1, "判定"] = "unheard of"
+    dataset = add_dataset(conn, storage, project, df)
+
+    done = run_job(submit(conn, owner, project, record, dataset))
+    assert done.status is JobStatus.DONE, done.message
+
+    scores = done.result["scores"]
+    assert (scores["rows"], scores["rows_left_out"]) == (38, 2)
+    truth, guessed = df["判定"].iloc[2:], predicted["predict"].iloc[2:]
+    assert scores["metrics"]["accuracy"] == pytest.approx((truth == guessed).mean())
+    assert scores["metrics"]["logloss"] > 0
+
+
+def test_a_labelled_regression_is_scored(conn, run_job, owner, project, storage, settings):
+    record = add_model(conn, storage, settings, project, regressor())
+    df, predicted = labelled(regressor())
+    df.loc[0, "value"] = np.nan
+    dataset = add_dataset(conn, storage, project, df)
+
+    done = run_job(submit(conn, owner, project, record, dataset))
+    assert done.status is JobStatus.DONE, done.message
+
+    scores = done.result["scores"]
+    assert (scores["rows"], scores["rows_left_out"]) == (39, 1)
+    error = df["value"].iloc[1:].to_numpy() - predicted["predict"].iloc[1:].to_numpy()
+    assert scores["metrics"]["rmse"] == pytest.approx(np.sqrt(np.mean(error**2)))
+
+
+def test_data_without_a_usable_answer_gets_no_score(conn, run_job, owner, project, record, storage):
+    df, _ = labelled(classifier())
+    df["判定"] = "unheard of"
+    done = run_job(submit(conn, owner, project, record, add_dataset(conn, storage, project, df)))
+    assert done.status is JobStatus.DONE, done.message
+    assert "scores" not in done.result

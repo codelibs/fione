@@ -22,6 +22,26 @@
     {% if model_id %}<a class="btn btn-ghost" href="/projects/{{ pid }}/models/{{ model_id }}/summary">{{ t('predict.back_summary') }}</a>{% endif %}
   </div>
   {% if assistant_on %}<section class="card card-padded stack-tight assistant-note" id="assistant-note" hx-get="/projects/{{ pid }}/jobs/{{ job.id }}/prediction-comment" hx-trigger="load" hx-target="this" hx-swap="outerHTML"><p class="text-muted text-sm">{{ t('note.loading') }}</p></section>{% endif %}
+  {% if scores %}
+  <section class="stack-tight" id="scores" aria-labelledby="scores-title">
+    <h2 class="section-header__title" id="scores-title">{{ t('result.scores.title') }}</h2>
+    <p class="text-muted">{{ t('result.scores.lead', rows="{:,}".format(scores.rows)) }}{% if scores.rows_left_out %} {{ t('result.scores.left_out', rows="{:,}".format(scores.rows_left_out)) }}{% endif %}</p>
+    <div class="table-wrap" tabindex="0" role="region" aria-labelledby="scores-title">
+      <table class="table">
+        <thead><tr><th scope="col">{{ t('model.col.metric') }}</th><th scope="col" class="num">{{ t('result.scores.here') }}</th><th scope="col" class="num">{{ t('result.scores.cv') }}</th></tr></thead>
+        <tbody>
+          {% for name, here, cv in scores.table %}
+          <tr>
+            <th scope="row">{{ t('metric.' ~ name) if name in known_metrics else name }}</th>
+            <td class="num">{{ here|cellnum }}</td>
+            <td class="num">{{ cv|cellnum if cv is not none else "—" }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% endif %}
   <section class="stack-tight" aria-labelledby="result-preview-title">
     <h2 class="section-header__title" id="result-preview-title">{{ t('result.preview', n=preview.rows|length) }}</h2>
     {{ preview_table(t, preview, t('result.preview', n=preview.rows|length)) }}

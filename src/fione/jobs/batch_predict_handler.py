@@ -29,6 +29,13 @@ class _Cancelled(Exception):
     """Internal: the job was cancelled while the predictions were being written."""
 
 
+def _keeping(chunks: Iterator[pd.DataFrame], columns: list[str], kept: list) -> Iterator:
+    """The chunks, each one's ``columns`` added to ``kept`` on the way."""
+    for chunk in chunks:
+        kept.append(chunk[columns])
+        yield chunk
+
+
 def _watched(ctx: JobContext, chunks: Iterator[pd.DataFrame], total: int) -> Iterator[pd.DataFrame]:
     """The chunks, with a stop check before each and a progress event after each.
 
@@ -95,6 +102,9 @@ def batch_predict(ctx: JobContext) -> None:
         chunks = predict_chunks(
             model, frame, include, chunk_rows=CHUNK_ROWS, contributions=contributions
         )
+        predicted: list[pd.DataFrame] = []  # kept when the data holds the answers
+        if model.target in frame.columns:
+            chunks = _keeping(chunks, batch.prediction_columns(model), predicted)
         # A column that is empty in the first chunk still needs the type its source has.
         source = ingest.read_schema(ctx.storage, dataset)
         kept = included_columns(model, list(frame.columns), include, contributions=contributions)
@@ -125,13 +135,17 @@ def batch_predict(ctx: JobContext) -> None:
         if ctx.should_stop(force=True):  # cancelled while storing: take the dataset back out
             projects.delete_dataset(ctx.conn, ctx.storage, created.id)
             return
-        ctx.set_result(
-            {
-                "dataset_id": created.id,
-                "n_rows": created.n_rows,
-                "elapsed": time.monotonic() - start,
-            }
-        )
+        result = {
+            "dataset_id": created.id,
+            "n_rows": created.n_rows,
+            "elapsed": time.monotonic() - start,
+        }
+        if predicted:
+            answers = pd.concat(predicted, ignore_index=True)
+            scores = batch.labelled_scores(model, frame[model.target], answers)
+            if scores is not None:
+                result["scores"] = scores
+        ctx.set_result(result)
         ctx.emit(Event("finished", data={"dataset_id": created.id, "n_rows": created.n_rows}))
     except BaseException:
         try:

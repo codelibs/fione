@@ -5,7 +5,7 @@ from collections.abc import Iterator, Sequence
 import numpy as np
 import pandas as pd
 
-from fione.engine import explain
+from fione.engine import explain, metrics
 from fione.engine.config import ConfigError
 from fione.engine.model import TrainedModel
 from fione.projects.ingest import THOUSANDS_NUMBER, marked_numbers
@@ -326,6 +326,35 @@ def _contributions(model: TrainedModel, part: pd.DataFrame, slots: np.ndarray) -
     rows = np.arange(len(part))
     values = np.column_stack([c.values[rows, slots], c.bias[rows, slots]])
     return pd.DataFrame(values, columns=contribution_columns(model))
+
+
+def labelled_scores(model: TrainedModel, truth: pd.Series, predicted: pd.DataFrame) -> dict | None:
+    """How good ``predicted`` (the ``prediction_columns`` of ``model``) is against ``truth``, the
+    target column of the rows predicted: ``rows`` compared, ``rows_left_out`` (no value, a label
+    the model does not know, not a number) and ``metrics``. None with no row to compare, and for
+    a model of the time until an event."""
+    if model.config.event_column is not None:
+        return None
+    if model.classes_ is None:
+        y = pd.to_numeric(truth, errors="coerce").to_numpy("float64", na_value=np.nan)
+        pred = predicted["predict"].to_numpy("float64")
+        known = np.isfinite(y)
+        prior = None  # the predictions are final: the cut points of a rating are applied
+    else:
+        values = truth.astype(object).where(truth.notna(), None)
+        y = pd.Index(model.classes_).get_indexer(values)
+        pred = predicted[prediction_columns(model)[1:]].to_numpy("float64")
+        known = y >= 0
+        prior = model.class_prior
+    rows = int(known.sum())
+    if not rows:
+        return None
+    found = metrics.summary(model.task, y[known], pred[known], prior, model.config.quantile)
+    return {
+        "rows": rows,
+        "rows_left_out": len(known) - rows,
+        "metrics": {name: float(v) for name, v in found.items() if np.isfinite(v)},
+    }
 
 
 def batch_predict(
