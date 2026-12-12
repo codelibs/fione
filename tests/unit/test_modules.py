@@ -1197,11 +1197,23 @@ def test_a_stored_forest_beyond_the_limits_of_a_fit_is_refused():
         tree = {"feature": [0] * n, "threshold": [9.0] * n, "size": [1] * n}
         return tree | {"left": down, "right": down}
 
-    refused(trees=[chain(40)])  # deeper than any fit
+    def path(n):  # a chain whose other children are leaves, each with one parent
+        nodes = 2 * n + 1
+        left, right = [-1] * nodes, [-1] * nodes
+        for i in range(n):
+            left[2 * i], right[2 * i] = 2 * i + 2, 2 * i + 1
+        tree = {"feature": [0] * nodes, "threshold": [9.0] * nodes, "size": [1] * nodes}
+        return tree | {"left": left, "right": right}
+
+    refused(trees=[path(40)])  # deeper than any fit
     refused(trees=state["trees"] * 501)
     refused(trees=[chain(3) | {"left": [[-1]] * 3}])  # would broadcast
     refused(trees=[chain(3) | {"threshold": [10**400] * 3}])
     refused(sample_size=10**400)
+    shared = chain(3)  # both children of a node are the same node
+    refused(trees=[shared])
+    refused(means=[[[0.0]]] * 3)
+    refused(means=5.0)
 
 
 @pytest.mark.parametrize("method", ["svd", "nmf"])

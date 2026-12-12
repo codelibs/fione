@@ -135,7 +135,10 @@ def _state_arrays(state: dict | None, kind: str, label: str, *keys: str) -> tupl
             and all(a.shape[-1] == len(columns) for a in arrays)
         ):
             raise ValueError
-    except (KeyError, TypeError, ValueError):
+        # one number per column: means of more dimensions would broadcast to a huge matrix
+        if any(a.ndim != 1 for key, a in zip(keys, arrays, strict=True) if key == "means"):
+            raise ValueError
+    except (KeyError, TypeError, ValueError, IndexError, OverflowError):
         raise ModuleError("the model state is damaged") from None
     return columns, *arrays
 
@@ -445,6 +448,8 @@ def _tree(tree: dict, width: int) -> tuple[np.ndarray, ...]:
         and ((left > nodes) & (left < len(nodes)))[inner].all()
         and ((right > nodes) & (right < len(nodes)))[inner].all()
         and ((feature >= 0) & (feature < width))[inner].all()
+        # one parent each: shared children would be walked once per path to them
+        and np.bincount(np.concatenate([left[inner], right[inner]]), minlength=1).max() <= 1
     ):
         raise ValueError
     return feature, threshold.astype(float), left, right, size
