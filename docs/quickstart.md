@@ -611,6 +611,7 @@ mean, a calculated column), use **Fill missing numbers (train)** (`impute_train`
 linear regression, repeated for up to `max_iterations` rounds), so a gap in a related column gets
 a value that fits the row; `mean` and `median` fill with the column's statistic. A filled value
 stays within the range seen in training, and the other columns and values are kept as they are.
+A filled column of whole numbers can hold fractions.
 **Fill missing numbers (apply)** fills other rows with the same rule, so the data a model will
 predict is filled as its training data was.
 
