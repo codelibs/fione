@@ -28,13 +28,14 @@ What this release does not do, or does with a catch. Japanese summary at the end
   `docker exec`) to anyone who can use Docker on the host.
 - **API tokens you create never expire**, and Fione does not record when one was last used.
   Revoke tokens you no longer need on the Account page.
-- **Fione Serving has no authentication** and no rate or concurrency limit for predictions
+- **Fione Serving asks for no key unless you set `FIONE_SERVING_API_KEY`** (one shared key, no
+  per-caller keys or expiry). It has no rate or concurrency limit for predictions
   (only the request size limits). Requests for contributions are capped (2 at once by default,
   then 503), but each one holds the model while it runs, so plain predictions wait for it, and
   can take about 100 MiB of memory at the largest request body. The
   command the UI shows, `docker run --rm -p 8081:8080 …`, publishes it on every network
   interface of the host; use `-p 127.0.0.1:8081:8080` to keep it on that machine, and a reverse
-  proxy with authentication to serve others.
+  proxy with TLS to serve others, since the server speaks plain HTTP.
 - **Imported models** that were not made by this installation load only if an administrator
   ticks the trust option on import; the model is then marked "Imported, unverified". Loading
   a model file runs code, so trust only files you know.
@@ -401,7 +402,7 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - 学習は、同じチェックで疑われた列を、探索の前の通知で挙げます（最大 5 列、理由つき）。学習は止めません。チェックは、モデルが読む列の最大 10,000 行を、時間の 5%（最大 3 秒）以内で調べます。数千列の表では、後ろの列を警告なしに調べないことがあります。ここで挙げた列は、ほぼ満点のスコアの通知では重ねて挙げません。
 - 負荷の高いマシンでは、同じ時間予算で学習できるブースティングの回数が減ります。いちばん影響を受けるのは CatBoost です。
 - API トークンに有効期限はなく、最後に使われた日時も記録しません。不要なトークンは無効にしてください。
-- Fione Serving には認証も、予測のリクエスト数・同時実行数の制限もありません。寄与度を求めるリクエストだけは同時に 2 件まで（それ以上は 503）ですが、計算中はモデルを占有するので、通常の予測はその間待たされます。最大のリクエストでは約 100 MiB のメモリを使います。画面に出る `-p 8081:8080` はすべてのネットワークインターフェースで公開するので、このマシンだけで使うなら `-p 127.0.0.1:8081:8080` にしてください。
+- Fione Serving は `FIONE_SERVING_API_KEY` を設定しない限りキーを求めません(キーは共有の1つだけで、呼び出し元ごとのキーや期限はありません)。予測のリクエスト数・同時実行数の制限はありません。寄与度を求めるリクエストだけは同時に 2 件まで（それ以上は 503）ですが、計算中はモデルを占有するので、通常の予測はその間待たされます。最大のリクエストでは約 100 MiB のメモリを使います。画面に出る `-p 8081:8080` はすべてのネットワークインターフェースで公開するので、このマシンだけで使うなら `-p 127.0.0.1:8081:8080` にしてください。サーバーは平文の HTTP なので、他のマシンに提供するときは TLS のリバースプロキシを前に置いてください。
 - 学習・バッチ予測・Python モジュールはデータセット全体をメモリに読み込みます。16 コアの Mac で、150 MB の CSV（20 万行 × 42 列）で最大約 1.9 GB、750 MB の CSV（100 万行 × 42 列）で約 2.5 GB でした（うち約 1.5〜1.7 GB はデータの大きさによらない分）。メモリは 4 GB 以上を目安にしてください。Linear と DeepLearning は文字列列を最大 15 列に展開したコピー（分割ごとにさらにコピー）を使うため、そのコピーが 1 億セルを超えるときは、通知を出してこの 2 種類を実行から外します。
 - CV のスコアはやや楽観的です（早期終了とアンサンブルの重みが同じ fold の予測で決まるため）。正直な数値は、学習に使わないテストデータで確かめてください。
 - Linux では XGBoost が NVIDIA の NCCL ライブラリ（`nvidia-nccl-cu13`、イメージ内で約 350 MB）を取り込みます。パッケージのメタデータはライセンスを `LicenseRef-NVIDIA-Proprietary` としており、ホイール内のライセンス文は BSD-3-Clause 型です。イメージを再配布する前に確認してください（CPU 専用の `xgboost-cpu` は macOS 用のホイールがないため使っていません）。

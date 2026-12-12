@@ -29,6 +29,9 @@ _MEMBERS = ((MANIFEST_FILE, zipfile.ZIP_DEFLATED), (MODEL_FILE, zipfile.ZIP_STOR
 BUNDLE_FILES = tuple(f"model/{name}" for name, _ in _MEMBERS)
 CONTAINER_PORT = 8080
 HOST_PORT = 8081
+# Passed to the container from the shell that runs the command, so the command holds no key:
+# with the variable unset, serving asks for none.
+API_KEY_ENV = "FIONE_SERVING_API_KEY"
 
 
 class BundleError(ValueError):
@@ -69,6 +72,7 @@ def example_curl(columns: Sequence[str]) -> str:
     )
     return (
         f"curl -s -X POST localhost:{HOST_PORT}/invocations"
+        f' -H "Authorization: Bearer ${API_KEY_ENV}"'
         f" -H 'Content-Type: application/json' -d {shlex.quote(body)}"
     )
 
@@ -120,7 +124,8 @@ def make_serving_bundle(
     return Bundle(
         filename=_filename(record),
         run_command=(
-            f'docker run --rm -p {HOST_PORT}:{CONTAINER_PORT} -v "$PWD/model:/model:ro" {image}'
+            f"docker run --rm -p {HOST_PORT}:{CONTAINER_PORT} -e {API_KEY_ENV}"
+            f' -v "$PWD/model:/model:ro" {image}'
         ),
         example_curl=example_curl(manifest.columns),
         open=stream,

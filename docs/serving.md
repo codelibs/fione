@@ -33,7 +33,7 @@ On the model's **Prediction summary** page, the *Serve it from your own system* 
 tagged `dev` it reads:
 
 ```sh
-docker run --rm -p 8081:8080 -v "$PWD/model:/model:ro" ghcr.io/codelibs/fione-serving:dev
+docker run --rm -p 8081:8080 -e FIONE_SERVING_API_KEY -v "$PWD/model:/model:ro" ghcr.io/codelibs/fione-serving:dev
 ```
 
 Run it where you unpacked the bundle: the zip holds a `model/` directory with
@@ -41,15 +41,14 @@ Run it where you unpacked the bundle: the zip holds a `model/` directory with
 
 ```sh
 unzip fione-serving-*.zip
-docker run --rm -p 8081:8080 -v "$PWD/model:/model:ro" ghcr.io/codelibs/fione-serving:dev
+docker run --rm -p 8081:8080 -e FIONE_SERVING_API_KEY -v "$PWD/model:/model:ro" ghcr.io/codelibs/fione-serving:dev
 ```
 
 The API listens on port 8080 in the container (`-p 8081:8080` publishes it on 8081, on every
-network interface of the host). **The API has no authentication** and no rate or concurrency
-limit for predictions beyond the request size limits below (only requests for
-[contributions](#contributions) are limited in number at once): to keep it on this machine,
-publish it as `-p 127.0.0.1:8081:8080`, and put a reverse proxy with authentication in front of
-it to serve others. The process runs as a non-root user and only reads `/model`. If the model
+network interface of the host). **Without an [API key](#api-key) anyone who can reach the
+port can predict.** There is no rate or concurrency limit for predictions beyond the request
+size limits below (only requests for [contributions](#contributions) are limited in number at
+once). To keep the API on this machine, publish it as `-p 127.0.0.1:8081:8080`. The process runs as a non-root user and only reads `/model`. If the model
 cannot be served, the container prints one line and exits with status 1, for example:
 
 ```text
@@ -58,6 +57,24 @@ ERROR: the model in /model was made for image tag 'dev', but this image is tag '
 
 The same bundle and command are available from the API: `GET /api/v1/models/{id}/serving`
 (the zip) and `GET /api/v1/models/{id}/serving/info` (the command and an example `curl`).
+
+## API key
+
+Set `FIONE_SERVING_API_KEY` to require a key. Use a long random value, printable ASCII:
+
+```sh
+export FIONE_SERVING_API_KEY="$(openssl rand -hex 32)"
+docker run --rm -p 8081:8080 -e FIONE_SERVING_API_KEY -v "$PWD/model:/model:ro" ghcr.io/codelibs/fione-serving:dev
+```
+
+`-e FIONE_SERVING_API_KEY` passes the variable of your shell to the container; if it is not
+set, the API asks for no key. With Compose, set it in the shell or in `docker/.env`.
+
+`POST /invocations` and `GET /model` then answer only requests with the header
+`Authorization: Bearer <key>`; others get status 401. `GET /ping` and `GET /` need no key, so
+health checks keep working. The key is one shared secret: change it by restarting the
+container with another. The server speaks plain HTTP, so to serve other machines put a
+reverse proxy with TLS in front of it.
 
 ## API
 
@@ -69,7 +86,8 @@ Predicts each instance. The request is `{"instances": [...]}`, one object per ro
 for every input column; extra keys are ignored.
 
 ```sh
-curl -s -X POST localhost:8081/invocations -H 'Content-Type: application/json' -d '{"instances":[
+curl -s -X POST localhost:8081/invocations -H "Authorization: Bearer $FIONE_SERVING_API_KEY" \
+  -H 'Content-Type: application/json' -d '{"instances":[
   {"sepal length (cm)":5.1,"sepal width (cm)":3.5,"petal length (cm)":1.4,"petal width (cm)":0.2},
   {"sepal length (cm)":6.3,"sepal width (cm)":3.3,"petal length (cm)":6.0}]}'
 ```
@@ -99,7 +117,8 @@ Add `"contributions": true` to the request to get, for each predicted row, how m
 column moved the prediction away from the model's average prediction (`bias`):
 
 ```sh
-curl -s -X POST localhost:8081/invocations -H 'Content-Type: application/json' -d '{"instances":[
+curl -s -X POST localhost:8081/invocations -H "Authorization: Bearer $FIONE_SERVING_API_KEY" \
+  -H 'Content-Type: application/json' -d '{"instances":[
   {"sepal length (cm)":5.1,"sepal width (cm)":3.5,"petal length (cm)":1.4,"petal width (cm)":0.2},
   {"sepal length (cm)":6.3,"sepal width (cm)":3.3,"petal length (cm)":6.0}],
   "contributions":true}'
@@ -195,6 +214,7 @@ file"; the model is then shown as of unverified origin.
 | Variable | Default | What it does |
 |---|---|---|
 | `FIONE_MODEL_DIR` | `/model` | The model directory. |
+| `FIONE_SERVING_API_KEY` | unset | The [API key](#api-key) requests must send; unset or empty, none. |
 | `FIONE_IMAGE_TAG` | the image's tag | Must equal the model's tag (set at build time). |
 | `FIONE_SERVING_MAX_BODY` | `10485760` | The largest request body in bytes. |
 | `FIONE_SERVING_MAX_INSTANCES` | `10000` | The most instances per request. |
