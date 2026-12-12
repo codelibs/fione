@@ -41,7 +41,12 @@ from fione.jobs import store
 from fione.jobs.store import JobStatus
 from fione.models import aliases, service
 from fione.models.bundle import BUNDLE_FILES, Bundle, BundleError, make_serving_bundle
-from fione.models.mlflow_export import NotExportable, check_exportable, export_mlflow
+from fione.models.mlflow_export import (
+    NotExportable,
+    check_exportable,
+    export_mlflow,
+    folder_name,
+)
 from fione.models.service import ModelRecord
 from fione.models.transfer import MAX_ARCHIVE_BYTES, export_model, import_model
 from fione.projects.service import require_project
@@ -182,7 +187,7 @@ def mlflow_response(request: Request, record: ModelRecord):
     chunks = export_mlflow(
         request.app.state.storage, record, tmp_dir=tmp_dir(request.app.state.settings)
     )
-    return attachment(chunks, ZIP, content_disposition(record.name, "-mlflow.zip", "model"))
+    return attachment(chunks, ZIP, content_disposition(folder_name(record), ".zip", "model"))
 
 
 def _bundle(conn, user: User, model_id: int, request: Request) -> Bundle:

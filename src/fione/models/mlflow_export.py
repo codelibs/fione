@@ -38,6 +38,7 @@ LIBRARIES = (
 )
 # What of the package loading and predicting import.
 CODE = ("__init__.py", "version.py", "pyfunc.py", "data", "engine", "predict")
+MLFLOW = "mlflow>=3,<4"  # what serves the directory
 MAX_SLUG = 80
 CHUNK = 1 << 20
 
@@ -57,7 +58,7 @@ def check_exportable(record: ModelRecord) -> None:
 
 
 def folder_name(record: ModelRecord) -> str:
-    """The zip's one top directory."""
+    """The zip's one top directory, and its name without ``.zip``."""
     slug = re.sub(r"[^A-Za-z0-9]+", "-", record.name)[:MAX_SLUG].strip("-")
     return f"{slug or 'model'}-{record.id}"
 
@@ -65,7 +66,7 @@ def folder_name(record: ModelRecord) -> str:
 def _texts() -> dict[str, str]:
     """The files that describe the directory, by path. JSON is valid YAML."""
     python = platform.python_version()
-    requirements = [f"{name}=={version(name)}" for name in LIBRARIES] + ["mlflow"]
+    requirements = [f"{name}=={version(name)}" for name in LIBRARIES] + [MLFLOW]
     mlmodel = {
         "flavors": {
             "python_function": {

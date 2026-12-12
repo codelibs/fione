@@ -16,7 +16,6 @@ import pytest
 from fione import db
 from fione.auth import service as auth
 from fione.auth.roles import Role
-from fione.data import numbers
 from fione.data.profile import profile_dataset
 from fione.projects import ingest, service
 from fione.projects.ingest import IngestError
@@ -931,7 +930,7 @@ def test_a_rewritten_wide_table_keeps_its_row_groups_small(conn, storage, projec
     ],
 )
 def test_levels_with_blanks_around_numbers_are_the_ones_an_upload_reads_as_numbers(levels, shown):
-    found = numbers.marked_numbers(pd.Series(levels, dtype=object))
+    found = ingest.marked_numbers(pd.Series(levels, dtype=object))
     assert found.tolist() == shown
 
 

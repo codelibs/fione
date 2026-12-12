@@ -94,8 +94,8 @@ def test_the_directory_names_its_loader_and_holds_no_server_paths(world, tmp_pat
     for env in flavor["env"].values():
         assert (top / env).is_file()
     requirements = (top / "requirements.txt").read_text().splitlines()
-    assert "mlflow" in requirements
-    assert all(re.fullmatch(r"[a-z0-9-]+==[\w.+]+|mlflow", line) for line in requirements)
+    assert "mlflow>=3,<4" in requirements
+    assert all(re.fullmatch(r"[a-z0-9-]+==[\w.+]+|mlflow>=3,<4", line) for line in requirements)
     assert "Apache License" in (top / "code" / "LICENSE").read_text()
     assert not list(top.rglob("*.pyc"))
 
@@ -119,7 +119,7 @@ def test_the_model_loads_and_predicts_from_the_directory_alone(world, tmp_path):
     assert not loaded & {"fione.config", "fione.db", "fione.storage", "boto3", "fastapi"}
     named = {
         line.split("==")[0] for line in (top / "requirements.txt").read_text().splitlines()
-    } - {"mlflow"}
+    } - {"mlflow>=3,<4"}
     assert not {d for d in used(loaded) if d not in closure(named)}
 
 
@@ -179,12 +179,17 @@ def test_the_model_page_offers_the_download(world):
     base = f"/projects/{world['p']}/models/{world['record'].id}"
     assert f'href="{base}/export/mlflow"' in client.get(base).text
     r = client.get(base + "/export/mlflow")
-    assert r.status_code == 200 and "mlflow" in r.headers["content-disposition"]
+    assert r.status_code == 200, r.text
+    # the zip is named after the folder it holds, the name the guide's commands use
+    top = zipfile.ZipFile(io.BytesIO(r.content)).namelist()[0].split("/")[0]
+    assert f'filename="{top}.zip"' in r.headers["content-disposition"]
     with closing(connect(client)) as conn:
         assert models.get_model(conn, world["record"].id)  # downloading changes nothing
 
 
-def test_an_install_without_package_metadata_can_export(world, tmp_path, monkeypatch):
+def test_the_licence_ships_without_package_metadata_and_is_the_repositorys(
+    world, tmp_path, monkeypatch
+):
     """The server's image runs from the source tree: fione is not an installed distribution."""
     found = Distribution.from_name.__func__
 

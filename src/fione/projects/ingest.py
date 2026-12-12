@@ -20,13 +20,11 @@ import pyarrow.compute as pc
 import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
 
-from fione.data.numbers import (
-    FLOAT_MARK,
-    MAX_EXACT_FLOAT_INT,
-    NULL_TEXTS,
-    PLAIN_NUMBER,
-    THOUSANDS_NUMBER,
-)
+from fione.data.numbers import FLOAT_MARK as _FLOAT_MARK
+from fione.data.numbers import MAX_EXACT_FLOAT_INT as _MAX_EXACT_FLOAT_INT
+from fione.data.numbers import NULL_TEXTS as _NULL_TEXTS
+from fione.data.numbers import PLAIN_NUMBER as _PLAIN_NUMBER
+from fione.data.numbers import THOUSANDS_NUMBER, marked_numbers  # noqa: F401
 from fione.projects import service
 from fione.projects.service import Dataset, DatasetType
 from fione.schema import clean_text
@@ -264,7 +262,7 @@ def _ints_fit_float64(text: pa.Array) -> bool:
         return False
     if bounds["min"] is None:
         return True
-    return -MAX_EXACT_FLOAT_INT <= bounds["min"] and bounds["max"] <= MAX_EXACT_FLOAT_INT
+    return -_MAX_EXACT_FLOAT_INT <= bounds["min"] and bounds["max"] <= _MAX_EXACT_FLOAT_INT
 
 
 def _widen_columns(
@@ -324,13 +322,13 @@ def _trimmed(values: pa.Array) -> tuple[pa.Array, pa.Array]:
     """``values`` (text, no nulls) without surrounding blanks, and which of them are then empty
     or a marker the reader reads as missing (``NA``, ``null``...)."""
     trimmed = pc.utf8_trim_whitespace(values)
-    return trimmed, pc.is_in(trimmed, value_set=NULL_TEXTS)
+    return trimmed, pc.is_in(trimmed, value_set=_NULL_TEXTS)
 
 
 def _is_number(numbers: pa.Array, thousands: bool) -> bool:
-    """Whether every one of ``numbers`` (trimmed text) is a number: ``PLAIN_NUMBER``, or with
+    """Whether every one of ``numbers`` (trimmed text) is a number: ``_PLAIN_NUMBER``, or with
     ``thousands`` also ``THOUSANDS_NUMBER``."""
-    found = pc.match_substring_regex(numbers, PLAIN_NUMBER)
+    found = pc.match_substring_regex(numbers, _PLAIN_NUMBER)
     if thousands:
         found = pc.or_(found, pc.match_substring_regex(numbers, THOUSANDS_NUMBER))
     return pc.all(found).as_py()
@@ -339,7 +337,7 @@ def _is_number(numbers: pa.Array, thousands: bool) -> bool:
 def _integers(numbers: pa.Array) -> pa.Array:
     """The whole numbers among ``numbers`` (trimmed text), as text without a plus sign or
     thousands separators."""
-    whole = pc.filter(numbers, pc.invert(pc.match_substring_regex(numbers, FLOAT_MARK)))
+    whole = pc.filter(numbers, pc.invert(pc.match_substring_regex(numbers, _FLOAT_MARK)))
     return pc.replace_substring_regex(pc.replace_substring(whole, ",", ""), r"^\+", "")
 
 
@@ -363,14 +361,14 @@ def _scan_number_column(file: pq.ParquetFile, name: str, thousands: bool) -> pa.
                 return None
             number = True
             marked = marked or thousands and pc.any(pc.match_substring(numbers, ",")).as_py()
-            fraction = fraction or pc.any(pc.match_substring_regex(numbers, FLOAT_MARK)).as_py()
+            fraction = fraction or pc.any(pc.match_substring_regex(numbers, _FLOAT_MARK)).as_py()
             whole = _integers(numbers)
             try:
                 bounds = pc.min_max(whole.cast(pa.int64())).as_py()
             except pa.ArrowInvalid:  # more digits than an int64 holds
                 return None
             if bounds["min"] is not None and not (
-                -MAX_EXACT_FLOAT_INT <= bounds["min"] and bounds["max"] <= MAX_EXACT_FLOAT_INT
+                -_MAX_EXACT_FLOAT_INT <= bounds["min"] and bounds["max"] <= _MAX_EXACT_FLOAT_INT
             ):
                 wide = True
     if not (marked and number) or (fraction and wide):
