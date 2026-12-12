@@ -181,6 +181,15 @@ def test_the_scores_are_weighted():
     assert model.metrics["rmse"] < 0.1
 
 
+def test_every_repeat_validates_the_same_weighted_rows():
+    y = np.arange(100) % 2
+    folds = search.repeat_folds(y, "classification", 5, repeats=3)
+    weighted = search.weighted_folds(folds, np.where(np.arange(100) % 3 == 0, 1.5, 0.75))
+    runs = [np.sort(np.concatenate([v for _, v in weighted[r : r + 5]])) for r in (0, 5, 10)]
+    assert np.array_equal(runs[0], runs[1]) and np.array_equal(runs[0], runs[2])
+    assert len(runs[0]) == 100
+
+
 def test_weighted_folds_take_rows_of_equal_weight_once():
     folds = [(np.array([0, 1]), np.array([2, 3, 4]))]
     assert search.weighted_folds(folds, np.full(5, 3.0))[0][1].tolist() == [2, 3, 4]

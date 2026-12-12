@@ -416,6 +416,16 @@ class TrainConfig:
                 raise ConfigError(f"{name} must be a list of {list(ALGORITHMS)}, got {value!r}")
         if self.algorithms and self.exclude_algorithms:
             raise ConfigError("use algorithms or exclude_algorithms, not both")
+        searched = set(self.algorithms or ALGORITHMS) - set(self.exclude_algorithms)
+        if not self.embedding_backend:
+            searched.discard("TextEmbedding")
+        if self.monotone_constraints:
+            searched &= {"LightGBM", "XGBoost", "CatBoost"}
+        if not searched:
+            raise ConfigError(
+                "no algorithm is left to search: algorithms, exclude_algorithms and "
+                "monotone_constraints leave none"
+            )
         weight = self.weight_column
         if weight is not None:
             if not isinstance(weight, str) or not weight:

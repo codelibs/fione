@@ -1209,7 +1209,7 @@ class AutoML:
             level = quantile if metric == "pinball" else 0.5
             constant = np.full(len(rows), np.nan)
             for train, valid in folds:
-                constant[np.searchsorted(rows, valid)] = np.quantile(y[train], level)
+                constant[np.flatnonzero(np.isin(rows, valid))] = np.quantile(y[train], level)
             truth = y[rows]
             seen = np.isfinite(constant)
             if seen.sum() < BASELINE_MIN_ROWS:
@@ -2016,7 +2016,7 @@ class AutoML:
         final = {member.key: member.weight for member in members}
         blended = original(_blend(oof, final))
         # the folds' rows, counted among the validated rows only
-        at = [(None, np.searchsorted(rows, valid)) for _, valid in first_run]
+        at = [(None, np.flatnonzero(np.isin(rows, valid))) for _, valid in first_run]
         factor = None
         if (
             original is np.expm1
