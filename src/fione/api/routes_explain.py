@@ -266,7 +266,7 @@ def input_search(
             dataset = projects.get_dataset(conn, body.dataset_id)  # DatasetNotFound -> 404
             if dataset.project_id != record.project_id:
                 raise not_found("dataset not found")
-        with live.use(record) as model:
+        with live.search(record) as model:
             base = None
             if dataset is not None:
                 base = read_base_row(request.app.state.storage, dataset, body.row, model)
