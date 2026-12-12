@@ -8,6 +8,7 @@ import logging
 
 from fastapi import APIRouter, Depends, Request, Response
 
+from fione import history
 from fione.api.deps import AuthDep, Conn, browser_safe_json, client_ip, token_scopes
 from fione.api.errors import ApiError, service_errors
 from fione.api.schemas import FirstAdminIn, LoginIn, PasswordChangeIn, user_out
@@ -42,6 +43,7 @@ def start_session(request: Request, response: Response, conn, user: User) -> dic
     found = auth_service.user_for_session(conn, user.id)
     if found is None:
         raise ApiError(401, "unauthorized", "the user no longer exists")
+    history.note_user(request, found[0])
     settings = request.app.state.settings
     value, session = request.app.state.signer.issue(user.id, found[1])
     response.set_cookie(

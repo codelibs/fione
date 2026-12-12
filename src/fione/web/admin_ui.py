@@ -16,7 +16,7 @@ import time
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 
-from fione import i18n
+from fione import history, i18n
 from fione.api.deps import Auth, Conn
 from fione.api.routes_system import system_status
 from fione.api.schemas import MAX_PASSWORD_LENGTH
@@ -43,6 +43,7 @@ router = APIRouter(include_in_schema=False)
 log = logging.getLogger(__name__)
 
 USERS_PER_PAGE = 50
+HISTORY_PER_PAGE = 50
 MAX_USERNAME = 64  # as the API's username
 DONE = ("created", "role", "password", "deleted")
 POLL_SECS = 10
@@ -204,6 +205,33 @@ def delete_user(request: Request, conn: Conn, uid: str, form: SmallForm) -> Resp
     except UserConflict as e:
         return _refused(request, conn, auth, form, user, f"users.refused.{e.code}", n=e.count)
     return _back(form, "deleted")
+
+
+# --- operation history --------------------------------------------------------------------
+
+
+@router.get("/admin/history")
+def operation_history(request: Request, conn: Conn) -> Response:
+    auth = _admin(request, conn)
+    consent = to_consent(request, auth)
+    if consent:
+        return consent
+    total, _ = history.page(conn, limit=0, offset=0)
+    pages = max(1, math.ceil(total / HISTORY_PER_PAGE))
+    number = _page_number(request.query_params.get("page"), pages)
+    offset = (number - 1) * HISTORY_PER_PAGE
+    return render(
+        request,
+        "admin_history.html",
+        auth,
+        nav="history",
+        rows=history.page(conn, limit=HISTORY_PER_PAGE, offset=offset)[1],
+        total=total,
+        days=request.app.state.settings.history_retention_days,
+        page_number=number,
+        pages=pages,
+        here="/admin/history",
+    )
 
 
 # --- system status ------------------------------------------------------------------------

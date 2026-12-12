@@ -16,6 +16,7 @@ from fastapi.responses import PlainTextResponse
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
+from fione import history
 from fione.api.deps import Conn
 from fione.api.downloads import attachment, content_disposition
 from fione.api.errors import ApiError, not_found
@@ -53,6 +54,7 @@ def _access(request: Request, conn, token: str):
     user = auth_service.get_user(conn, run.user_id)
     if user is None or not can_access_project(conn, user, run.project_id, "write"):
         raise not_found("run not found")
+    history.note_user(request, user, run.project_id)
     return run, user
 
 
@@ -206,6 +208,7 @@ def _advance(request: Request, conn, run, user) -> tuple[int, str]:
                 ctx = _context(request, conn, run, user)
                 job = call_tool("start_batch_predict", args, ctx, actions=True)
                 run_tokens.predicting(conn, run.id, job["job_id"])
+                history.note_change(request)  # a poll that queues is a change
             except BaseException as e:
                 run_tokens.release_predict(conn, run.id)
                 if isinstance(e, ToolError):

@@ -46,9 +46,15 @@ def token(client, user_id, scopes=ALL_SCOPES, *, expires_at=None, name="t") -> d
 
 
 def rows_of(client) -> dict:
+    """Rows per table. A refused request still leaves its line in the operation history."""
+    skip = {"operation_history", "sqlite_sequence"}
     with closing(connect(client)) as conn:
         tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")]
-        return {t: conn.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] for t in tables}
+        return {
+            t: conn.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0]
+            for t in tables
+            if t not in skip
+        }
 
 
 def mutating_routes(app) -> set[tuple[str, str]]:

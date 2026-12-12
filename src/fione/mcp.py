@@ -20,12 +20,13 @@ from fastapi import Request
 from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 
-from fione import db
+from fione import db, history
 from fione.api import routes_jobs
 from fione.auth import service as auth_service
 from fione.auth.roles import ALL_SCOPES, Scope
 from fione.switches import mcp_switches
 from fione.tools import ToolContext, ToolError, call_tool, list_actions, list_tools
+from fione.tools.registry import history_args
 from fione.version import __version__
 
 log = logging.getLogger(__name__)
@@ -166,6 +167,7 @@ def _handle(request: Request, body: bytes) -> Response:
             return Response(status_code=401, headers={"WWW-Authenticate": "Bearer"})
         user, record = found
         request.state.mcp_scopes = record.scopes
+        history.note_user(request, user)
         version = request.headers.get("mcp-protocol-version")
         if version is not None and version not in SUPPORTED_VERSIONS:
             return Response(status_code=400)
@@ -304,4 +306,8 @@ def _call(request: Request, conn, user, rpc_id, params: dict) -> Response:
             "structuredContent": result,
             "isError": False,
         }
+    project_id = arguments.get("project_id")
+    history.note_call(
+        request, name, project_id, history_args(name, arguments), failed=outcome["isError"]
+    )
     return _json({"jsonrpc": "2.0", "id": rpc_id, "result": outcome})

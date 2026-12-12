@@ -579,6 +579,12 @@ ROWS = [
         e(401, 200, 200, 200, 200, 200, 200),
     ),
     Row(
+        "GET",
+        "/api/v1/system/history",
+        "/api/v1/system/history",
+        e(401, 403, 403, 403, 200, 403, 403),
+    ),
+    Row(
         "PUT",
         "/api/v1/uploads/{token}",
         "/api/v1/uploads/not-a-token",

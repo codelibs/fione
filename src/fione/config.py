@@ -79,6 +79,8 @@ class Settings(BaseSettings):
     # Fione's origin as browsers reach it (behind a TLS proxy Fione cannot know its scheme):
     # the MCP endpoint accepts browser requests from it.
     public_url: str | None = None
+    # The operation history (who changed what, MCP tool calls) is kept this long.
+    history_retention_days: int = Field(365, ge=1)
     # LLM assistant: off (none), Ollama, or Claude through the Anthropic API (which needs
     # llm_api_key). An empty llm_base_url or llm_model is the provider's default.
     llm_provider: Literal["none", "ollama", "claude"] = "none"

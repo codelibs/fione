@@ -18,7 +18,7 @@ from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from fione import db
+from fione import db, history
 from fione.api import (
     routes_auth,
     routes_datasets,
@@ -210,6 +210,12 @@ def create_app(settings: Settings | None = None, *, start_runner: bool | None = 
     install_error_handlers(app)
     # the access log names the request path, and on an upload URL the path is the credential
     logging.getLogger("uvicorn.access").addFilter(UPLOAD_TOKEN_REDACTOR)
+    app.add_middleware(
+        history.Recorder,
+        db_path=db_path,
+        retention_days=settings.history_retention_days,
+        api_prefix=API_PREFIX,
+    )
     app.add_middleware(BodyLimit, upload_limit=settings.max_upload_bytes + UPLOAD_SLACK_BYTES)
     # Outermost, so the UI's security headers are on every non-API response, 413s included.
     app.add_middleware(UIHeaders)
