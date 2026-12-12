@@ -874,15 +874,22 @@ def _check_parquet_size(source: pq.ParquetFile, max_bytes: int) -> tuple[int, li
         else _PHYSICAL_BYTES.get(columns.column(i).physical_type, 4)
         for i in range(len(columns))
     ]
+    # the names of the fields of a struct are written again for every value of its JSON text
+    names = [len(path) - len(path.split(".", 1)[0]) for path in (c.path for c in columns)]
+    repeated = [columns.column(i).max_repetition_level > 0 for i in range(len(columns))]
     total, batch_rows, delta = 0, _PARQUET_BATCH_ROWS, set()
     for group in map(meta.row_group, range(meta.num_row_groups)):
         for i, width in enumerate(widths):
             chunk = group.column(i)
-            total += max(chunk.total_uncompressed_size, chunk.num_values * width)
+            size = chunk.total_uncompressed_size
+            total += max(size, chunk.num_values * width) + chunk.num_values * names[i]
             if any(encoding.startswith("DELTA_") for encoding in chunk.encodings):
                 delta.add(i)  # Arrow does not read these as dictionaries
             if "DELTA_BYTE_ARRAY" in chunk.encodings:
-                batch_rows = _DELTA_BATCH_ROWS
+                # one value can be as long as the whole chunk, so this many at once are read
+                batch_rows = min(batch_rows, _DELTA_BATCH_ROWS, max(1, max_bytes // max(size, 1)))
+                if repeated[i]:  # the rows do not bound the values of a list
+                    total += chunk.num_values * size
     if total > max_bytes:
         raise _TooLarge
     texts = [
@@ -908,10 +915,17 @@ def _write_plain(
     pending: list[pa.RecordBatch] = []
     pending_rows, group_rows = 0, _group_rows(len(names))
     with pq.ParquetWriter(out, schema) as writer:
-        for batch in source.iter_batches(batch_rows, use_threads=False):
+        # one row group at a time: Arrow cannot join nested texts read as dictionaries across two
+        batches = itertools.chain.from_iterable(
+            source.iter_batches(batch_rows, row_groups=[group], use_threads=False)
+            for group in range(source.metadata.num_row_groups)
+        )
+        for batch in batches:
             # checked before the dictionaries are decoded and the lists become text
-            # (a dropped column costs what reading it took)
-            decoded += sum(batch.column(i).nbytes for i in dropped)
+            # A dropped column is never decoded: one read as a dictionary costs no more than the
+            # file's account of it, which is checked already (and every batch holds all of it).
+            read = (batch.column(i) for i in dropped)
+            decoded += sum(c.nbytes for c in read if not pa.types.is_dictionary(c.type))
             if decoded + sum(_decoded_bytes(batch.column(i)) for i, _ in fields) > max_bytes:
                 raise _TooLarge
             columns = [
@@ -985,8 +999,8 @@ def _filled_rows(rows: Iterable[tuple], max_bytes: int) -> Iterator[tuple[int, l
 def _title_rows(first: list[tuple[int, list[str], bool]]) -> int:
     """How many of the ``first`` rows are a title above the header: at most ``_TITLE_ROWS`` rows
     of one cell in the first column, then a row of two cells or more that are all text, and no
-    row of one cell under it. Anything less clear is read from the first row, and refused where
-    a later row is wider, so that no row of data is taken for a title and dropped."""
+    row of one cell under it. Anything else is read from the first row, and refused where a
+    later row is wider."""
     for index, (_, cells, text) in enumerate(first):
         if len(cells) > 1:
             below = first[index + 1 : index + 2]

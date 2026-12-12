@@ -398,3 +398,58 @@ def test_parquet_maps_with_text_keys(conn, storage, project):
 def test_workbook_data_of_one_column_is_never_dropped_as_a_title(conn, storage, project, rows):
     with pytest.raises(IngestError, match="past the last column name"):
         load(conn, storage, project, xlsx_bytes(*rows))
+
+
+def test_parquet_dropped_index_of_many_texts_is_counted_once(conn, storage, project):
+    table = pa.table(
+        {"__index_level_0__": [f"id-{i:012d}" for i in range(100_000)], "n": range(100_000)}
+    )
+    _, df = load(conn, storage, project, parquet_bytes(table), max_bytes=12_000_000)
+    assert len(df) == 100_000 and list(df.columns) == ["n"]
+
+
+@pytest.mark.parametrize(
+    "column, encoding",
+    [
+        (pa.array([["x" * 10_000] * 5000]), {"a.list.element": "DELTA_BYTE_ARRAY"}),
+        (pa.array([[None] * 5000], pa.list_(pa.struct([("n" * 10_000, pa.int8())]))), None),
+    ],
+)
+def test_parquet_nested_column_is_bounded_before_it_is_read(
+    conn, storage, project, monkeypatch, column, encoding
+):
+    out = io.BytesIO()
+    options = {"use_dictionary": False, "column_encoding": encoding} if encoding else {}
+    pq.write_table(pa.table({"a": column}), out, **options)
+    assert len(out.getvalue()) < 100_000
+    monkeypatch.setattr(ingest, "_write_plain", lambda *args: pytest.fail("the file was read"))
+    with pytest.raises(ValueError, match="too large once unpacked"):
+        load(conn, storage, project, out.getvalue(), max_bytes=10_000_000)
+
+
+def test_parquet_long_delta_texts_are_read_a_few_rows_at_a_time(tmp_path):
+    path = tmp_path / "delta.parquet"
+    pq.write_table(
+        pa.table({"t": ["x" * 1_000_000] * 200}),
+        path,
+        use_dictionary=False,
+        column_encoding={"t": "DELTA_BYTE_ARRAY"},
+    )
+    with pq.ParquetFile(path) as source:
+        batch_rows, _ = ingest._check_parquet_size(source, 10_000_000)
+    assert 1 <= batch_rows <= 10
+
+
+def test_parquet_nested_texts_over_several_row_groups(conn, storage, project):
+    n = 30_000
+    table = pa.table(
+        {
+            "l": pa.array([["a", "b"]] * n),
+            "s": pa.array([{"k": "v"}] * n),
+            "m": pa.array([[("k", "v")]] * n, pa.map_(pa.string(), pa.string())),
+        }
+    )
+    out = io.BytesIO()
+    pq.write_table(table, out, row_group_size=10_000)
+    _, df = load(conn, storage, project, out.getvalue())
+    assert len(df) == n and df["l"].iloc[-1] == '["a","b"]'
