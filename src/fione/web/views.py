@@ -487,6 +487,7 @@ def install(app: FastAPI) -> None:
         automl,
         easyml,
         models_ui,
+        module_run,
         modules_ui,
         oauth_ui,
         sharing_ui,
@@ -498,6 +499,7 @@ def install(app: FastAPI) -> None:
     app.include_router(automl.router)
     app.include_router(models_ui.router)
     app.include_router(modules_ui.router)
+    app.include_router(module_run.router)
     app.include_router(account_ui.router)
     app.include_router(admin_ui.router)
     app.include_router(sharing_ui.router)
