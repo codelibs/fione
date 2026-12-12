@@ -63,6 +63,7 @@ _PARQUET_BATCH_ROWS = 8192  # read from a Parquet file at once
 # Fewer for texts stored as the difference from the one before: a few bytes can repeat a long
 # text for every row, and the size of what is read is only known once it is read.
 _DELTA_BATCH_ROWS = 64
+_VALUE_BYTES = 100  # of memory, at least, a value inside a list or struct takes as a Python object
 _SHEET_MAX_ROWS = 1_048_576  # what Excel holds; a file can claim any row number
 _TITLE_ROWS = 3  # at most, above the header of a sheet with a title
 _INDEX_COLUMN = re.compile(r"__index_level_\d+__")  # an unnamed index that pandas wrote
@@ -862,6 +863,42 @@ def _plain_column(column: pa.Array, name: str) -> pa.Array:
     return column
 
 
+def _name_bytes(dtype: pa.DataType) -> list[int]:
+    """For each column of the file under a field of ``dtype``, the bytes the names of the struct
+    fields above it take in the JSON text of one value."""
+    if isinstance(dtype, pa.BaseExtensionType):
+        dtype = dtype.storage_type
+    if pa.types.is_struct(dtype):
+        return [
+            len(json.dumps(field.name, ensure_ascii=False).encode()) + 2 + below
+            for field in dtype
+            for below in _name_bytes(field.type)
+        ]
+    if pa.types.is_map(dtype):
+        return _name_bytes(dtype.key_type) + _name_bytes(dtype.item_type)
+    if pa.types.is_nested(dtype):  # a list
+        return _name_bytes(dtype.value_type)
+    return [0]
+
+
+def _row_values(column: pa.Array) -> np.ndarray:
+    """How many values each row of ``column`` holds, those inside its lists and structs
+    included: each is a Python object while the row becomes JSON text."""
+    dtype = column.type
+    counts = np.ones(len(column), np.int64)
+    if pa.types.is_struct(dtype):
+        for k in range(dtype.num_fields):
+            counts += _row_values(column.field(k))
+    elif pa.types.is_nested(dtype):
+        if pa.types.is_fixed_size_list(dtype):
+            offsets = (np.arange(len(column) + 1) + column.offset) * dtype.list_size
+        else:
+            offsets = column.offsets.to_numpy()
+        inside = np.concatenate([[0], np.cumsum(_row_values(column.values))])
+        counts += inside[offsets[1:]] - inside[offsets[:-1]]
+    return counts
+
+
 def _check_parquet_size(source: pq.ParquetFile, max_bytes: int) -> tuple[int, list[str]]:
     """Refuse a file whose own account of itself is over ``max_bytes``, before any of it is read:
     the values of a list, which the rows do not bound, are counted here. Returns the rows to read
@@ -875,21 +912,23 @@ def _check_parquet_size(source: pq.ParquetFile, max_bytes: int) -> tuple[int, li
         for i in range(len(columns))
     ]
     # the names of the fields of a struct are written again for every value of its JSON text
-    names = [len(path) - len(path.split(".", 1)[0]) for path in (c.path for c in columns)]
+    names = [n for field in source.schema_arrow for n in _name_bytes(field.type)]
     repeated = [columns.column(i).max_repetition_level > 0 for i in range(len(columns))]
     total, batch_rows, delta = 0, _PARQUET_BATCH_ROWS, set()
     for group in map(meta.row_group, range(meta.num_row_groups)):
-        for i, width in enumerate(widths):
+        prefixed = 0  # the bytes of the chunks that store a text as its difference from the last
+        for i, (width, name) in enumerate(zip(widths, names, strict=True)):
             chunk = group.column(i)
             size = chunk.total_uncompressed_size
-            total += max(size, chunk.num_values * width) + chunk.num_values * names[i]
+            total += max(size, chunk.num_values * width) + chunk.num_values * name
             if any(encoding.startswith("DELTA_") for encoding in chunk.encodings):
                 delta.add(i)  # Arrow does not read these as dictionaries
             if "DELTA_BYTE_ARRAY" in chunk.encodings:
-                # one value can be as long as the whole chunk, so this many at once are read
-                batch_rows = min(batch_rows, _DELTA_BATCH_ROWS, max(1, max_bytes // max(size, 1)))
+                prefixed += size
                 if repeated[i]:  # the rows do not bound the values of a list
                     total += chunk.num_values * size
+        if prefixed:  # one value can be as long as its whole chunk: this many rows at once
+            batch_rows = min(batch_rows, _DELTA_BATCH_ROWS, max(1, max_bytes // prefixed))
     if total > max_bytes:
         raise _TooLarge
     texts = [
@@ -915,10 +954,13 @@ def _write_plain(
     pending: list[pa.RecordBatch] = []
     pending_rows, group_rows = 0, _group_rows(len(names))
     with pq.ParquetWriter(out, schema) as writer:
-        # one row group at a time: Arrow cannot join nested texts read as dictionaries across two
+        # Arrow cannot join nested texts read as dictionaries across two row groups, so a file
+        # of nested columns is read one group at a time
+        groups = range(source.metadata.num_row_groups)
+        nested = any(pa.types.is_nested(field.type) for field in source.schema_arrow)
         batches = itertools.chain.from_iterable(
-            source.iter_batches(batch_rows, row_groups=[group], use_threads=False)
-            for group in range(source.metadata.num_row_groups)
+            source.iter_batches(batch_rows, row_groups=part, use_threads=False)
+            for part in ([[group] for group in groups] if nested else [groups])
         )
         for batch in batches:
             # checked before the dictionaries are decoded and the lists become text
@@ -928,6 +970,13 @@ def _write_plain(
             decoded += sum(c.nbytes for c in read if not pa.types.is_dictionary(c.type))
             if decoded + sum(_decoded_bytes(batch.column(i)) for i, _ in fields) > max_bytes:
                 raise _TooLarge
+            for i, field in fields:
+                if (
+                    pa.types.is_nested(field.type)
+                    and not isinstance(field.type, pa.BaseExtensionType)
+                    and _row_values(batch.column(i)).max(initial=0) > max_bytes // _VALUE_BYTES
+                ):
+                    raise _TooLarge
             columns = [
                 _plain_column(batch.column(i), n) for n, (i, _) in zip(names, fields, strict=True)
             ]

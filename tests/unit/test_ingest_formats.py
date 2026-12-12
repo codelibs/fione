@@ -464,3 +464,54 @@ def test_parquet_nested_texts_over_several_row_groups(conn, storage, project):
     pq.write_table(table, out, row_group_size=10_000)
     _, df = load(conn, storage, project, out.getvalue())
     assert len(df) == n and df["l"].iloc[-1] == '["a","b"]'
+
+
+def test_parquet_many_delta_columns_share_the_rows_read_at_once(tmp_path):
+    path = tmp_path / "delta.parquet"
+    names = [f"c{i}" for i in range(20)]
+    pq.write_table(
+        pa.table({name: ["x" * 100_000] * 100 for name in names}),
+        path,
+        use_dictionary=False,
+        column_encoding={name: "DELTA_BYTE_ARRAY" for name in names},
+    )
+    with pq.ParquetFile(path) as source:
+        batch_rows, _ = ingest._check_parquet_size(source, 10_000_000)
+    assert batch_rows * len(names) * 100_000 <= 10_000_000
+
+
+def test_parquet_field_names_count_as_json_writes_them(conn, storage, project, monkeypatch):
+    lists = pa.array([[None] * 1000], pa.list_(pa.struct([("\x01" * 2000, pa.int8())])))
+    data = parquet_bytes(pa.table({"a": lists}))
+    monkeypatch.setattr(ingest, "_write_plain", lambda *args: pytest.fail("the file was read"))
+    with pytest.raises(ValueError, match="too large once unpacked"):
+        load(conn, storage, project, data, max_bytes=10_000_000)  # 2 MB of names, 12 MB of text
+
+
+def test_parquet_dotted_names_and_lists_of_numbers_are_not_charged_for_names(
+    conn, storage, project
+):
+    name = "sensor." + "temperature_celsius_of_the_reading" * 3
+    table = pa.table({name: range(20_000), "tokens": [[1, 2, 3, 4]] * 20_000})
+    _, df = load(conn, storage, project, parquet_bytes(table), max_bytes=1_500_000)
+    assert len(df) == 20_000 and df["tokens"][0] == "[1,2,3,4]"
+
+
+@pytest.mark.parametrize(
+    "column",
+    [
+        pa.array([[{"n": None}] * 200_000], pa.list_(pa.struct([("n", pa.int8())]))),
+        pa.array([{"l": [None] * 200_000}], pa.struct([("l", pa.list_(pa.int8()))])),
+        pa.array([[[None] * 1000] * 200], pa.list_(pa.list_(pa.int8()))),
+    ],
+)
+def test_parquet_cell_of_too_many_values_is_refused(conn, storage, project, column):
+    with pytest.raises(ValueError, match="too large once unpacked"):
+        load(conn, storage, project, parquet_bytes(pa.table({"a": column})), max_bytes=10_000_000)
+
+
+def test_parquet_values_of_each_row_are_counted_in_slices_too():
+    lists = pa.array([[1], [[2, 3], 4] and [1, 2], None, [1, 2, 3]], pa.list_(pa.int8()))
+    fixed = pa.array([[1, 2], [3, 4], [5, 6]], pa.list_(pa.int8(), 2))
+    assert ingest._row_values(lists[1:]).tolist() == [3, 1, 4]
+    assert ingest._row_values(fixed[1:]).tolist() == [3, 3]
