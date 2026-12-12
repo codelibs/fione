@@ -70,6 +70,14 @@ What this release does not do, or does with a catch. Japanese summary at the end
   texts stored as `DELTA_BYTE_ARRAY` is refused unless it is small, as its size cannot be told
   before it is read. A file of many large `DELTA_BYTE_ARRAY` text columns is read a few rows at a
   time and can take about a minute for a million rows.
+- **A database import's account is the real boundary.** The query is one statement in a
+  read-only transaction with a time limit, which does not stop functions with side effects or
+  file access by a privileged account: give each connection a read-only account. A query's
+  text, and the database's message about it, are visible to everyone who can read the project.
+  An import holds one of the short-job slots while its query runs (up to `timeout_secs`), so
+  several long queries make predictions and explanations wait. Rows are read in batches, but
+  one row is received whole before it is refused: a single huge value (up to about 1 GB on
+  PostgreSQL, `max_allowed_packet` on MySQL) takes that much memory, in each import running.
 - **Datasets are loaded whole into memory** for training, batch prediction and Python modules
   (there is no out-of-core processing). Measured on a 16-core Mac, a training job peaked at about
   1.9 GB of memory for a 150 MB CSV (200,000 rows × 42 columns) and 2.5 GB for a 750 MB CSV
@@ -340,7 +348,7 @@ What this release does not do, or does with a catch. Japanese summary at the end
   an administrator switches either off on the System page.
 - **MCP cannot ask a person to confirm.** While its tools that change things are on, a client that holds a
   token with write access can queue training, prediction and module jobs, which use the server's
-  CPU, create projects, add datasets, and cancel other users' running jobs in a project they
+  CPU, create projects, add datasets (also from a query on a configured database), and cancel other users' running jobs in a project they
   can write to; asking for approval is up to the client (the tools say they change things).
   Text in names that the read tools return could push a client towards them, so keep that
   approval on. A token has
@@ -411,10 +419,11 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - API トークンに有効期限はなく、最後に使われた日時も記録しません。不要なトークンは無効にしてください。
 - Fione Serving は `FIONE_SERVING_API_KEY` を設定しない限りキーを求めません（キーは共有の 1 つだけで、呼び出し元ごとのキーや期限はありません）。予測のリクエスト数・同時実行数の制限はありません。寄与度を求めるリクエストだけは同時に 2 件まで（それ以上は 503）ですが、計算中はモデルを占有するので、通常の予測はその間待たされます。最大のリクエストでは約 100 MiB のメモリを使います。画面に出る `-p 8081:8080` はすべてのネットワークインターフェースで公開するので、このマシンだけで使うなら `-p 127.0.0.1:8081:8080` にしてください。サーバーは平文の HTTP なので、他のマシンに提供するときは TLS のリバースプロキシを前に置いてください。
 - Excel のアップロードは先頭のシートだけを読み、数式は保存されている値として読みます（値を保存しないプログラムが書いたブックでは空のセルになります）。ブックの読み込みは Web プロセスで行い、同じ表の CSV よりずっと時間がかかります。Parquet の文字列の列は、すべての値が数でも文字列のままです（ファイルがそう宣言しているためです）。`DELTA_BYTE_ARRAY` で保存した文字列のリストの列は、読むまで大きさが分からないため、小さいもの以外は受け付けません。大きな `DELTA_BYTE_ARRAY` の文字列の列が多いファイルは数行ずつ読むため、100 万行で 1 分ほどかかることがあります。
+- データベースからの取り込みでは、接続に使うデータベースのアカウントが本当の境界です。クエリは 1 文だけで、読み取り専用トランザクションと制限時間のもとで実行しますが、副作用のある関数や、権限の強いアカウントによるファイルの読み書きは防げません。接続には読み取り専用のアカウントを使ってください。クエリの文面と、それに対するデータベースのメッセージは、プロジェクトを読める全員に見えます。取り込みはクエリの実行中（最長 `timeout_secs`）短いジョブの枠を 1 つ使うので、長いクエリが重なると予測や説明が待たされます。行はまとめて読みますが、1 行は丸ごと受け取ってから拒否するため、非常に大きな値（PostgreSQL で約 1 GB、MySQL では `max_allowed_packet` まで）が 1 つあると、実行中の取り込みごとにその分のメモリを使います。
 - 学習・バッチ予測・Python モジュールはデータセット全体をメモリに読み込みます。16 コアの Mac で、150 MB の CSV（20 万行 × 42 列）で最大約 1.9 GB、750 MB の CSV（100 万行 × 42 列）で約 2.5 GB でした（うち約 1.5〜1.7 GB はデータの大きさによらない分）。メモリは 4 GB 以上を目安にしてください。Linear と DeepLearning は文字列列を最大 15 列に展開したコピー（分割ごとにさらにコピー）を使うため、そのコピーが 1 億セルを超えるときは、通知を出してこの 2 種類を実行から外します。
 - CV のスコアはやや楽観的です（早期終了とアンサンブルの重みが同じ fold の予測で決まるため）。正直な数値は、学習に使わないテストデータで確かめてください。
 - Linux では XGBoost が NVIDIA の NCCL ライブラリ（`nvidia-nccl-cu13`、イメージ内で約 350 MB）を取り込みます。パッケージのメタデータはライセンスを `LicenseRef-NVIDIA-Proprietary` としており、ホイール内のライセンス文は BSD-3-Clause 型です。イメージを再配布する前に確認してください（CPU 専用の `xgboost-cpu` は macOS 用のホイールがないため使っていません）。
 - 1 プロセス・1 ワーカーで動かしてください。イメージは約 1.65 GB / 1.7 GB で、まだ公開していません（リリースは amd64 のみ、タグは CI が通ったコミットにだけ付けてください）。ベースイメージはタグ固定で、ダイジェスト固定ではありません。
 - モデルはイメージのタグに結び付いています。古い版のモデルが新しい版で読み込める保証はありません。
 - ダークモードは Chrome / Edge 123 以降、Firefox 120 以降、Safari 17.5 以降が必要です。ログインには JavaScript が必要です。簡易・詳細の表示はブラウザごとに記憶されます。
-- アシスタントと MCP：アシスタントは既定でオフで、使うには言語モデル（`FIONE_LLM_PROVIDER`）が要ります。MCP クライアントは自分の言語モデルを使うので、Fione 側には要りません。答えは間違うことがあります（Ollama の既定のモデルは小さい）。学習の提案は人が確認して初めて動きます。名前、統計、セルの値の例は設定した言語モデルのサーバーに届きます（MCP には値の例を渡しません）。このマシンの外のサーバーには管理者の一度だけの許可が必要です。データ内の文章はアシスタントの発言を左右できても、動作は左右できません。実モデルでのツール呼び出しは opt-in のテストでしか確かめていません。MCP は API トークンを使い、同時 2 呼び出しまでで、他のレート制限はありません。既定でオンで、変更するツールも使えます。管理者は システムページでどちらもオフにできます。変更するツールがオンのとき、書き込み権限のあるトークンを持つクライアントは学習・予測・モジュール実行のジョブを積めます（サーバーの CPU を使います）。また、プロジェクトの作成、データセットの追加、書き込める共有プロジェクトでの他のユーザーの実行中ジョブのキャンセルもできます。人への確認は MCP からはできず、クライアント側の承認に任されます（読み取りツールが返す名前の文章がクライアントを誘導しうるので、承認は有効のままにしてください）。トークンに読み取り専用の設定はないので、ジョブを始めさせたくないクライアントには閲覧しかできないユーザーのトークンを渡してください。`create_upload_url` の一度だけのアップロード URL は 15 分間は認証情報と同じで、持っている人はそのプロジェクトにデータセットを 1 つ追加できます。リバースプロキシのアクセスログにも記録されるので、`/api/v1/uploads/` と `/api/v1/runs/` のパスは伏せてください。`train_and_predict` の一度だけの URL も認証情報です。15 分間は学習用ファイルと予測用ファイルを 1 組受け取り、その後は学習時間と 1 時間のあいだ、持っている人にその実行の要約と予測を渡します。MCP で送れる CSV の文章は 512 KiB まで、`predict` は 1000 行・結果 32 KiB まで、`wait_for_job` は 1 回 15 秒までです。ジョブのメッセージは MCP では送られません。長い会話は古い部分から黙って省かれます（新しい話題は新しい会話で）。回答中の再起動でその回答は失われます。macOS の Docker では Ollama は CPU だけで動くため、ollama の既定のアドレスはホストの Ollama アプリです。Ollama のイメージは約 3.8 GB、モデルは約 8 GB です。会話は暗号化せずに保存され、管理者にも見えません。異常なモデルサーバーへの放棄された要求は、サーバーのタイムアウトまで共有の接続プール（約 100）を占めることがあります。ドットのないサーバー名は「ローカル」とみなされますが、リゾルバーの検索ドメインでリモートに届くことがあります。システムページのコンテキスト警告はモデルがロードされている間だけ出ます。
+- アシスタントと MCP：アシスタントは既定でオフで、使うには言語モデル（`FIONE_LLM_PROVIDER`）が要ります。MCP クライアントは自分の言語モデルを使うので、Fione 側には要りません。答えは間違うことがあります（Ollama の既定のモデルは小さい）。学習の提案は人が確認して初めて動きます。名前、統計、セルの値の例は設定した言語モデルのサーバーに届きます（MCP には値の例を渡しません）。このマシンの外のサーバーには管理者の一度だけの許可が必要です。データ内の文章はアシスタントの発言を左右できても、動作は左右できません。実モデルでのツール呼び出しは opt-in のテストでしか確かめていません。MCP は API トークンを使い、同時 2 呼び出しまでで、他のレート制限はありません。既定でオンで、変更するツールも使えます。管理者は システムページでどちらもオフにできます。変更するツールがオンのとき、書き込み権限のあるトークンを持つクライアントは学習・予測・モジュール実行のジョブを積めます（サーバーの CPU を使います）。また、プロジェクトの作成、データセットの追加（設定されたデータベースへのクエリからの追加を含む）、書き込める共有プロジェクトでの他のユーザーの実行中ジョブのキャンセルもできます。人への確認は MCP からはできず、クライアント側の承認に任されます（読み取りツールが返す名前の文章がクライアントを誘導しうるので、承認は有効のままにしてください）。トークンに読み取り専用の設定はないので、ジョブを始めさせたくないクライアントには閲覧しかできないユーザーのトークンを渡してください。`create_upload_url` の一度だけのアップロード URL は 15 分間は認証情報と同じで、持っている人はそのプロジェクトにデータセットを 1 つ追加できます。リバースプロキシのアクセスログにも記録されるので、`/api/v1/uploads/` と `/api/v1/runs/` のパスは伏せてください。`train_and_predict` の一度だけの URL も認証情報です。15 分間は学習用ファイルと予測用ファイルを 1 組受け取り、その後は学習時間と 1 時間のあいだ、持っている人にその実行の要約と予測を渡します。MCP で送れる CSV の文章は 512 KiB まで、`predict` は 1000 行・結果 32 KiB まで、`wait_for_job` は 1 回 15 秒までです。ジョブのメッセージは MCP では送られません。長い会話は古い部分から黙って省かれます（新しい話題は新しい会話で）。回答中の再起動でその回答は失われます。macOS の Docker では Ollama は CPU だけで動くため、ollama の既定のアドレスはホストの Ollama アプリです。Ollama のイメージは約 3.8 GB、モデルは約 8 GB です。会話は暗号化せずに保存され、管理者にも見えません。異常なモデルサーバーへの放棄された要求は、サーバーのタイムアウトまで共有の接続プール（約 100）を占めることがあります。ドットのないサーバー名は「ローカル」とみなされますが、リゾルバーの検索ドメインでリモートに届くことがあります。システムページのコンテキスト警告はモデルがロードされている間だけ出ます。

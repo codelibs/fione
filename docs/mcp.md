@@ -58,7 +58,7 @@ codex mcp add fione --url http://127.0.0.1:8080/mcp --bearer-token-env-var FIONE
 While the tools that change things are on, the client also gets the tools below, as the
 token's user. `create_project` (and `train_and_predict` without a `project_id`) needs the role of
 an editor or an administrator; `train_and_predict`, `upload_dataset`,
-`create_upload_url`, `start_training`, `start_batch_predict`, `run_module` and `cancel_job` need
+`create_upload_url`, `import_from_database`, `start_training`, `start_batch_predict`, `run_module` and `cancel_job` need
 write access to the project (an owner or editor, as for the REST API); the others need only read
 access:
 
@@ -68,6 +68,7 @@ access:
 | `create_project` | Creates a project the user owns and returns its `project_id`. |
 | `upload_dataset` | Adds a dataset (type `train`, `test` or `predict`) from CSV text (or JSON Lines) sent inline, at most 512 KiB of UTF-8. |
 | `create_upload_url` | Returns a one-time URL for a CSV, JSON, Excel (`.xlsx`) or Parquet file, as it is or compressed with gzip, of any size up to `FIONE_MAX_UPLOAD_BYTES`, counted unpacked (a JSON array up to 200 MB). |
+| `import_from_database` | Queues a job that makes a dataset from one `SELECT` on a database the server's operator [defined](configuration.md#importing-from-a-database); without `connection` it returns the names of the connections the project can use. The finished job's result has the `dataset_id`; a failed one's database message is on its job page, as job messages are not sent over MCP. |
 | `start_training`, `start_batch_predict`, `run_module` | Queue a job and return its `job_id`. `list_modules` gives each module's parameters. |
 | `get_job`, `wait_for_job`, `list_jobs` | Show a job's status and, once finished, its result (`model_id` of a training, `dataset_id` of a batch prediction); the newest 50 jobs. |
 | `cancel_job` | Cancels a queued or running job. |

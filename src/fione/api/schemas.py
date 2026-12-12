@@ -29,6 +29,7 @@ from fione.models.explanations import Explanation
 from fione.models.service import ModelRecord
 from fione.modules.registry import redact
 from fione.modules.service import ModuleInfo
+from fione.projects.databases import MAX_QUERY_CHARS
 from fione.projects.service import Dataset, Project
 
 MAX_PASSWORD_LENGTH = 1024
@@ -103,6 +104,13 @@ class BatchPredictIn(Body):
     include_columns: list[str] | None = None
     name: Name | None = None
     include_contributions: Annotated[bool, Field(strict=True)] = False  # true or false only
+
+
+class DatabaseImportIn(Body):
+    connection: Annotated[str, StringConstraints(min_length=1, max_length=64)]
+    query: Annotated[str, StringConstraints(min_length=1, max_length=MAX_QUERY_CHARS)]
+    name: Name
+    type: Literal["train", "test", "predict"]
 
 
 class ModuleJobIn(Body):

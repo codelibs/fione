@@ -18,6 +18,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api_helpers import CSV, PW, iris_csv, iris_frame, make_settings, store_model
+from database_fakes import connections
 from fione import db
 from fione.api.app import DB_FILE, create_app
 from fione.auth import service as auth
@@ -299,6 +300,19 @@ ROWS = [
     ),
     Row("DELETE", R_D, D, e(401, 403, 204, 204, 204, 404, 403)),
     # jobs
+    Row(
+        "GET",
+        R_P + "/database-connections",
+        P + "/database-connections",
+        e(401, 403, 200, 200, 200, 404, 403),
+    ),
+    Row(
+        "POST",
+        R_P + "/jobs/database-import",
+        P + "/jobs/database-import",
+        WRITE_201,
+        json={"connection": "sales", "query": "SELECT 1", "name": "q", "type": "train"},
+    ),
     Row(
         "POST",
         R_P + "/jobs/automl",
@@ -695,7 +709,8 @@ def test_permission_matrix(row, persona, seed, tmp_path):
     data, values, tokens = seed
     copy = tmp_path / "data"
     shutil.copytree(data, copy)
-    app = create_app(make_settings(copy, max_upload_bytes=MAX_UPLOAD), start_runner=False)
+    settings = make_settings(copy, max_upload_bytes=MAX_UPLOAD, database_connections=connections())
+    app = create_app(settings, start_runner=False)
     headers = {} if persona == "anonymous" else {"Authorization": f"Bearer {tokens[persona]}"}
     kwargs: dict = {"headers": headers}
     if row.json is not None:

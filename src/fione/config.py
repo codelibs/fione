@@ -7,7 +7,15 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 MIN_SETUP_TOKEN_LENGTH = 16
@@ -40,6 +48,28 @@ _LLM_DEFAULT_MODELS = {"ollama": "gemma4:12b-mlx", "claude": "claude-opus-5-5"}
 _LLM_DEFAULT_TOKENS = {"ollama": (1024, 16384), "claude": (16000, 200000)}
 # The request body is Fione's; the extra body only adds to it.
 LLM_RESERVED_KEYS = ("model", "messages", "tools", "stream", "stream_options", "max_tokens")
+
+
+class DatabaseConnection(BaseModel):
+    """A database datasets can be imported from, defined by the server's operator."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["postgresql", "mysql"]  # mysql: MariaDB as well
+    host: str = Field(min_length=1)
+    port: int | None = Field(None, ge=1, le=65535)  # None: the kind's usual port
+    database: str = Field(min_length=1)
+    user: str = Field(min_length=1)
+    password: SecretStr = SecretStr("")
+    # verify: encrypted, and the server's certificate and host name checked; require: encrypted
+    # without that check; off: not encrypted
+    tls: Literal["verify", "require", "off"] = "verify"
+    ca_file: str | None = None  # certificates to verify the server with, else the system's
+    projects: list[str] | None = None  # ids of the projects that may use it; None: every project
+    timeout_secs: int = Field(300, ge=1, le=3600)  # of one query
+
+
+_ConnectionName = Annotated[str, StringConstraints(min_length=1, max_length=64)]
 
 
 class Settings(BaseSettings):
@@ -79,6 +109,10 @@ class Settings(BaseSettings):
     # Fione's origin as browsers reach it (behind a TLS proxy Fione cannot know its scheme):
     # the MCP endpoint accepts browser requests from it.
     public_url: str | None = None
+    # The databases datasets can be imported from, a JSON object of connections by name.
+    database_connections: Annotated[dict[_ConnectionName, DatabaseConnection], NoDecode] = Field(
+        default_factory=dict
+    )
     # LLM assistant: off (none), Ollama, or Claude through the Anthropic API (which needs
     # llm_api_key). An empty llm_base_url or llm_model is the provider's default.
     llm_provider: Literal["none", "ollama", "claude"] = "none"
@@ -114,6 +148,18 @@ class Settings(BaseSettings):
             return json.loads(value)
         except ValueError:
             raise ValueError("FIONE_LLM_EXTRA_BODY must be a JSON object") from None
+
+    @field_validator("database_connections", mode="before")
+    @classmethod
+    def _parse_connections(cls, value):
+        if not isinstance(value, str):
+            return value
+        if not value.strip():
+            return {}
+        try:
+            return json.loads(value)
+        except ValueError:  # the decoder's message could quote a password
+            raise ValueError("FIONE_DATABASE_CONNECTIONS must be a JSON object") from None
 
     @model_validator(mode="after")
     def _derive_defaults(self) -> "Settings":

@@ -117,7 +117,7 @@
       {% for job in jobs %}
       <li class="row-list__item">
         <div class="row-list__main">
-          {% if job.kind in ("automl", "batch_predict") %}
+          {% if job.kind in ("automl", "batch_predict", "database_import") %}
           <a class="row-list__title" href="/projects/{{ pid }}/jobs/{{ job.id }}">{{ t('job.kind.' ~ job.kind) }} #{{ job.id }}</a>
           {% else %}
           <p class="row-list__title">{{ job.kind }} #{{ job.id }}</p>
