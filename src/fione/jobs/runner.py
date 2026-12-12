@@ -19,7 +19,7 @@ import threading
 from contextlib import closing
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import BaseModel, SecretStr
 
 from fione import db
 from fione.config import Settings
@@ -38,10 +38,19 @@ def _exported(value) -> str:
     """A setting as the text ``Settings`` reads back: JSON for an object (``str`` would give a
     Python dict), the secret itself for a ``SecretStr`` (``str`` would give asterisks)."""
     if isinstance(value, dict):
-        return json.dumps(value)
+        return json.dumps(value, default=_nested)
     if isinstance(value, SecretStr):
         return value.get_secret_value()
     return str(value)
+
+
+def _nested(value):
+    """What JSON cannot hold inside an object setting: a model, and the secrets in it."""
+    if isinstance(value, BaseModel):
+        return value.model_dump()
+    if isinstance(value, SecretStr):
+        return value.get_secret_value()
+    raise TypeError(f"a setting cannot be exported: {type(value).__name__}")
 
 
 def worker_env(settings: Settings, db_path: Path) -> dict[str, str]:

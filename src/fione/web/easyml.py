@@ -48,6 +48,7 @@ from fione.models.rating import Baseline, Rating, star_rating, target_baseline
 from fione.models.service import ModelNotFound, ModelRecord
 from fione.modules.registry import redact
 from fione.predict.batch import PREDICT, check_inputs
+from fione.projects import databases
 from fione.projects import service as projects
 from fione.projects.ingest import read_dataset, read_dataset_rows, read_dataset_sample
 from fione.projects.service import Dataset, DatasetNotFound, DatasetType
@@ -189,6 +190,7 @@ def _upload_view(request: Request, ctx: Ctx, *, status: int = 200, problem=None)
         ctx,
         status=status,
         limit=_size(request.app.state.settings.max_upload_bytes),
+        connections=databases.names(request.app.state.settings, ctx.project.id),
         problem=problem,
     )
 
@@ -689,7 +691,7 @@ def _stage(job: Job, events: list) -> tuple[str, dict]:
     if job.status == JobStatus.QUEUED:
         return "job.stage.queued", {}
     last = events[-1][1] if events else None
-    if job.kind in ("export_models", "module"):
+    if job.kind in ("export_models", "module", databases.JOB_KIND):
         return f"job.stage.{job.kind}", {}
     if job.kind == "batch_predict":
         if last is None or last.type == "started":
@@ -765,6 +767,12 @@ def _job_view(request: Request, conn, ctx: Ctx, job: Job) -> dict:
         next_url = f"/projects/{pid}/models#export"  # the download is offered there
     elif job.kind == "module" and job.status == JobStatus.DONE:
         next_url = f"/projects/{pid}/datasets"  # a module job's result is a new dataset
+    elif job.kind == databases.JOB_KIND:
+        back_url = f"/projects/{pid}/datasets?import=database"
+        if job.status == JobStatus.DONE and (job.result or {}).get("dataset_id"):
+            next_url = f"/projects/{pid}/datasets/{job.result['dataset_id']}"
+            if job.payload.get("type") == DatasetType.TRAIN and ctx.can_write:  # as an upload
+                next_url += "/analyze"
     if job.status == JobStatus.DONE:
         progress = 1.0
     stage, stage_vars = _stage(job, events)

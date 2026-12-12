@@ -39,6 +39,50 @@
   </details>
   {% endif %}
 
+  {% if ctx.can_write and connections %}
+  <details class="card card-padded details upload-panel" id="database-import"{% if database_open %} open{% endif %}>
+    <summary>{{ icon("download") }} {{ t('database.title') }}</summary>
+    <div class="stack">
+      {% if database.error %}
+      <div class="alert alert-danger" role="alert" id="database-error" tabindex="-1" autofocus>{{ icon("alert") }}<p>{{ t(database.error) }}</p></div>
+      {% endif %}
+      <form class="stack" method="post" action="/projects/{{ pid }}/datasets/database" data-busy-form>
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <div class="field">
+          <label class="field__label" for="database-connection">{{ t('database.connection') }}</label>
+          <select class="input input-md" id="database-connection" name="connection">
+            {% for c in connections %}<option value="{{ c }}"{% if database.connection == c %} selected{% endif %}>{{ c }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label class="field__label" for="database-query">{{ t('database.query') }}</label>
+          <textarea class="input input-mono" id="database-query" name="query" rows="6" maxlength="{{ query_limit }}" spellcheck="false" required aria-describedby="database-query-hint">
+{{ database.query }}</textarea>
+          <p class="field__hint" id="database-query-hint">{{ t('database.query_hint') }}</p>
+        </div>
+        <div class="field">
+          <label class="field__label" for="database-name">{{ t('database.name') }}</label>
+          <input class="input input-md" type="text" id="database-name" name="name" value="{{ database.name }}" maxlength="100" required>
+        </div>
+        <fieldset class="fieldset">
+          <legend class="field__label">{{ t('datasets.kind') }}</legend>
+          <div class="segmented-choice">
+            {% for kind in kinds %}
+            <label class="pill-choice" for="database-kind-{{ kind }}">
+              <input class="radio" type="radio" id="database-kind-{{ kind }}" name="kind" value="{{ kind }}"{% if database.kind == kind or (not database.kind and loop.first) %} checked{% endif %}>
+              <span>{{ t('dataset.type.' ~ kind) }}</span>
+            </label>
+            {% endfor %}
+          </div>
+        </fieldset>
+        <div class="form-actions form-actions-end">
+          <button type="submit" class="btn btn-primary"><span class="spinner" aria-hidden="true"></span>{{ icon("download") }}{{ t('database.submit') }}</button>
+        </div>
+      </form>
+    </div>
+  </details>
+  {% endif %}
+
   <section aria-labelledby="list-title" class="stack-tight">
     <div class="section-header">
       <h2 class="section-header__title" id="list-title">{{ t('datasets.list') }}</h2>
