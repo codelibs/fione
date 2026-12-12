@@ -139,3 +139,12 @@ def test_equal_rates_and_infinite_predictions():
     assert "same rate" in note["message"] and note["lowest_ratio"] == 1.0
     with pytest.raises(ModuleError, match="finite number"):
         run(df.assign(predict=[1.0, np.inf]), group="g")
+
+
+def test_classes_written_two_ways_are_pointed_at():
+    df = scored()
+    _, note = run(df, group="sex", target="label", positive="yes")
+    assert "same way" not in note["message"]
+
+    _, note = run(df.assign(label="Y"), group="sex", target="label", positive="yes")
+    assert "Only one of 'predict' and 'label' holds 'yes'" in note["message"]

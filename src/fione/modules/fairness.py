@@ -120,6 +120,7 @@ def fairness(df, params, ctx):
         row["few_rows"] = bool(rows.sum() < FEW_ROWS)
         found.append(row)
     result = pd.DataFrame(found)
+    one_sided = bool(positive) and truth is not None and chosen.any() != actual[known].any()
 
     note = {"kind": "fairness"}
     if not positive:
@@ -144,6 +145,11 @@ def fairness(df, params, ctx):
             if result["few_rows"][[low, high]].any():
                 note["message"] += f" (one has under {FEW_ROWS} rows, so it may be chance)"
             note["lowest_ratio"] = float(ratios[low])
+    if one_sided:
+        note["message"] += (
+            f". Only one of '{name}' and '{params['target']}' holds '{positive}': check that "
+            "both write the classes the same way"
+        )
     return ModuleOutput(result, notes=(note,))
 
 
