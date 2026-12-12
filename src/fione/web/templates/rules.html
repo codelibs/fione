@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, breadcrumb, guide with context %}
+{% block title %}{{ t('rules.title') }} · {{ record.name }}{% endblock %}
+{% block content %}
+{% set pid = ctx.project.id %}
+{% macro node(found) %}
+  {% if "column" in found %}
+  <ul>
+    {% for side in ("left", "right") %}
+    <li>
+      {% if found.category is none %}
+        <span class="cell-name">{{ found.column }}</span> {{ "≤" if side == "left" else ">" }} {{ found.threshold|cellnum }}{% if found.gaps_left == (side == "left") %} <span class="text-muted">{{ t('rules.or_empty') }}</span>{% endif %}
+      {% else %}
+        <span class="cell-name">{{ found.column }}</span> {{ t('rules.is_not' if side == "left" else 'rules.is', value=found.category|truncate(40)) }}
+      {% endif %}
+      {{ node(found[side]) }}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="rules-leaf">→ <strong>{{ found.value|cellnum if found.value is number else found.value|truncate(60) }}</strong>
+    <span class="text-muted text-sm">{{ t('rules.leaf_rows', n="{:,}".format(found.rows)) }}{% if found.share is defined %} · {{ "{:.0%}".format(found.share) }}{% endif %}</span></p>
+  {% endif %}
+{% endmacro %}
+<div class="container page page-narrow">
+  {{ breadcrumb(t, ctx.project, t('rules.title')) }}
+  <header class="page-header">
+    <h1 class="page-header__title">{{ t('rules.title') }}</h1>
+    <p class="page-header__lead text-muted">{{ t('rules.lead', name=record.name, target=record.target) }}</p>
+  </header>
+  {{ guide(t, t('rules.guide')) }}
+  {% if error %}
+  <div class="alert alert-danger" role="alert">{{ icon("alert") }}<span>{{ t(error[0]) }}{% if error[1] %} {{ error[1] }}{% endif %}</span></div>
+  {% else %}
+  <section class="card card-padded stack-tight" id="rules" aria-labelledby="rules-title">
+    <h2 class="section-header__title" id="rules-title">{{ t('rules.tree') }}</h2>
+    <p>{% if found.fidelity is none %}{{ t('rules.same') }}{% elif record.task == "classification" %}{{ t('rules.agrees', share="{:.0%}".format(found.fidelity)) }}{% else %}{{ t('rules.explains', share="{:.0%}".format(found.fidelity if found.fidelity > 0 else 0)) }}{% endif %}</p>
+    {{ node(found.tree) }}
+    {% if found.left_out %}<p class="text-muted text-sm">{{ t('rules.left_out', columns=found.left_out|join(", ")|truncate(300)) }}</p>{% endif %}
+  </section>
+  {% endif %}
+  <p><a class="btn btn-ghost" href="/projects/{{ pid }}/models/{{ record.id }}/summary">{{ t('predict.back_summary') }}</a></p>
+</div>
+{% endblock %}

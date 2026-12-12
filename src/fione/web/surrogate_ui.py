@@ -1,0 +1,59 @@
+"""The rules of a model: a small tree fitted to what it predicts for its training data."""
+
+from fastapi import APIRouter, Request
+from fastapi.responses import Response
+
+from fione.api.deps import Conn
+from fione.engine.surrogate import surrogate_tree
+from fione.predict.batch import check_inputs
+from fione.projects import service as projects
+from fione.projects.ingest import read_dataset_spread
+from fione.projects.service import DatasetNotFound
+from fione.web.access import model_in, page
+from fione.web.easyml import Refused, refusals
+from fione.web.views import render
+from fione.web.whatif import _REFUSALS
+
+router = APIRouter(include_in_schema=False)
+
+ROWS = 2000  # of the training data, spread over it
+
+
+@router.get("/projects/{pid}/models/{mid}/rules")
+def rules(request: Request, conn: Conn, pid: str, mid: str) -> Response:
+    ctx = page(request, conn, pid)
+    record = model_in(conn, ctx, mid)
+    live = request.app.state.live_models
+    found, error = None, None
+    try:
+        with refusals():
+            live.check(record)
+            try:
+                dataset = projects.get_dataset(conn, record.dataset_id)
+            except DatasetNotFound:
+                raise Refused("rules.no_data") from None
+            with live.use(record) as model:
+                columns = list(model.columns)
+                names = {name for name, _ in dataset.schema}
+                if dataset.project_id != ctx.project.id or not set(columns) <= names:
+                    raise Refused("rules.no_data")
+                rows = read_dataset_spread(
+                    request.app.state.storage, dataset, ROWS, columns, per_group=ROWS
+                )
+                check_inputs(model, rows)
+                predicted = model.predict(rows)
+                found = surrogate_tree(rows[columns], predicted, model.classes_ is not None)
+            if found is None:
+                raise Refused("rules.too_little")
+    except Refused as e:
+        error = (_REFUSALS.get(e.key, e.key), e.detail)
+    return render(
+        request,
+        "rules.html",
+        ctx.auth,
+        status=422 if error else 200,
+        ctx=ctx,
+        record=record,
+        found=found,
+        error=error,
+    )

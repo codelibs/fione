@@ -81,6 +81,7 @@
         <p class="text-muted text-sm">{{ t('summary.predict_viewer') }}</p>
         {% endif %}
         <p><a href="/projects/{{ pid }}/models/{{ record.id }}/what-if">{{ t('whatif.link') }}</a></p>
+        <p><a href="/projects/{{ pid }}/models/{{ record.id }}/rules">{{ t('rules.link') }}</a></p>
       </div>
       {% include "_serving.html" %}
     </div>
