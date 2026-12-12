@@ -216,6 +216,20 @@ def test_running_needs_the_session_token(lab):
     assert lab.job_count() == 0
 
 
+def test_another_project_is_out_of_reach(lab):
+    with closing(connect(lab.client)) as conn:
+        other = projects.create_project(conn, lab.owner, "Other").id
+    foreign = ingest(lab.client, other, "foreign", EXTRA)
+    r = lab.post("join", other_dataset_id=str(foreign), key="id", other_key="code", stats="mean")
+    assert r.status_code == 422, r.text
+    select = re.search(r'<select [^>]*id="other-dataset".*?</select>', r.text, re.S)
+    assert re.findall(r'<option value="([^"]+)"', select[0]) == [str(lab.points), str(lab.extra)]
+    assert "weight" not in r.text  # nor are its columns offered
+    assert lab.post("kmeans_predict", module_model_id="999").status_code == 422
+    assert lab.client.get(lab.url("cslice", foreign)).status_code == 404
+    assert lab.job_count() == 0
+
+
 # --- end to end ---------------------------------------------------------------------------
 
 
