@@ -889,6 +889,29 @@ target with each and subtracting works as well. The validation scores of these m
 how well they predict the outcome, not the effect: check the effect itself on rows held out of the
 test, comparing the outcome of treated and untreated rows among those ranked first.
 
+## Comparing predictions between groups
+
+To see whether predictions differ between groups (by sex, age band or region, say), run the
+built-in module **Fairness by group** (`fairness`) on a file of predictions. A batch prediction
+keeps the input columns, so the column to compare by can be one the model was never given; keep
+the column of true answers in the rows you predict to compare errors too, and use rows the model
+did not learn from.
+
+`group` is the column to compare by, `prediction` the column of predictions (`predict`), `target`
+the true answers (optional) and `positive` the class to look at; without `positive` the columns
+are read as numbers. Each group gets one row:
+
+- For a class: `selection_rate` (the share predicted `positive`) and `ratio_to_highest` (that rate
+  divided by the highest group's). With `target`, also `actual_rate`, `true_positive_rate`,
+  `false_positive_rate` and `accuracy`.
+- For a number: `mean_prediction`, and with `target` `mean_actual`, `mean_error` (prediction less
+  truth) and `rmse`.
+
+Rows without a group form a group of their own, and a group of fewer than 30 rows is marked
+`few_rows`: its figures may well be chance. A column of more than 100 groups (an age, say) has to
+be put into fewer classes first. A difference between groups is a reason to look closer, not proof
+of unfair treatment, and similar figures do not prove fair treatment either.
+
 ## A time that may be cut short
 
 A target that is the time until an event (a relapse, a failure, a churn) is often only known to be

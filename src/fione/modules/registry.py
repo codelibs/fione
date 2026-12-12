@@ -101,7 +101,13 @@ def register(module: Module) -> Module:
 
 
 def _load_builtins() -> None:
-    from fione.modules import frame_ops, text_ops, unsupervised, uplift  # noqa: F401  (they register on import)
+    from fione.modules import (  # noqa: F401  (they register on import)
+        fairness,
+        frame_ops,
+        text_ops,
+        unsupervised,
+        uplift,
+    )
 
 
 def builtin_modules() -> list[Module]:

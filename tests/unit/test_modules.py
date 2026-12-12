@@ -63,8 +63,8 @@ def test_the_built_in_ids_and_kinds():
     modules = registry.builtin_modules()
     ids = [m.id for m in modules]
     frame_ops = (
-        "calc cbind concat cor cslice fillna floor group join lag pivot rank rbind rename replace"
-        " rolling rslice"
+        "calc cbind concat cor cslice fairness fillna floor group join lag pivot rank rbind rename"
+        " replace rolling rslice"
         " sort split tokenize unpivot cooccurrence term_frequency uplift_curve"
     )
     assert ids == sorted(frame_ops.split()) + [
