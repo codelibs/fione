@@ -120,7 +120,7 @@ class Client:
     def upload(
         self,
         project_id: str,
-        data: pd.DataFrame | str | os.PathLike,
+        df: pd.DataFrame | str | os.PathLike,
         name: str,
         type: Literal["train", "test", "predict"] = "train",
     ) -> dict:
@@ -128,11 +128,11 @@ class Client:
         Excel or Parquet, or any of them compressed with gzip)."""
         fields = {"name": name, "type": type}
         path = f"/projects/{project_id}/datasets"
-        if isinstance(data, pd.DataFrame):
-            sent = (f"{name}.csv", data.to_csv(index=False).encode(), "text/csv")
+        if isinstance(df, pd.DataFrame):
+            sent = (f"{name}.csv", df.to_csv(index=False).encode(), "text/csv")
             return self._json("POST", path, data=fields, files={"file": sent})
-        with open(data, "rb") as f:
-            sent = (Path(data).name, f, "application/octet-stream")
+        with open(df, "rb") as f:
+            sent = (Path(df).name, f, "application/octet-stream")
             return self._json("POST", path, data=fields, files={"file": sent})
 
     def read(self, project_id: str, dataset_id: int) -> pd.DataFrame:
