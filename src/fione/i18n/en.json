@@ -643,6 +643,7 @@
   "train.weight.none": "None (every row counts equally)",
   "train.error.weight_column": "Choose a column of the data other than the target.",
   "train.f.monotone_constraints": "Monotone constraints",
+  "train.f.monotone": "Monotone constraints",
   "train.f.monotone_up": "Prediction never falls as these rise",
   "train.f.monotone_down": "Prediction never rises as these rise",
   "train.h.monotone": "For a regression or two classes. Only boosting models that hold to the constraints are searched, and no derived feature is added.",

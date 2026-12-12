@@ -936,6 +936,7 @@ def test_the_form_takes_algorithms_weights_and_constraints(world):
     both = {**chosen, "monotone_down": ["sepal length (cm)"]}
     r = world.client.post(url, data=both)
     assert r.status_code == 422 and i18n.t("train.error.monotone", "en") in r.text
+    assert "train.f.monotone" not in r.text  # the field has a label in the error list
     none_left = {**chosen, "exclude_algorithms": list(ALGORITHMS)}
     r = world.client.post(url, data=none_left)
     assert r.status_code == 422 and i18n.t("train.error.exclude_algorithms", "en") in r.text

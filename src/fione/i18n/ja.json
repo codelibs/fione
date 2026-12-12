@@ -643,6 +643,7 @@
   "train.weight.none": "なし(すべての行を同じに数える)",
   "train.error.weight_column": "予測する列以外のデータの列を選んでください。",
   "train.f.monotone_constraints": "単調制約",
+  "train.f.monotone": "単調制約",
   "train.f.monotone_up": "増えても予測が下がらない列",
   "train.f.monotone_down": "増えても予測が上がらない列",
   "train.h.monotone": "回帰か2クラス分類で使えます。制約を守れるブースティングのモデルだけを探索し、派生特徴量は追加しません。",
