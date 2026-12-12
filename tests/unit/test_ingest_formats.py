@@ -236,3 +236,100 @@ def test_other_binary_files_are_refused(conn, storage, project):
         load(
             conn, storage, project, rezip(xlsx_bytes(["a"], [1]), "xl/workbook.xml", lambda _: b"<")
         )
+
+
+# Files made to cost far more than they are
+
+
+def dictionary_of(value: str, rows: int) -> pa.Array:
+    return pa.DictionaryArray.from_arrays(pa.array([0] * rows, pa.int32()), pa.array([value]))
+
+
+def peak_of(call) -> int:
+    """The bytes Arrow holds at most while ``call`` runs, over what it holds before it."""
+    pool = pa.proxy_memory_pool(pa.default_memory_pool())
+    before = pa.default_memory_pool()
+    pa.set_memory_pool(pool)
+    try:
+        call()
+    finally:
+        pa.set_memory_pool(before)
+    return pool.max_memory()
+
+
+@pytest.mark.parametrize("name", ["s", "__index_level_0__"])
+def test_parquet_dictionary_of_long_texts_is_not_decoded_past_the_limit(
+    conn, storage, project, name
+):
+    value = "x" * 2_000_000
+    table = pa.table({name: dictionary_of(value, 1024), "n": range(1024)})
+    data = parquet_bytes(table)
+
+    def upload():
+        if name == "s":
+            with pytest.raises(ValueError, match="too large once unpacked"):
+                load(conn, storage, project, data, max_bytes=10_000_000)
+        else:  # the index is not a column of the dataset, so it is never decoded
+            ds = ingest.ingest_csv(
+                storage,
+                conn,
+                project.id,
+                "d",
+                DatasetType.TRAIN,
+                io.BytesIO(data),
+                max_bytes=10_000_000,
+            )
+            assert ds.schema == [("n", "int64")]
+
+    assert peak_of(upload) < 100_000_000
+
+
+def test_parquet_lists_over_the_limit_are_refused_before_they_are_read(conn, storage, project):
+    offsets = pa.array(range(0, 1024 * 20_000 + 1, 20_000), pa.int32())
+    lists = pa.ListArray.from_arrays(offsets, pa.repeat(pa.scalar(0, pa.int8()), 1024 * 20_000))
+    data = parquet_bytes(pa.table({"items": lists}))
+
+    def upload():
+        with pytest.raises(ValueError, match="too large once unpacked"):
+            load(conn, storage, project, data, max_bytes=10_000_000)
+
+    assert peak_of(upload) < 10_000_000
+
+
+def test_parquet_lists_and_structs_of_repeated_texts(conn, storage, project):
+    table = pa.table(
+        {
+            "items": pa.array([["a", "a"], None], pa.list_(pa.string())),
+            "pair": pa.array([{"k": "a"}, {"k": "b"}]),
+        }
+    )
+    _, df = load(conn, storage, project, parquet_bytes(table))
+    assert df["items"][0] == '["a","a"]' and df["pair"][1] == '{"k":"b"}'
+
+
+@pytest.mark.parametrize(
+    "column",
+    [
+        pa.array([-1_000_000], pa.date32()),
+        pa.array([10**15], pa.timestamp("s")),
+    ],
+)
+def test_parquet_dates_no_date_holds_are_refused(conn, storage, project, column):
+    with pytest.raises(IngestError, match="outside the years 1 to 9999"):
+        load(conn, storage, project, parquet_bytes(pa.table({"d": column})))
+
+
+def test_parquet_value_that_cannot_be_read_is_refused(conn, storage, project):
+    lists = pa.array([[10**15]], pa.list_(pa.timestamp("s")))
+    with pytest.raises(IngestError, match="could not read the Parquet file"):
+        load(conn, storage, project, parquet_bytes(pa.table({"d": lists})))
+
+
+def test_workbook_with_oversized_styles_is_refused(conn, storage, project):
+    book = rezip(
+        xlsx_bytes(["a"], [1]),
+        "xl/styles.xml",
+        lambda xml: xml.replace(b"</styleSheet>", b" " * (9 * 2**20) + b"</styleSheet>"),
+    )
+    with pytest.raises(IngestError, match="styles or other parts are too large"):
+        load(conn, storage, project, book)

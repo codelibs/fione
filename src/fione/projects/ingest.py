@@ -64,10 +64,33 @@ _OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"  # .xls, and an .xlsx with a pa
 _PARQUET_BATCH_ROWS = 1024
 _SHEET_MAX_ROWS = 1_048_576  # what Excel holds; a file can claim any row number
 _INDEX_COLUMN = re.compile(r"__index_level_\d+__")  # an unnamed index that pandas wrote
+# The bytes one value of a Parquet physical type takes once read, at least.
+_PHYSICAL_BYTES = {"BOOLEAN": 1, "INT32": 4, "INT64": 8, "INT96": 8, "FLOAT": 4, "DOUBLE": 8}
+_DATE_DAYS = (-719_162, 2_932_896)  # 0001-01-01 to 9999-12-31, in days from 1970-01-01
+_UNITS_A_SECOND = {"s": 1, "ms": 10**3, "us": 10**6, "ns": 10**9}
+# openpyxl reads these parts of a workbook whole into objects, which take far more than their
+# text: 15 MB of styles took 2 GB of memory. Worksheets are read a row at a time.
+_WHOLE_PARTS = frozenset(
+    {
+        "[Content_Types].xml",
+        "xl/workbook.xml",
+        "xl/_rels/workbook.xml.rels",
+        "xl/styles.xml",
+        "docProps/core.xml",
+        "docProps/custom.xml",
+    }
+)
+_WHOLE_PART_BYTES = 8 * 2**20
+_TEXTS_PART_BYTES = 256 * 2**20  # any other XML outside the worksheets: the shared texts
 
 
 class IngestError(Exception):
     """The upload is not a file Fione can read; the message is meant for the user."""
+
+
+class _TooLarge(Exception):
+    """A Parquet file or a workbook over the size limit once read, told apart from the errors of
+    reading a damaged one."""
 
 
 _PARSE_ERROR = re.compile(r"Expected (\d+) columns?, got (\d+)")
@@ -769,6 +792,42 @@ def _plain_type(dtype: pa.DataType) -> pa.DataType:
     return pa.string()  # text, bytes of text, nothing at all, and lists and objects
 
 
+def _decoded_bytes(column: pa.Array) -> int:
+    """About what ``column`` holds once its dictionaries are decoded, worked out without
+    decoding them."""
+    dtype = column.type
+    if isinstance(dtype, pa.ExtensionType):
+        return _decoded_bytes(column.storage)
+    if pa.types.is_dictionary(dtype):
+        values = column.dictionary
+        if not len(values):
+            return column.nbytes
+        try:
+            lengths = pc.binary_length(values)
+        except pa.ArrowNotImplementedError:  # not text or bytes: values of one width
+            return len(column) * (values.nbytes // len(values))
+        return (pc.sum(pc.take(lengths, column.indices)).as_py() or 0) + 4 * len(column)
+    if pa.types.is_struct(dtype):
+        return sum(_decoded_bytes(column.field(i)) for i in range(dtype.num_fields))
+    if pa.types.is_list(dtype) or pa.types.is_large_list(dtype) or pa.types.is_map(dtype):
+        return _decoded_bytes(column.flatten()) + 4 * len(column)
+    return column.nbytes
+
+
+def _check_dates(column: pa.Array, name: str) -> None:
+    """Refuse a date or a time outside the years a date holds: it would be stored and then fail
+    every later read of the dataset."""
+    if pa.types.is_date32(column.type):
+        values, (low, high) = column.cast(pa.int32()), _DATE_DAYS
+    else:
+        scale = 86_400 * _UNITS_A_SECOND[column.type.unit]
+        values = column.cast(pa.int64())
+        low, high = _DATE_DAYS[0] * scale, (_DATE_DAYS[1] + 1) * scale - 1
+    found = pc.min_max(values).as_py()
+    if found["min"] is not None and not (low <= found["min"] and found["max"] <= high):
+        raise IngestError(f"column {name!r} has a date outside the years 1 to 9999")
+
+
 def _plain_column(column: pa.Array, name: str) -> pa.Array:
     """``column`` as ``_plain_type`` of its type: a list or an object as its JSON text, and an
     empty text as missing, as an empty CSV cell."""
@@ -779,8 +838,8 @@ def _plain_column(column: pa.Array, name: str) -> pa.Array:
         column = column.storage
     if pa.types.is_dictionary(column.type):
         return _plain_column(column.dictionary_decode(), name)
-    if pa.types.is_nested(column.type):
-        return pa.array([_json_text(v) for v in column.to_pylist()], pa.string())
+    if pa.types.is_nested(column.type):  # one row's objects at a time
+        return pa.array([_json_text(column[i].as_py()) for i in range(len(column))], pa.string())
     target = _plain_type(column.type)
     if column.type != target:
         try:
@@ -794,7 +853,62 @@ def _plain_column(column: pa.Array, name: str) -> pa.Array:
             raise
     if pa.types.is_string(target):
         column = pc.if_else(pc.equal(column, ""), pa.scalar(None, target), column)
+    elif pa.types.is_date32(target) or pa.types.is_timestamp(target):
+        _check_dates(column, name)
     return column
+
+
+def _check_parquet_size(source: pq.ParquetFile, max_bytes: int) -> None:
+    """Refuse a file whose own account of itself is over ``max_bytes``, before any of it is read:
+    the values of a list, which the rows do not bound, are counted here."""
+    meta, columns = source.metadata, source.schema
+    widths = [
+        columns.column(i).length
+        if columns.column(i).physical_type == "FIXED_LEN_BYTE_ARRAY"
+        else _PHYSICAL_BYTES.get(columns.column(i).physical_type, 4)
+        for i in range(len(columns))
+    ]
+    total = 0
+    for group in map(meta.row_group, range(meta.num_row_groups)):
+        for i, width in enumerate(widths):
+            chunk = group.column(i)
+            total += max(chunk.total_uncompressed_size, chunk.num_values * width)
+    if total > max_bytes:
+        raise _TooLarge
+
+
+def _write_plain(source: pq.ParquetFile, out: Path, max_bytes: int) -> tuple[int, pa.Schema]:
+    fields = [
+        (i, field)
+        for i, field in enumerate(source.schema_arrow)
+        if not _INDEX_COLUMN.fullmatch(field.name)
+    ]
+    names = unique_names([field.name for _, field in fields])
+    schema = pa.schema([(n, _plain_type(f.type)) for n, (_, f) in zip(names, fields, strict=True)])
+    rows, decoded = 0, 0
+    pending: list[pa.RecordBatch] = []
+    pending_rows, group_rows = 0, _group_rows(len(names))
+    with pq.ParquetWriter(out, schema) as writer:
+        for batch in source.iter_batches(_PARQUET_BATCH_ROWS, use_threads=False):
+            # checked before the dictionaries are decoded and the lists become text
+            if decoded + sum(_decoded_bytes(batch.column(i)) for i, _ in fields) > max_bytes:
+                raise _TooLarge
+            columns = [
+                _plain_column(batch.column(i), n) for n, (i, _) in zip(names, fields, strict=True)
+            ]
+            plain = pa.RecordBatch.from_arrays(columns, schema=schema)
+            rows += plain.num_rows
+            decoded += plain.nbytes
+            if decoded > max_bytes:
+                raise _TooLarge
+            pending.append(plain)
+            pending_rows += plain.num_rows
+            if pending_rows >= group_rows:
+                writer.write_table(pa.Table.from_batches(pending, schema))
+                pending, pending_rows = [], 0
+        if pending:
+            writer.write_table(pa.Table.from_batches(pending, schema))
+    return rows, schema
 
 
 def _convert_parquet(path: Path, out: Path, max_bytes: int) -> tuple[int, pa.Schema]:
@@ -802,41 +916,23 @@ def _convert_parquet(path: Path, out: Path, max_bytes: int) -> tuple[int, pa.Sch
     the size of the file does not."""
     try:
         with pq.ParquetFile(path) as source:
-            fields = [
-                (i, field)
-                for i, field in enumerate(source.schema_arrow)
-                if not _INDEX_COLUMN.fullmatch(field.name)
+            _check_parquet_size(source, max_bytes)
+            columns = source.schema
+            texts = [  # read as dictionaries, so that their size is known before they are decoded
+                columns.column(i).path
+                for i in range(len(columns))
+                if columns.column(i).physical_type == "BYTE_ARRAY"
             ]
-            names = unique_names([field.name for _, field in fields])
-            schema = pa.schema(
-                [(n, _plain_type(f.type)) for n, (_, f) in zip(names, fields, strict=True)]
-            )
-            rows, decoded = 0, 0
-            pending: list[pa.RecordBatch] = []
-            pending_rows, group_rows = 0, _group_rows(len(names))
-            with pq.ParquetWriter(out, schema) as writer:
-                for batch in source.iter_batches(_PARQUET_BATCH_ROWS, use_threads=False):
-                    columns = [
-                        _plain_column(batch.column(i), n)
-                        for n, (i, _) in zip(names, fields, strict=True)
-                    ]
-                    plain = pa.RecordBatch.from_arrays(columns, schema=schema)
-                    rows += plain.num_rows
-                    decoded += plain.nbytes
-                    if decoded > max_bytes:
-                        raise ValueError("too large once unpacked")
-                    pending.append(plain)
-                    pending_rows += plain.num_rows
-                    if pending_rows >= group_rows:
-                        writer.write_table(pa.Table.from_batches(pending, schema))
-                        pending, pending_rows = [], 0
-                if pending:
-                    writer.write_table(pa.Table.from_batches(pending, schema))
-    except (pa.ArrowException, OSError) as e:
+        with pq.ParquetFile(path, read_dictionary=texts) as source:
+            return _write_plain(source, out, max_bytes)
+    except _TooLarge:
+        raise ValueError("too large once unpacked") from None
+    except (IngestError, MemoryError):
+        raise
+    except Exception as e:  # Arrow and the conversion raise many types on a damaged file
         if isinstance(e, OSError) and e.errno:  # the disk, not the file
             raise
         raise IngestError("could not read the Parquet file") from e
-    return rows, schema
 
 
 def _cell_text(value) -> str:
@@ -885,17 +981,30 @@ def _write_sheet(rows: Iterable[tuple], out: Path, max_bytes: int) -> bool:
     return multiline
 
 
-class _TooLarge(Exception):
-    """A workbook over the size limit, told apart from the errors of reading a damaged one."""
+def _check_workbook_size(path: Path, max_bytes: int) -> None:
+    with zipfile.ZipFile(path) as archive:
+        members = archive.infolist()
+    if sum(member.file_size for member in members) > max_bytes:
+        raise _TooLarge
+    for member in members:
+        name = member.filename
+        if name in _WHOLE_PARTS:
+            cap = _WHOLE_PART_BYTES
+        elif name.endswith((".xml", ".rels")) and not name.startswith("xl/worksheets/"):
+            cap = _TEXTS_PART_BYTES
+        else:
+            continue
+        if member.file_size > cap:
+            raise IngestError(
+                "could not read the Excel file: its styles or other parts are too large"
+            )
 
 
 def _sheet_to_csv(path: Path, out: Path, max_bytes: int) -> bool:
     """The first worksheet of an Excel workbook as CSV (see ``_write_sheet``), a formula as the
     value saved with it. ``max_bytes`` bounds the unpacked workbook and the CSV."""
     try:
-        with zipfile.ZipFile(path) as archive:
-            if sum(member.file_size for member in archive.infolist()) > max_bytes:
-                raise _TooLarge
+        _check_workbook_size(path, max_bytes)
         # given as a file: openpyxl refuses a path without an Excel suffix
         with path.open("rb") as f:
             book = openpyxl.load_workbook(f, read_only=True, data_only=True, keep_links=False)
