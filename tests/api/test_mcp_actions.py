@@ -29,6 +29,7 @@ ACTIONS = READS | {
     "predict",
     "search_inputs",
     "set_model_alias",
+    "retrain_model",
 }
 CONFIG = {"target": "species", "max_runtime_secs": 30}
 

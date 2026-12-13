@@ -17,6 +17,7 @@ from fione.tools.registry import Tool, ToolContext, ToolError, register_action
 
 _ID = {"type": "integer", "minimum": 1, "maximum": 2**63 - 1}  # SQLite integers
 _PROJECT = {"type": "string", "maxLength": 64}
+_ALIAS = {"type": "string", "maxLength": 32, "description": "instead of model_id: its name"}
 _NAME = {"type": "string", "maxLength": 100, "description": "optional name of the job"}
 
 
@@ -101,6 +102,32 @@ def _start_training(ctx: ToolContext, args: dict) -> dict:
     )
 
 
+def _picked(ctx: ToolContext, args: dict) -> int:
+    """The model ``model_id`` or ``model_alias`` means, in a project the user may read."""
+    try:
+        return aliases.pick_model(
+            ctx.conn, args["project_id"], args.get("model_id"), args.get("model_alias")
+        )
+    except aliases.AliasNotFound:
+        raise ToolError("no model has this name") from None
+
+
+def _retrain_model(ctx: ToolContext, args: dict) -> dict:
+    def submit() -> Job:
+        if models.get_model(ctx.conn, args["model_id"]).project_id != args["project_id"]:
+            raise models.ModelNotFound(args["model_id"])
+        return models.submit_retrain(
+            ctx.conn,
+            ctx.storage,
+            ctx.user,
+            args["model_id"],
+            args["dataset_id"],
+            name=_name(args),
+        )
+
+    return _submit(ctx, args["project_id"], submit)
+
+
 def _start_batch_predict(ctx: ToolContext, args: dict) -> dict:
     return _submit(
         ctx,
@@ -109,7 +136,7 @@ def _start_batch_predict(ctx: ToolContext, args: dict) -> dict:
             ctx.conn,
             ctx.user,
             args["project_id"],
-            args["model_id"],
+            _picked(ctx, args),
             args["dataset_id"],
             include_columns=args.get("include_columns"),
             name=_name(args),
@@ -200,6 +227,7 @@ for _tool in (
             {
                 "project_id": _PROJECT,
                 "model_id": _ID,
+                "model_alias": _ALIAS,
                 "dataset_id": _ID,
                 "include_columns": {
                     "type": "array",
@@ -208,7 +236,7 @@ for _tool in (
                 "include_contributions": {"type": "boolean", "default": False},
                 "name": _NAME,
             },
-            ["project_id", "model_id", "dataset_id"],
+            ["project_id", "dataset_id"],
         ),
         False,
         _start_batch_predict,
@@ -229,6 +257,19 @@ for _tool in (
         ),
         False,
         _run_module,
+    ),
+    Tool(
+        "retrain_model",
+        "Queue a training on another train dataset with the settings a model was trained with; "
+        "the new model records it as its parent. Names such as `production` stay where they are "
+        "(set_model_alias moves them). Returns the job.",
+        _schema(
+            {"project_id": _PROJECT, "model_id": _ID, "dataset_id": _ID, "name": _NAME},
+            ["project_id", "model_id", "dataset_id"],
+        ),
+        False,
+        _retrain_model,
+        frozenset({Scope.TRAIN}),
     ),
     Tool(
         "set_model_alias",
