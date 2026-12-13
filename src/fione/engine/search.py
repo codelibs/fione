@@ -378,9 +378,12 @@ def run_family(
     first_deadline: Deadline | None = None,
     quantile: float | None = None,
     embedding=None,
+    trial_offset: int = 0,
 ) -> FamilyResult:
     """Search family ``name`` within ``deadline``; ``y`` is float targets or class codes 0..k-1.
-    ``folds`` holds ``repeats`` runs of folds (see ``repeat_folds``).
+    ``folds`` holds ``repeats`` runs of folds (see ``repeat_folds``). ``trial_offset`` is added
+    to the trial numbers of the log and the result, for a family searched again (with another
+    ``seed``) so that its trials keep numbers of their own.
 
     ``first_deadline`` (a later one than ``deadline``) bounds the first trial instead of
     ``deadline``: a family whose share is too short for one trial still gets a whole one, and
@@ -487,7 +490,7 @@ def run_family(
             study.tell(trial, state=optuna.trial.TrialState.PRUNED)
         else:
             study.tell(trial, outcome.score)
-            leaders.append((outcome, params, trial.number, trial_secs))
+            leaders.append((outcome, params, trial.number + trial_offset, trial_secs))
             leaders.sort(key=lambda leader: leader[0].score)  # stable: earlier trials first
             del leaders[TOP_TRIALS:]  # drops the models of the trials left behind
             best = leaders[0][0]
@@ -501,7 +504,7 @@ def run_family(
         finished += 1
         data = {
             "family": name,
-            "trial": trial.number,
+            "trial": trial.number + trial_offset,
             "state": outcome.state,
             "score": outcome.score,
             "params": params,

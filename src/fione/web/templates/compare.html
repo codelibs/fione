@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, breadcrumb with context %}
+{% block title %}{{ t('compare.title') }} · {{ ctx.project.name }}{% endblock %}
+{% block content %}
+{% set pid = ctx.project.id %}
+{% macro setting(value) %}{% if value is none %}—{% else %}{{ t(value[1]) if value[1] else value[0] }}{% endif %}{% endmacro %}
+<div class="container page">
+  {{ breadcrumb(t, ctx.project, t('compare.title'), section="models") }}
+  <header class="page-header">
+    <h1 class="page-header__title">{{ t('compare.title') }}</h1>
+    <p class="page-header__lead text-muted">{{ t('compare.lead') }}</p>
+  </header>
+
+  {% if choices|length > 1 %}
+  <form class="card card-padded cluster" method="get" action="/projects/{{ pid }}/models/compare">
+    {% for key, label in (("a", "compare.first"), ("b", "compare.second")) %}
+    {% set picked = chosen[loop.index0] %}
+    <div class="field">
+      <label class="field__label" for="compare-{{ key }}">{{ t(label) }}</label>
+      <select class="input input-md" id="compare-{{ key }}" name="{{ key }}">
+        {% for r in choices %}<option value="{{ r.id }}"{% if picked == r.id|string %} selected{% endif %}>{{ r.name }} (#{{ r.id }})</option>{% endfor %}
+      </select>
+    </div>
+    {% endfor %}
+    <button type="submit" class="btn btn-primary">{{ t('compare.submit') }}</button>
+  </form>
+  {% else %}
+  <p class="empty-line text-muted">{{ t('compare.too_few') }}</p>
+  {% endif %}
+  {% if same %}<div class="alert alert-warning" role="note">{{ icon("alert") }}<span>{{ t('compare.same_model') }}</span></div>{% endif %}
+
+  {% if sides %}
+  {% for key, shown in (("compare.warn_task", other_task), ("compare.warn_target", other_target and not other_task), ("compare.warn_data", other_data)) if shown %}
+  <div class="alert alert-warning compare-warning" role="note">{{ icon("alert") }}<span>{{ t(key) }}</span></div>
+  {% endfor %}
+
+  <section class="card card-padded stack-tight" aria-labelledby="overview-title">
+    <h2 class="section-header__title" id="overview-title">{{ t('compare.overview') }}</h2>
+    <div class="table-wrap" tabindex="0" role="region" aria-labelledby="overview-title">
+      <table class="table" id="compare-overview">
+        <thead>
+          <tr>
+            <td></td>
+            {% for side in sides %}<th scope="col"><a href="/projects/{{ pid }}/models/{{ side.record.id }}">{{ side.record.name }} (#{{ side.record.id }})</a></th>{% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">{{ t('models.col.task') }}</th>{% for s in sides %}<td>{{ t('task.' ~ s.record.task) if s.record.task in ("classification", "regression") else s.record.task }}</td>{% endfor %}</tr>
+          <tr><th scope="row">{{ t('model.cfg.target') }}</th>{% for s in sides %}<td class="cell-value">{{ s.record.target }}</td>{% endfor %}</tr>
+          <tr><th scope="row">{{ t('compare.data') }}</th>{% for s in sides %}<td>{{ s.dataset if s.dataset is not none else "—" }}</td>{% endfor %}</tr>
+          <tr><th scope="row">{{ t('models.col.algorithm') }}</th>{% for s in sides %}<td class="cell-value">{{ s.record.best_model }}</td>{% endfor %}</tr>
+          <tr><th scope="row">{{ t('models.col.trained') }}</th>{% for s in sides %}<td><time datetime="{{ s.record.created_at|iso }}">{{ t('time.utc', time=s.record.created_at|utc) }}</time></td>{% endfor %}</tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  {% if metric_rows %}
+  <section class="card card-padded stack-tight" aria-labelledby="metrics-title">
+    <h2 class="section-header__title" id="metrics-title">{{ t('compare.metrics') }}</h2>
+    <div class="table-wrap" tabindex="0" role="region" aria-labelledby="metrics-title">
+      <table class="table table-compact" id="compare-metrics">
+        <thead><tr><th scope="col">{{ t('compare.metric') }}</th><th scope="col" class="num">{{ t('compare.first') }}</th><th scope="col" class="num">{{ t('compare.second') }}</th><th scope="col" class="num">{{ t('compare.change') }}</th></tr></thead>
+        <tbody>
+          {% for m in metric_rows %}
+          <tr><th scope="row">{{ t('metric.' ~ m.name) if m.known else m.name }}</th>{% for side in ("a", "b") %}<td class="num">{{ m[side]|cellnum if m[side] is not none else "—" }}{% if m.better == side %} <span class="badge badge-success">{{ t('compare.better') }}</span>{% endif %}</td>{% endfor %}<td class="num">{{ m.change if m.change is not none else "—" }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% endif %}
+
+  <section class="card card-padded stack-tight" aria-labelledby="settings-title">
+    <h2 class="section-header__title" id="settings-title">{{ t('compare.settings') }}</h2>
+    {% if differences %}
+    <div class="table-wrap" tabindex="0" role="region" aria-labelledby="settings-title">
+      <table class="table table-compact" id="compare-settings">
+        <thead><tr><th scope="col">{{ t('compare.setting') }}</th><th scope="col">{{ t('compare.first') }}</th><th scope="col">{{ t('compare.second') }}</th></tr></thead>
+        <tbody>
+          {% for d in differences %}
+          <tr><th scope="row">{{ t('train.f.' ~ d.name) if d.name not in ("target", "max_runtime_secs", "ignored_columns") else t('model.cfg.' ~ d.name) }}</th><td class="cell-value">{{ setting(d.a) }}</td><td class="cell-value">{{ setting(d.b) }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="text-muted">{{ t('compare.same_settings') }}</p>
+    {% endif %}
+  </section>
+
+  {% if columns %}
+  <section class="card card-padded stack-tight" aria-labelledby="columns-title">
+    <h2 class="section-header__title" id="columns-title">{{ t('compare.columns') }}</h2>
+    <div class="table-wrap" tabindex="0" role="region" aria-labelledby="columns-title">
+      <table class="table table-compact" id="compare-columns">
+        <thead><tr><th scope="col">{{ t('compare.column') }}</th><th scope="col">{{ t('compare.first') }}</th><th scope="col">{{ t('compare.second') }}</th></tr></thead>
+        <tbody>
+          {% for name, in_a, in_b in columns %}
+          <tr><th scope="row">{{ name }}</th><td>{{ t('common.yes') if in_a else "—" }}</td><td>{{ t('common.yes') if in_b else "—" }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

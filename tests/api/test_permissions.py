@@ -84,6 +84,12 @@ def run(df, params, ctx):
 """
 READ = e(401, 200, 200, 200, 200, 404, 200)
 IRIS_ROWS = iris_frame().drop(columns="species").head(2).to_dict("records")
+SEARCH = {
+    "vary": {"petal length (cm)": {"min": 1, "max": 7}},
+    "goal": "maximize",
+    "class_name": "virginica",
+    "trials": 10,
+}
 WRITE_201 = e(401, 403, 201, 201, 201, 404, 403)
 ADMIN_ONLY = (401, 403, 403, 403)
 
@@ -497,6 +503,29 @@ ROWS = [
         "/api/v1/models/{M}/partial-dependence",
         e(401, 404, 404, 404, 404, 404, 404),
         json=lambda v: {"column": "petal length (cm)", "dataset_id": v["D2"]},
+        note="dataset of another project",
+    ),
+    Row(
+        "POST",
+        M + "/input-search",
+        "/api/v1/models/{M}/input-search",
+        READ,
+        json=SEARCH,
+    ),
+    Row(
+        "POST",
+        M + "/input-search",
+        "/api/v1/models/{M2}/input-search",
+        e(401, 404, 404, 404, 200, 200, 404),
+        json=SEARCH,
+        note="model of another project",
+    ),
+    Row(
+        "POST",
+        M + "/input-search",
+        "/api/v1/models/{M}/input-search",
+        e(401, 404, 404, 404, 404, 404, 404),
+        json=lambda v: {**SEARCH, "dataset_id": v["D2"]},
         note="dataset of another project",
     ),
     Row(
