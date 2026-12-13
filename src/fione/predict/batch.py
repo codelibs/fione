@@ -5,10 +5,10 @@ from collections.abc import Iterator, Sequence
 import numpy as np
 import pandas as pd
 
+from fione.data.numbers import THOUSANDS_NUMBER, marked_numbers
 from fione.engine import explain
 from fione.engine.config import ConfigError
 from fione.engine.model import TrainedModel
-from fione.projects.ingest import THOUSANDS_NUMBER, marked_numbers
 
 PREDICT = "predict"
 CHUNK_ROWS = 50_000

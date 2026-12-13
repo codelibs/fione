@@ -436,6 +436,7 @@ ROWS = [
     ),
     Row("GET", M, "/api/v1/models/999999", e(401, 404, 404, 404, 404, 404, 404), note="missing"),
     Row("GET", M + "/export", "/api/v1/models/{M}/export", READ),
+    Row("GET", M + "/export/mlflow", "/api/v1/models/{M}/export/mlflow", READ),
     Row("GET", M + "/serving", "/api/v1/models/{M}/serving", READ),
     Row("GET", M + "/serving/info", "/api/v1/models/{M}/serving/info", READ),
     Row(

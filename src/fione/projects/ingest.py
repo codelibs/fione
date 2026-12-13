@@ -20,6 +20,11 @@ import pyarrow.compute as pc
 import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
 
+from fione.data.numbers import FLOAT_MARK as _FLOAT_MARK
+from fione.data.numbers import MAX_EXACT_FLOAT_INT as _MAX_EXACT_FLOAT_INT
+from fione.data.numbers import NULL_TEXTS as _NULL_TEXTS
+from fione.data.numbers import PLAIN_NUMBER as _PLAIN_NUMBER
+from fione.data.numbers import THOUSANDS_NUMBER, marked_numbers  # noqa: F401
 from fione.projects import service
 from fione.projects.service import Dataset, DatasetType
 from fione.schema import clean_text
@@ -44,7 +49,6 @@ _EXPORT_BATCH_ROWS = 50_000
 _PAGE_BATCH_ROWS = 8192  # read_dataset_rows
 _DELIMITERS = ",;\t|"
 _SNIFF_ROWS = 20
-_MAX_EXACT_FLOAT_INT = 2**53  # integers up to this magnitude survive a float64 round trip
 # A JSON array is read whole: json.load held about 5.6 times the file (1 GB for a 179 MB array),
 # so a larger one is refused with a pointer to JSON Lines, which is read a line at a time.
 JSON_ARRAY_MAX_BYTES = 200 * 2**20
@@ -306,15 +310,7 @@ def _widen_columns(
     }
 
 
-# 1,234 and 1,234,567.8 (no leading zero), or plain digits without leading zeros
-THOUSANDS_NUMBER = r"^-?([1-9][0-9]{0,2}(,[0-9]{3})+|0|[1-9][0-9]*)(\.[0-9]+)?$"
-# a number the reader reads (a sign, a point at either end, an exponent), without a leading zero
-_PLAIN_NUMBER = r"^[+-]?((0|[1-9][0-9]*)(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$"
-_FLOAT_MARK = r"[.eE]"
 _SMALL_INTEGER = r"^(-?[1-9][0-9]{0,14}|0)$"  # at most 15 digits: a float64 holds it exactly
-# what the CSV reader reads as missing, and ?, which it reads as text; in a column of numbers a
-# cell like this, after trimming blanks, is missing
-_NULL_TEXTS = pa.array([*pacsv.ConvertOptions().null_values, "?"])
 
 
 def _group_rows(columns: int) -> int:
@@ -343,31 +339,6 @@ def _integers(numbers: pa.Array) -> pa.Array:
     thousands separators."""
     whole = pc.filter(numbers, pc.invert(pc.match_substring_regex(numbers, _FLOAT_MARK)))
     return pc.replace_substring_regex(pc.replace_substring(whole, ",", ""), r"^\+", "")
-
-
-def marked_numbers(levels: pd.Series) -> pd.Series:
-    """The values of ``levels`` (the values a model learned for a text column) that have blanks
-    around them or are ``?``, the numbers first, when all of them are numbers or missing markers
-    once trimmed, one is a number, and none is beyond what an upload reads as a number (see
-    ``_number_columns``): the column an upload now reads as numbers. Empty when the levels are
-    anything else."""
-    text = levels[levels.map(lambda value: isinstance(value, str))]
-    trimmed = text.str.strip()
-    marked = text[(text != trimmed) | (trimmed == "?")]
-    markers = trimmed.isin(_NULL_TEXTS.to_pylist())
-    numbers = trimmed[~markers]
-    none = marked.iloc[:0]
-    if not len(marked) or not len(numbers) or len(text) != len(levels):
-        return none
-    if not (numbers.str.fullmatch(_PLAIN_NUMBER) | numbers.str.fullmatch(THOUSANDS_NUMBER)).all():
-        return none
-    fraction = numbers.str.contains(_FLOAT_MARK).any()
-    whole = numbers[~numbers.str.contains(_FLOAT_MARK)].str.replace(",", "").str.lstrip("+")
-    limit = _MAX_EXACT_FLOAT_INT if fraction else 2**63 - 1
-    if any(abs(int(value)) > limit for value in whole):
-        return none
-    is_marker = markers[marked.index]
-    return pd.concat([marked[~is_marker], marked[is_marker]])  # a number first, to show
 
 
 def _scan_number_column(file: pq.ParquetFile, name: str, thousands: bool) -> pa.DataType | None:

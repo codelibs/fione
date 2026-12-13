@@ -26,6 +26,7 @@ from fione.api.routes_jobs import EXPORT_KIND, start_export
 from fione.api.routes_models import (
     export_response,
     import_upload,
+    mlflow_response,
     serving_bundle_of,
     too_large_for_import,
 )
@@ -44,6 +45,7 @@ from fione.models import aliases, explanations
 from fione.models import service as models
 from fione.models.bundle import BundleError
 from fione.models.explanations import model_columns
+from fione.models.mlflow_export import NotExportable
 from fione.models.service import ModelNotFound, ModelRecord
 from fione.models.transfer import ModelImportError
 from fione.modules.registry import redact
@@ -1355,6 +1357,20 @@ def _model_view(
         # the language switch returns to the tab, never to a POST-only path
         here=f"/projects/{ctx.project.id}/models/{record.id}?tab={tab}",
     )
+
+
+@router.get("/projects/{pid}/models/{mid}/export/mlflow")
+def export_mlflow_model(request: Request, conn: Conn, pid: str, mid: str) -> Response:
+    ctx = page(request, conn, pid)
+    record = model_in(conn, ctx, mid)
+    try:
+        return mlflow_response(request, record)
+    except NotExportable:
+        raise UiError(409, "models.error.export_mlflow") from None
+    except UntrustedArtifactError:
+        raise UiError(409, "models.error.export_unverified") from None
+    except ModelNotFound:
+        raise UiError(404, "models.error.export") from None
 
 
 @router.get("/projects/{pid}/models/{mid}/export")
