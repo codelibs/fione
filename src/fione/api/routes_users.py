@@ -1,13 +1,15 @@
 """User management (admin only) and API tokens (one's own; admins may manage anyone's)."""
 
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, Query
 
-from fione.api.deps import AdminUser, Conn, CurrentUser
+from fione.api.deps import AdminUser, AuthDep, Conn, CurrentUser, token_scopes
 from fione.api.errors import ApiError, not_found, service_errors
 from fione.api.schemas import IdPath, TokenIn, UserIn, UserPatch, token_out, user_out
 from fione.api.security import password_work
 from fione.auth import service as auth_service
-from fione.auth.roles import Role
+from fione.auth.roles import ALL_SCOPES, Role, Scope
 
 router = APIRouter(tags=["users"])
 
@@ -17,7 +19,9 @@ def list_users(admin: AdminUser, conn: Conn) -> list[dict]:
     return [user_out(u) for u in auth_service.list_users(conn)]
 
 
+# A token that could create an account or reset a password could log in with every right.
 @router.post("/users", status_code=201)
+@token_scopes(*ALL_SCOPES)
 def create_user(body: UserIn, admin: AdminUser, conn: Conn) -> dict:
     with password_work(), service_errors():
         user = auth_service.create_user(conn, body.username, body.password, body.role)
@@ -25,6 +29,7 @@ def create_user(body: UserIn, admin: AdminUser, conn: Conn) -> dict:
 
 
 @router.patch("/users/{user_id}")
+@token_scopes(*ALL_SCOPES)
 def update_user(user_id: IdPath, body: UserPatch, admin: AdminUser, conn: Conn) -> dict:
     """Change the role and/or reset the password (which ends the user's sessions); one's own
     admin role cannot be given up (409)."""
@@ -50,9 +55,25 @@ def delete_user(user_id: IdPath, admin: AdminUser, conn: Conn) -> None:
 
 
 @router.post("/tokens", status_code=201)
-def create_token(body: TokenIn, user: CurrentUser, conn: Conn) -> dict:
-    """A new API token for the caller; the plaintext ``token`` is shown only here."""
-    record, token = auth_service.create_token(conn, user.id, body.name)
+def create_token(body: TokenIn, auth: AuthDep, conn: Conn) -> dict:
+    """A new API token for the caller; the plaintext ``token`` is shown only here. A caller
+    that uses a token gets at most that token's scopes and expiry, which are the default."""
+    scopes = auth.scopes if body.scopes is None else {Scope.READ, *body.scopes}
+    if not scopes <= auth.scopes:
+        message = "a token cannot create a token with scopes it does not have"
+        raise ApiError(403, "insufficient_scope", message)
+    expires_at = body.expires_at
+    if auth.expires_at is not None:
+        limit = datetime.fromisoformat(auth.expires_at).replace(tzinfo=UTC)
+        if expires_at is None:
+            expires_at = limit
+        elif expires_at > limit:
+            message = "a token cannot create a token that expires after it does"
+            raise ApiError(403, "forbidden", message)
+    with service_errors():
+        record, token = auth_service.create_token(
+            conn, auth.user.id, body.name, scopes=scopes, expires_at=expires_at
+        )
     return {**token_out(record), "token": token}
 
 

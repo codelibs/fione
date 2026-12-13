@@ -1587,11 +1587,36 @@ def read_dataset_rows(
     return pa.Table.from_batches(batches).to_pandas()
 
 
-def export_csv(storage: Storage, dataset: Dataset) -> Iterator[bytes]:
-    """The dataset as UTF-8 CSV with a header, yielded in batches of rows."""
+# How a spreadsheet tells a formula, in full width too; a plain number that starts so is none.
+_FORMULA = r"^[=+\-@\t\r＝＋－＠]"
+_NUMBER = r"^[+\-][0-9][0-9,]*(\.[0-9]+)?([eE][+\-]?[0-9]+)?%?$"
+
+
+def _as_text(column: pa.Array) -> pa.Array:
+    """``column`` with a ``'`` before each text a spreadsheet would take for a formula."""
+    if pa.types.is_dictionary(column.type):
+        column = column.cast(column.type.value_type)
+    if not (pa.types.is_string(column.type) or pa.types.is_large_string(column.type)):
+        return column
+    formula = pc.and_not(
+        pc.match_substring_regex(column, _FORMULA), pc.match_substring_regex(column, _NUMBER)
+    )
+    quote = pa.scalar("'", column.type)
+    marked = pc.binary_join_element_wise(quote, column, pa.scalar("", column.type))
+    return pc.if_else(formula, marked, column)
+
+
+def export_csv(storage: Storage, dataset: Dataset, *, spreadsheet: bool = False) -> Iterator[bytes]:
+    """The dataset as UTF-8 CSV with a header, yielded in batches of rows. For a
+    ``spreadsheet``, texts and column names it would run as formulas are written as text."""
     with storage.open_read(dataset.key) as f:
         batches = pq.ParquetFile(f).iter_batches(batch_size=_EXPORT_BATCH_ROWS)
         for number, batch in enumerate(batches):
+            if spreadsheet:
+                names = _as_text(pa.array(batch.schema.names, pa.string())).to_pylist()
+                batch = pa.RecordBatch.from_arrays(
+                    [_as_text(column) for column in batch.columns], names=names
+                )
             out = io.BytesIO()
             pacsv.write_csv(batch, out, pacsv.WriteOptions(include_header=number == 0))
             yield out.getvalue()
