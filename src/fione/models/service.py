@@ -56,6 +56,7 @@ class ModelRecord:
     description: str = ""
     aliases: tuple[str, ...] = ()  # the names pointing here (fione.models.aliases), sorted
     parent_model_id: int | None = None  # the model whose settings this one was trained with
+    extra_dataset_ids: tuple[int, ...] = ()  # other datasets it learned from
 
 
 # the names pointing at the model of the row; they hold no spaces
@@ -93,6 +94,7 @@ def _record(row: sqlite3.Row) -> ModelRecord:
         description=row["description"],
         aliases=_names(row["alias_names"]),
         parent_model_id=row["parent_model_id"],
+        extra_dataset_ids=tuple(json.loads(row["extra_dataset_ids_json"] or "[]")),
     )
 
 
@@ -141,6 +143,7 @@ def add_model(
     storage_prefix: str,
     trusted: bool = True,
     parent_model_id: int | None = None,
+    extra_dataset_ids: list[int] | None = None,
 ) -> ModelRecord:
     """Record a model whose artifact is already saved under ``storage_prefix``."""
     leaderboard = jsonable(model.leaderboard.to_dict("records"))
@@ -163,6 +166,7 @@ def add_model(
         importance=model.feature_importance.to_dict(),
         diagnostics=model.diagnostics,
         parent_model_id=parent_model_id,
+        extra_dataset_ids=extra_dataset_ids,
     )
 
 
@@ -186,14 +190,16 @@ def insert_model(
     importance: dict,
     diagnostics: dict | None = None,
     parent_model_id: int | None = None,
+    extra_dataset_ids: list[int] | None = None,
 ) -> ModelRecord:
     """Insert a ``models`` row from already-validated fields; ``diagnostics`` that cannot be
     stored as JSON (or exceed ``MAX_DIAGNOSTICS_BYTES``) become NULL."""
     cur = conn.execute(
         "INSERT INTO models (project_id, dataset_id, job_id, name, task, target, best_model,"
         " stop_reason, storage_prefix, trusted, config_json, leaderboard_json, trials_json,"
-        " metrics_json, importance_json, created_at, diagnostics_json, parent_model_id)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
+        " metrics_json, importance_json, created_at, diagnostics_json, extra_dataset_ids_json,"
+        " parent_model_id)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
         " (SELECT id FROM models WHERE id = ?))",  # a parent deleted meanwhile is none
         (
             project_id,
@@ -213,6 +219,7 @@ def insert_model(
             _dumps(importance),
             time.time(),
             _diagnostics_json(diagnostics),
+            _dumps(extra_dataset_ids) if extra_dataset_ids else None,
             parent_model_id,
         ),
     )

@@ -1541,6 +1541,13 @@ def test_the_result_page_shows_the_scores_of_labelled_data(make_client):
     world.login("ed")
     url = world.path("/projects/{p}/jobs/{predict_job}/result")
     assert 'id="scores"' not in world.client.get(url).text
+    with closing(connect(world.client)) as conn:
+        job_id = world.ids[world.p]["predict_job"]
+        row = conn.execute("SELECT result_json FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        withheld = json.loads(row[0]) | {"scores_withheld": True}
+        conn.execute("UPDATE jobs SET result_json = ? WHERE id = ?", (json.dumps(withheld), job_id))
+        conn.commit()
+    assert i18n.t("result.scores.withheld", "en") in world.client.get(url).text
     scores = {"rows": 1500, "rows_left_out": 3, "metrics": {"accuracy": 0.8125, "custom": 2.0}}
     scores["metrics"]["auc_class[0]"] = 0.5
     with closing(connect(world.client)) as conn:

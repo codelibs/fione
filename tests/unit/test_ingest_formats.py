@@ -224,6 +224,13 @@ def test_workbook_over_the_limit(conn, storage, project):
         load(conn, storage, project, book, max_bytes=200_000)
 
 
+def test_the_workbook_limit_counts_bytes_not_characters(conn, storage, project):
+    # about 2.4 MB of CSV in 0.8 million characters
+    book = xlsx_bytes(["s"], *[["\u3042" * 1000]] * 800)
+    with pytest.raises(ValueError, match="too large once unpacked"):
+        load(conn, storage, project, book, max_bytes=1_200_000)
+
+
 def test_other_binary_files_are_refused(conn, storage, project):
     with pytest.raises(IngestError, match="save it as .xlsx"):
         load(conn, storage, project, bytes.fromhex("d0cf11e0a1b11ae1") + b"\0" * 100)

@@ -104,6 +104,7 @@ def automl(ctx: JobContext) -> None:
             model=model,
             storage_prefix=prefix,
             parent_model_id=payload.get("parent_model_id"),
+            extra_dataset_ids=extra_ids,
         )
     except BaseException:
         try:
