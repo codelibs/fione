@@ -33,6 +33,7 @@ from fione.api.schemas import MAX_ID, event_out, job_out
 from fione.auth.roles import ProjectAccess, Role
 from fione.data.profile import LEAK_STRONG, SCORE_REASONS, LeakCheck, leak_code
 from fione.engine import explain
+from fione.engine import metrics as engine_metrics
 from fione.engine.artifact import MODEL_FILE, UntrustedArtifactError, read_manifest
 from fione.engine.automl import MEDIAN_ORDER
 from fione.engine.config import TargetError, TrainConfig
@@ -1091,6 +1092,26 @@ def predict_run(request: Request, conn: Conn, pid: str, mid: str, form: Posted) 
     return RedirectResponse(f"/projects/{pid}/jobs/{job.id}", 303)
 
 
+def _scores(conn, ctx: Ctx, job: Job) -> dict | None:
+    """The scores of a prediction of data that held the answers, each metric next to the one
+    of the cross-validation (None when the model has none of that name, or is gone)."""
+    found = (job.result or {}).get("scores")
+    if not found:
+        return None
+    try:
+        record = models.get_model(conn, job.payload.get("model_id"))
+    except models.ModelNotFound:
+        record = None
+    validated = record.metrics if record and record.project_id == ctx.project.id else {}
+    other = set(found.get("not_comparable", []))
+    rows = [
+        (name, value, None if name in other else validated.get(name))
+        for name, value in found["metrics"].items()
+        if not name.startswith("auc_class[")  # by position: no name to show
+    ]
+    return {**found, "table": rows}
+
+
 @router.get("/projects/{pid}/jobs/{jid}/result")
 def prediction_result(request: Request, conn: Conn, pid: str, jid: str) -> Response:
     ctx = _page(request, conn, pid)
@@ -1132,6 +1153,8 @@ def prediction_result(request: Request, conn: Conn, pid: str, jid: str) -> Respo
         preview=_preview(request, dataset, RESULT_PREVIEW_ROWS, names),
         contributions=contributions,
         model_id=job.payload.get("model_id"),
+        scores=_scores(conn, ctx, job),
+        known_metrics=engine_metrics.REGISTRY,
         why_gate=_why_gate(request, conn, job),
     )
 
