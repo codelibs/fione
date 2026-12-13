@@ -27,6 +27,7 @@ TRAIN_FOR = {
     "kmeans_predict": "kmeans_train",
     "gmm_predict": "gmm_train",
     "lowrank_predict": "lowrank_train",
+    "isolation_predict": "isolation_train",
     "topics_predict": "topics_train",
 }
 _PATH = re.compile(r"/(?:[^\s/:'\"]+/)+[^\s:'\"]*")

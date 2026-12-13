@@ -682,6 +682,13 @@ other rows, with `error` too.
 read the same way. When some rows are labelled as unusual, a classification learned from them is
 usually far better.
 
+**Isolation forest (train)** (`isolation_train`) finds unusual rows without assuming that most rows
+follow a few directions: it splits the number columns (`columns`) at random and adds
+`anomaly_score`, from 0 to 1, higher for a row that fewer splits single out. Most ordinary rows are
+near 0.5 or below; what score is unusual enough is yours to choose. `n_estimators` is the number of
+random trees and `sample_size` the rows each is built on (at most all of them). **Isolation forest (score)**
+(`isolation_predict`) scores other rows with the same trees; a gap counts as the column's mean.
+
 ## Mining a text column
 
 Four built-in modules read the words of a text column (`target_column`):
