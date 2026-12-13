@@ -82,7 +82,8 @@ codex mcp add fione --url http://127.0.0.1:8080/mcp --bearer-token-env-var FIONE
 While the tools that change things are on, the client also gets the tools below, as the
 token's user. `create_project` (and `train_and_predict` without a `project_id`) needs the role of
 an editor or an administrator; `train_and_predict`, `upload_dataset`,
-`create_upload_url`, `start_training`, `start_batch_predict`, `run_module` and `cancel_job` need
+`create_upload_url`, `start_training`, `start_batch_predict`, `run_module`, `cancel_job` and
+`set_model_alias` need
 write access to the project (an owner or editor, as for the REST API); the others need only read
 access:
 
@@ -95,6 +96,7 @@ access:
 | `start_training`, `start_batch_predict`, `run_module` | Queue a job and return its `job_id`. `list_modules` gives each module's parameters. |
 | `get_job`, `wait_for_job`, `list_jobs` | Show a job's status and, once finished, its result (`model_id` of a training, `dataset_id` of a batch prediction); the newest 50 jobs. |
 | `cancel_job` | Cancels a queued or running job. |
+| `set_model_alias` | Points a name such as `production` at a model; the model it left is kept to go back to. `list_models` shows each model's names. |
 | `predict` | Predicts 1 to 1000 rows now, given as objects. |
 | `get_predictions` | Reads the predictions of a finished batch prediction, in pages. |
 

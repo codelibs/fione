@@ -193,6 +193,7 @@ ADMIN_PAGE = (303, 403, 403, 403, 403, 200)
 ADMIN_POST = (401, 403, 403, 403, 403, 303)
 MODEL_ROUTES = {
     ("GET", P + "/models"): READ,
+    ("GET", P + "/models/compare"): READ,
     ("POST", P + "/models/export"): (401, 303, 303, 303, 404, 303),  # readers may export
     ("GET", P + "/models/import"): ADMIN_PAGE,
     ("POST", P + "/models/import"): ADMIN_POST,
@@ -201,9 +202,13 @@ MODEL_ROUTES = {
     ("POST", P + "/models/{model}/delete"): WRITE_POST,
     ("GET", P + "/models/{model}/explain/pd"): READ,
     ("POST", P + "/models/{model}/explain"): WRITE_POST,
+    ("POST", P + "/models/{model}/alias"): WRITE_POST,
+    ("POST", P + "/models/{model}/details"): WRITE_POST,
+    ("POST", P + "/model-aliases/production/delete"): WRITE_POST,
 }
 MODEL_PATHS = {
     "/projects/{pid}/models": P + "/models",
+    "/projects/{pid}/models/compare": P + "/models/compare",
     "/projects/{pid}/models/export": P + "/models/export",
     "/projects/{pid}/models/import": P + "/models/import",
     "/projects/{pid}/models/{mid}": P + "/models/{model}",
@@ -211,6 +216,9 @@ MODEL_PATHS = {
     "/projects/{pid}/models/{mid}/delete": P + "/models/{model}/delete",
     "/projects/{pid}/models/{mid}/explain/pd": P + "/models/{model}/explain/pd",
     "/projects/{pid}/models/{mid}/explain": P + "/models/{model}/explain",
+    "/projects/{pid}/models/{mid}/alias": P + "/models/{model}/alias",
+    "/projects/{pid}/models/{mid}/details": P + "/models/{model}/details",
+    "/projects/{pid}/model-aliases/{name}/{change}": P + "/model-aliases/production/delete",
 }
 # The global modules screens x anonymous and the global roles.
 MODULE_PERSONAS = {"anonymous": None, "viewer": "gv", "editor": "ed", "admin": "admin"}
@@ -352,6 +360,18 @@ def model_request(world, method, template, csrf, objects=None):
         params = {"column": "petal width (cm)"} if path.endswith("/explain/pd") else None
         return client.get(path, params=params, follow_redirects=False)
     token = {"csrf_token": csrf or ""}
+    model = world.ids[objects or world.p]["model"]
+    if path.endswith(("/alias", "/details")):
+        form = {"alias": "production", "name": "renamed", "description": ""}
+        return client.post(path, data=token | form, follow_redirects=False)
+    if "/model-aliases/" in path:  # a name to take away
+        with closing(connect(client)) as conn:
+            conn.execute(
+                "INSERT INTO model_aliases (project_id, name, model_id, updated_at)"
+                " VALUES (?, 'production', ?, 0)",
+                (world.p, model),
+            )
+        return client.post(path, data=token | {"model": str(model)}, follow_redirects=False)
     if path.endswith("/explain"):  # the model has no training data: a dataset is chosen
         ids = world.ids[objects or world.p]
         return client.post(

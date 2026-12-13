@@ -40,7 +40,7 @@ from fione.engine.automl import MEDIAN_ORDER
 from fione.engine.config import ConfigError, TrainConfig
 from fione.jobs import store
 from fione.jobs.store import JobStatus
-from fione.models import explanations
+from fione.models import aliases, explanations
 from fione.models import service as models
 from fione.models.bundle import BundleError
 from fione.models.explanations import model_columns
@@ -1099,6 +1099,149 @@ def recompute_explanation(
 TABS = ("overview", "leaderboard", "importance", "explain", "history", "metrics")
 
 
+@router.post("/projects/{pid}/models/{mid}/alias")
+def name_model(request: Request, conn: Conn, pid: str, mid: str, form: Posted) -> Response:
+    ctx = action(request, conn, pid, _text(form, "csrf_token"))
+    record = model_in(conn, ctx, mid)
+    try:
+        aliases.set_alias(conn, ctx.auth.user, pid, _text(form, "alias").strip(), record.id)
+    except ValueError:
+        raise UiError(422, "names.error.alias") from None
+    return RedirectResponse(f"/projects/{pid}/models/{record.id}", 303)
+
+
+@router.post("/projects/{pid}/models/{mid}/details")
+def describe_model(request: Request, conn: Conn, pid: str, mid: str, form: Posted) -> Response:
+    ctx = action(request, conn, pid, _text(form, "csrf_token"))
+    record = model_in(conn, ctx, mid)
+    try:
+        models.update_model(
+            conn,
+            ctx.auth.user,
+            record.id,
+            name=_text(form, "name"),
+            description=_text(form, "description"),
+        )
+    except ValueError:
+        raise UiError(422, "names.error.details") from None
+    return RedirectResponse(f"/projects/{pid}/models/{record.id}", 303)
+
+
+@router.post("/projects/{pid}/model-aliases/{name}/{change}")
+def change_alias(
+    request: Request, conn: Conn, pid: str, name: str, change: str, form: Posted
+) -> Response:
+    """Take a name away from a model, or give it back to the one it left."""
+    ctx = action(request, conn, pid, _text(form, "csrf_token"))
+    record = model_in(conn, ctx, _text(form, "model"))
+    changes = {"revert": aliases.revert_alias, "delete": aliases.delete_alias}
+    if change not in changes:
+        raise UiError(404, "error.not_found")
+    try:
+        changes[change](conn, ctx.auth.user, pid, name)
+    except (aliases.AliasNotFound, aliases.NoPreviousModel):
+        raise UiError(409, "names.error.gone") from None
+    return RedirectResponse(f"/projects/{pid}/models/{record.id}", 303)
+
+
+# --- two models side by side --------------------------------------------------------------
+
+
+def _metric_rows(a: ModelRecord, b: ModelRecord) -> list[dict]:
+    """Each score either model reports: both values, which is better and the change (b - a)."""
+    found = [r.metrics if isinstance(r.metrics, dict) else {} for r in (a, b)]
+    rows = []
+    for name in dict.fromkeys(str(n) for part in found for n in part):
+        if name.startswith("auc_class["):  # of each class by position: no name to show
+            continue
+        first, second = (_number(part.get(name)) for part in found)
+        metric = engine_metrics.REGISTRY.get(name)
+        better = change = None
+        if first is not None and second is not None:
+            diff = second - first
+            change = f"{diff:+.6g}" if diff else "0"
+            if diff and metric is not None:
+                better = "b" if (diff > 0) == metric.higher_is_better else "a"
+        rows.append(
+            {
+                "name": name,
+                "known": metric is not None,
+                "a": first,
+                "b": second,
+                "better": better,
+                "change": change,
+            }
+        )
+    return rows
+
+
+def _differences(a: ModelRecord, b: ModelRecord) -> list[dict]:
+    first, second = dict(_config(a)), dict(_config(b))
+    empty = ("—", None)  # what a setting a model lacks and one it leaves empty both show
+    return [
+        {"name": name, "a": first.get(name), "b": second.get(name)}
+        for name in TrainConfig.__dataclass_fields__
+        if first.get(name, empty) != second.get(name, empty)
+    ]
+
+
+def _dataset_name(conn, record: ModelRecord) -> str | None:
+    if record.dataset_id is None:
+        return None
+    try:
+        return projects.get_dataset(conn, record.dataset_id).name
+    except DatasetNotFound:
+        return None
+
+
+@router.get("/projects/{pid}/models/compare")
+def compare_models(request: Request, conn: Conn, pid: str) -> Response:
+    ctx = page(request, conn, pid)
+    choices = models.list_models_brief(conn, pid)
+    asked = [request.query_params.get(k) for k in ("a", "b")]
+    sides = None
+    if all(asked):
+        a, b = (model_in(conn, ctx, mid) for mid in asked)
+        if a.id != b.id:
+            sides = (a, b)
+    comparison = {}
+    if sides:
+        a, b = sides
+        columns = [model_columns(r) for r in sides]
+        comparison = {
+            "sides": [{"record": r, "dataset": _dataset_name(conn, r)} for r in sides],
+            "other_task": a.task != b.task,
+            "other_target": a.target != b.target,
+            # a missing dataset id says nothing about the data being the same
+            "other_data": a.dataset_id is None or a.dataset_id != b.dataset_id,
+            "metric_rows": _metric_rows(a, b) if (a.task, a.target) == (b.task, b.target) else [],
+            "differences": _differences(a, b),
+            "columns": [
+                (name, name in columns[0], name in columns[1])
+                for name in dict.fromkeys(columns[0] + columns[1])
+                if (name in columns[0]) != (name in columns[1])
+            ],
+        }
+    # the newest two until the user picks
+    defaults = [str(r.id) for r in choices[1::-1]] if len(choices) > 1 else ["", ""]
+    chosen = (
+        [str(r.id) for r in sides]
+        if sides
+        else [a or d for a, d in zip(asked, defaults, strict=True)]
+    )
+    return _view(
+        request,
+        "compare.html",
+        ctx,
+        choices=choices,
+        chosen=chosen,
+        same=all(asked) and not sides,
+        here=f"/projects/{pid}/models/compare"
+        + (f"?a={sides[0].id}&b={sides[1].id}" if sides else ""),
+        **comparison,
+    )
+
+
 @router.get("/projects/{pid}/models/{mid}")
 def model_page(request: Request, conn: Conn, pid: str, mid: str) -> Response:
     ctx = page(request, conn, pid)
@@ -1160,6 +1303,7 @@ def _model_view(
         ctx,
         record=record,
         tab=tab,
+        names=[a for a in aliases.list_aliases(conn, ctx.project.id) if a.model_id == record.id],
         rating=rating,
         sentence=_score_sentence(record, rating, baseline),
         elapsed=_clock(elapsed) if isinstance(elapsed, int | float) else None,
