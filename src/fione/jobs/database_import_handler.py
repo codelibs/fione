@@ -23,7 +23,7 @@ def database_import(ctx: JobContext) -> None:
         result = Path(work) / "query.parquet"
         try:
             name = payload["connection"]
-            connection = databases.find(ctx.settings, name, project_id)
+            connection = databases.find(ctx.conn, ctx.settings, name, project_id)
             complete = databases.write_result(
                 name,
                 connection,

@@ -1,5 +1,5 @@
-"""Datasets from a query on a database the server's operator defined
-(``FIONE_DATABASE_CONNECTIONS``).
+"""Datasets from a query on a database of a connection: one the server's operator configured
+(``FIONE_DATABASE_CONNECTIONS``) or one an administrator added.
 
 A query runs in a read-only transaction with a time limit and is one statement. Its rows are read
 a batch at a time into a Parquet file, which is then ingested as an uploaded one. What a user is
@@ -27,6 +27,7 @@ from fione.auth.roles import User, can_access_project
 from fione.config import DatabaseConnection, Settings
 from fione.jobs import store
 from fione.jobs.store import Job
+from fione.projects import database_connections as registry
 from fione.projects import service
 from fione.projects.ingest import unique_names
 from fione.projects.service import DatasetType
@@ -39,6 +40,7 @@ MAX_QUERY_CHARS = 100_000
 _MAX_NAME_CHARS = 100  # of a dataset, as an upload's
 _CONNECT_SECS = 10
 _SOCKET_MARGIN_SECS = 30  # beyond the query's own limit, for a server that stops answering
+_CHECK_SECS = 10  # the query limit of a connection test
 _FIRST_ROWS, _MAX_ROWS = 100, 1_000  # of one batch, which at most doubles from one to the next
 _BATCH_BYTES = 8 * 2**20
 _FETCH_BYTES = 256 * 2**20  # the most PostgreSQL may send for one batch
@@ -67,19 +69,37 @@ class QueryError(Exception):
     """The query could not be run or its result not be stored; the message is for the user."""
 
 
-def names(settings: Settings, project_id: str) -> list[str]:
+def names(conn: sqlite3.Connection, settings: Settings, project_id: str) -> list[str]:
     """The names of the connections the project may use."""
-    return [
-        name
-        for name, connection in settings.database_connections.items()
-        if connection.projects is None or project_id in connection.projects
-    ]
+    allowed = {name: c.projects for name, c in settings.database_connections.items()}
+    for stored in registry.list_stored(conn):
+        allowed.setdefault(stored.name, stored.projects)  # a configured one wins
+    return [name for name, only in allowed.items() if only is None or project_id in only]
 
 
-def find(settings: Settings, name: str, project_id: str) -> DatabaseConnection:
-    if name not in names(settings, project_id):
-        raise ImportRefused("connection", "unknown database connection")
-    return settings.database_connections[name]
+def resolve(conn: sqlite3.Connection, settings: Settings, name: str) -> DatabaseConnection | None:
+    """The connection ``name``, whoever may use it; ``registry.PasswordUnreadable`` if its
+    stored password cannot be decrypted."""
+    if configured := settings.database_connections.get(name):
+        return configured
+    stored = registry.by_name(conn, name)
+    return stored.connection(settings) if stored else None
+
+
+def find(
+    conn: sqlite3.Connection, settings: Settings, name: str, project_id: str
+) -> DatabaseConnection:
+    if name in names(conn, settings, project_id):
+        try:
+            if connection := resolve(conn, settings, name):
+                return connection
+        except registry.PasswordUnreadable:
+            raise ImportRefused(
+                "password",
+                "the stored password of this database connection cannot be read; ask an "
+                "administrator to type it again",
+            ) from None
+    raise ImportRefused("connection", "unknown database connection")
 
 
 def submit_import(
@@ -97,7 +117,7 @@ def submit_import(
     service.require_project(conn, project_id)
     if not can_access_project(conn, user, project_id, "write"):
         raise PermissionError("write access to the project is required")
-    find(settings, connection, project_id)
+    find(conn, settings, connection, project_id)
     if type not in {t.value for t in DatasetType}:
         raise ImportRefused("type", "type must be train, test or predict")
     name = name.strip()
@@ -179,7 +199,7 @@ def _connected(name: str, connection: DatabaseConnection, connect: Callable) -> 
         log.warning("could not connect to %r: %s", name, _scrub(repr(e), connection))
         raise QueryError(
             f"could not connect to the database of connection '{name}'; ask an administrator "
-            "to check its settings (the job's log on the server has the reason)"
+            "to check its settings (the log on the server has the reason)"
         ) from None
     try:
         yield con
@@ -374,6 +394,15 @@ def _mysql(name: str, connection: DatabaseConnection, query: str) -> Iterator:
 
 
 _DRIVERS = {"postgresql": _postgresql, "mysql": _mysql}
+
+
+def check(name: str, connection: DatabaseConnection) -> None:
+    """Connect as an import does and run a query that reads nothing; ``QueryError`` says why
+    it failed."""
+    limit = min(connection.timeout_secs, _CHECK_SECS)
+    quick = connection.model_copy(update={"timeout_secs": limit})
+    with _DRIVERS[quick.kind](name, quick, "SELECT 1") as fetch:
+        fetch(1)
 
 
 def _clock(value: datetime.timedelta) -> str:

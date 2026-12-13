@@ -107,6 +107,10 @@ What this release does not do, or does with a catch. Japanese summary at the end
   several long queries make predictions and explanations wait. Rows are read in batches, but
   one row is received whole before it is refused: a single huge value (up to about 1 GB on
   PostgreSQL, `max_allowed_packet` on MySQL) takes that much memory, in each import running.
+- **An administrator can point Fione at any host the server reaches** by adding a database
+  connection and testing it. The passwords added that way are encrypted in Fione's database,
+  with a key derived from the secret key: whoever has both the database and that key (a copy of
+  the data volume has both) can read them.
 - **Datasets are loaded whole into memory** for training, batch prediction and Python modules
   (there is no out-of-core processing). Measured on a 16-core Mac, a training job peaked at about
   1.9 GB of memory for a 150 MB CSV (200,000 rows × 42 columns) and 2.5 GB for a 750 MB CSV

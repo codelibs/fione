@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% from "_database_form.html" import fields %}
+{% block title %}{{ t('connections.edit_title', name=connection.name) }}{% endblock %}
+{% block scripts %}<script src="{{ static('js/easyml.js') }}" defer></script>{% endblock %}
+{% block content %}
+<div class="container page">
+  <header class="page-header">
+    <h1 class="page-header__title">{{ t('connections.edit_title', name=connection.name) }}</h1>
+    <p class="page-header__lead"><a href="/admin/databases">{{ t('connections.back') }}</a></p>
+  </header>
+  {% if unreadable %}
+  <div class="alert alert-warning" role="status">{{ icon("alert") }}<span>{{ t('connections.unreadable') }}</span></div>
+  {% endif %}
+  <form class="card card-padded stack" method="post" action="/admin/databases/{{ connection.id }}" data-busy-form>
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <p class="text-muted text-sm">{{ t('connections.account_hint') }}</p>
+    {{ fields(t, values, errors, kinds, tls_modes, choices, true) }}
+    <div class="form-actions form-actions-end">
+      <button type="submit" class="btn btn-primary"><span class="spinner" aria-hidden="true"></span>{{ t('connections.save') }}</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

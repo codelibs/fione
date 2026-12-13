@@ -143,10 +143,10 @@ def submit_module(body: ModuleJobIn, ctx: Writer, conn: Conn) -> dict:
 
 
 @router.get("/projects/{project_id}/database-connections")
-def list_database_connections(ctx: Writer, request: Request) -> list[dict]:
-    """The names of the databases the project can import from, as the server's operator defined
-    them; their settings are never returned."""
-    names = databases.names(request.app.state.settings, ctx.project.id)
+def list_database_connections(ctx: Writer, conn: Conn, request: Request) -> list[dict]:
+    """The names of the databases the project can import from; their settings are never
+    returned."""
+    names = databases.names(conn, request.app.state.settings, ctx.project.id)
     return [{"name": name} for name in names]
 
 
