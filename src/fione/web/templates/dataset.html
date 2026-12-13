@@ -22,6 +22,7 @@
     {% if mode == "detailed" %}<a class="btn btn-primary" href="{{ base }}/train">{{ icon("play") }}{{ t('dataset.train') }}</a>{% endif %}
     <a class="btn {{ 'btn-secondary' if mode == 'detailed' else 'btn-primary' }}" href="{{ base }}/analyze">{{ t('dataset.guided') }}</a>
     {% endif %}
+    {% if ctx.can_write %}<a class="btn btn-ghost" href="{{ base }}/modules">{{ icon("terminal") }}{{ t('modules.run') }}</a>{% endif %}
     <a class="btn btn-ghost" href="/api/v1/projects/{{ pid }}/datasets/{{ dataset.id }}/download" download>{{ icon("download") }}{{ t('dataset.download') }}</a>
   </div>
   {% if dataset.type.value == "train" and assistant_on %}<section class="card card-padded stack-tight assistant-note" id="assistant-note" hx-get="{{ base }}/comment" hx-trigger="load" hx-target="this" hx-swap="outerHTML"><p class="text-muted text-sm">{{ t('note.loading') }}</p></section>{% endif %}

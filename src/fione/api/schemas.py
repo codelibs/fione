@@ -10,6 +10,7 @@ from typing import Annotated, Any, Literal
 import numpy as np
 from fastapi import Path
 from pydantic import (
+    AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
@@ -19,7 +20,7 @@ from pydantic import (
 )
 
 from fione.auth.passwords import MIN_PASSWORD_LENGTH
-from fione.auth.roles import ProjectAccess, Role, User
+from fione.auth.roles import ProjectAccess, Role, Scope, User
 from fione.auth.service import ApiToken
 from fione.engine.diagnostics import _label
 from fione.engine.events import Event
@@ -29,6 +30,12 @@ from fione.models.explanations import Explanation
 from fione.models.service import ModelRecord
 from fione.modules.registry import redact
 from fione.modules.service import ModuleInfo
+from fione.predict.search_inputs import (
+    DEFAULT_CANDIDATES,
+    DEFAULT_TRIALS,
+    MAX_CANDIDATES,
+    MAX_TRIALS,
+)
 from fione.projects.service import Dataset, Project
 
 MAX_PASSWORD_LENGTH = 1024
@@ -79,6 +86,8 @@ class UserPatch(Body):
 
 class TokenIn(Body):
     name: Name
+    scopes: list[Scope] | None = None  # ``read`` is always added; None: all the caller has
+    expires_at: AwareDatetime | None = None
 
 
 class ProjectIn(Body):
@@ -160,6 +169,21 @@ class ExplainJobIn(Body):
     dataset_id: DbId | None = None
 
 
+class SearchInputsIn(Body):
+    """A search for inputs (``fione.predict.search_inputs``, which checks what ``vary``,
+    ``fixed`` and the goal hold against the model). ``row`` of ``dataset_id`` is the base row."""
+
+    vary: dict[str, Any]  # column -> {"min", "max", "integer"} or {"choices"}
+    goal: Literal["maximize", "minimize", "closest"]
+    value: Annotated[float, Field(strict=True, allow_inf_nan=False)] | None = None
+    class_name: Annotated[str, StringConstraints(max_length=1000)] | None = None
+    fixed: dict[str, Any] = Field(default_factory=dict)
+    dataset_id: DbId | None = None
+    row: Annotated[int, Field(ge=0, le=MAX_ID)] = 0
+    trials: Annotated[int, Field(ge=1, le=MAX_TRIALS)] = DEFAULT_TRIALS
+    candidates: Annotated[int, Field(ge=1, le=MAX_CANDIDATES)] = DEFAULT_CANDIDATES
+
+
 def user_out(user: User) -> dict:
     return {"id": user.id, "username": user.username, "role": user.role.value}
 
@@ -171,6 +195,10 @@ def token_out(token: ApiToken) -> dict:
         "name": token.name,
         "created_at": token.created_at,
         "revoked": token.revoked,
+        "scopes": [s.value for s in Scope if s in token.scopes],
+        "expires_at": token.expires_at,
+        "expired": token.expired,
+        "last_used_at": token.last_used_at,
     }
 
 
