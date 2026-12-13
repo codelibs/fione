@@ -12,6 +12,7 @@ from fione.engine.model import TrainedModel
 from fione.engine.prep import MIN_ROWS, OUTSIDE_SHARE
 
 PREDICT = "predict"
+RANGE_COLUMNS = [f"{PREDICT}_lower", f"{PREDICT}_upper"]  # of a regression with a range
 # The notices of a batch prediction about its rows: they name columns, never a row's value.
 ROW_NOTICES = ("columns_emptier", "inputs_outside", "categories_unseen", "rows_shifted")
 CHUNK_ROWS = 50_000
@@ -32,8 +33,9 @@ def class_columns(classes: Sequence | None) -> list[str]:
 
 
 def prediction_columns(model: TrainedModel) -> list[str]:
-    """``predict``, then ``p_<class>`` per class for classification."""
-    return class_columns(model.classes_)
+    """``predict``, then ``p_<class>`` per class for classification, or ``RANGE_COLUMNS`` for a
+    regression with a range."""
+    return class_columns(model.classes_) + (RANGE_COLUMNS if model.half_width is not None else [])
 
 
 def instances_frame(
@@ -357,6 +359,9 @@ def _predict(
     try:
         if model.classes_ is None:
             result = pd.DataFrame({PREDICT: model.predict(part).to_numpy()})
+            if model.half_width is not None:
+                ends = model.bounds(result[PREDICT].to_numpy())
+                result[RANGE_COLUMNS[0]], result[RANGE_COLUMNS[1]] = ends
             slots = np.zeros(len(part), dtype=int)
         else:
             proba = model.predict_proba(part).to_numpy()
@@ -402,7 +407,8 @@ def batch_predict(
 ) -> pd.DataFrame:
     """Predictions for every row of ``df``, in order, with a fresh 0..n-1 index.
 
-    Columns: ``predict``, one ``p_<class>`` per class (classification), with ``contributions``
+    Columns: ``predict``, one ``p_<class>`` per class (classification) or ``predict_lower`` and
+    ``predict_upper`` (a regression with a range), with ``contributions``
     the ``contribution_columns`` (to ``p_<classes_[1]>`` for binary, to the predicted class's
     ``p_`` for multiclass, to ``predict`` for regression; they and the bias add up to it, before
     any rounding or floor of the prediction), then

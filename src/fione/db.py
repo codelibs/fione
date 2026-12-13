@@ -318,6 +318,14 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX operation_history_ts ON operation_history(ts);
     """,
+    """
+    CREATE TABLE database_connections (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE,
+        settings_json TEXT NOT NULL,
+        password BLOB NOT NULL
+    );
+    """,
 ]
 
 

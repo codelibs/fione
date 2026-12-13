@@ -30,7 +30,8 @@ class Predictor:
         self.model = joblib.load(io.BytesIO(content))
 
     def predict(self, model_input: pd.DataFrame, params: dict | None = None) -> pd.DataFrame:
-        """``predict`` and, for classification, ``p_<class>`` per class, one row per row."""
+        """``predict`` and, for classification, ``p_<class>`` per class, or ``predict_lower`` and
+        ``predict_upper`` for a regression with a range; one row per row."""
         return batch_predict(self.model, model_input, [])
 
 

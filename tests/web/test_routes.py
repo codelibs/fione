@@ -15,21 +15,25 @@ from api_helpers import (
     login,
     make_settings,
 )
+from database_fakes import connections
 from fione.api.app import create_app
 from fione.assistant import store as assistant_store
 from fione.auth import oauth
 from fione.auth import service as auth_service
 from fione.auth.roles import Role
+from fione.config import DatabaseConnection
 from fione.jobs import store as jobs_store
 from fione.jobs.store import JobStatus
 from fione.models import service as models_service
 from fione.models.transfer import export_model
 from fione.modules import service as modules_service
+from fione.projects import database_connections as registry
 from fione.web import (
     account_ui,
     admin_ui,
     assistant_ui,
     automl,
+    databases_ui,
     easyml,
     models_ui,
     module_run,
@@ -145,6 +149,7 @@ WRITE_POST = (401, 303, 303, 403, 404, 303)
 AUTOML_ROUTES = {
     ("GET", P + "/datasets"): READ,
     ("POST", P + "/datasets"): WRITE_POST,
+    ("POST", P + "/datasets/database"): WRITE_POST,
     ("GET", P + "/datasets/{train}"): READ,
     ("POST", P + "/datasets/{test}/delete"): WRITE_POST,
     ("GET", P + "/datasets/{train}/columns/species"): READ,
@@ -158,6 +163,7 @@ AUTOML_ROUTES = {
 }
 AUTOML_PATHS = {
     "/projects/{pid}/datasets": P + "/datasets",
+    "/projects/{pid}/datasets/database": P + "/datasets/database",
     "/projects/{pid}/datasets/{did}": P + "/datasets/{train}",
     "/projects/{pid}/datasets/{did}/delete": P + "/datasets/{test}/delete",
     "/projects/{pid}/datasets/{did}/columns/{name:path}": P + "/datasets/{train}/columns/species",
@@ -193,6 +199,8 @@ def automl_request(world, method, template, csrf, objects=None):
         data = token | {"kind": "train"}
         return client.post(path, data=data, files=files, follow_redirects=False)
     form = TRAIN_FORM if path.endswith("/train") else {}
+    if path.endswith("/database"):
+        form = {"connection": "sales", "query": "SELECT 1", "name": "d", "kind": "train"}
     if path.endswith("/join"):  # the test dataset joined onto the training one
         ids = world.ids[objects or world.p]
         form = {
@@ -299,6 +307,20 @@ ADMIN_ROUTES = {
     ("GET", "/admin/setup/assistant"): (303, 403, 403, 303),  # a local host: to the System page
     ("POST", "/admin/setup/assistant"): (401, 403, 403, 303),
 }
+# Database connections; the test connects to a port nothing listens on and shows the failure.
+DATABASE_ROUTES = {
+    ("GET", "/admin/databases"): (303, 403, 403, 200),
+    ("POST", "/admin/databases"): (401, 403, 403, 303),
+    ("GET", "/admin/databases/{cid}"): (303, 403, 403, 200),
+    ("POST", "/admin/databases/{cid}"): (401, 403, 403, 303),
+    ("POST", "/admin/databases/{cid}/delete"): (401, 403, 403, 303),
+    ("POST", "/admin/databases/test"): (401, 403, 403, 200),
+}
+CONNECTION = {"kind": "postgresql", "host": "127.0.0.1", "port": "1", "database": "d"} | {
+    "user": "u",
+    "password": PW,
+    "tls": "off",
+}
 GLOBAL_FORMS = {
     "/account/password": {"current_password": PW, "new_password": "a-new-password-1"}
     | {"confirm_password": "a-new-password-1"},
@@ -307,6 +329,9 @@ GLOBAL_FORMS = {
     "/role": {"role": "viewer"},
     "/password": {"password": "a-new-password-1"},
     "/admin/system/mcp": {"name": "mcp", "enabled": "false"},
+    "/admin/databases": CONNECTION | {"name": "new"},
+    "/admin/databases/{cid}": CONNECTION,
+    "/admin/databases/test": {"connection": "old", "name": "old"},
 }
 # Project sharing x the AutoML personas: the owner's (and admins') only, 403 for the
 # project's other readers.
@@ -381,9 +406,20 @@ def global_request(world, method, template, csrf, username):
         (grant,) = oauth.list_grants(conn, owner.id)
     path = template.replace("{uid}", str(ids["st"])).replace("{tid}", str(token.id))
     path = path.replace("{gid}", str(grant.id))
+    if "{cid}" in template:
+        with closing(connect(client)) as conn:
+            connection = DatabaseConnection(**CONNECTION)
+            registry.add(conn, client.app.state.settings, "old", connection)
+            path = path.replace("{cid}", str(registry.by_name(conn, "old").id))
+    elif template == "/admin/databases/test":
+        with closing(connect(client)) as conn:
+            connection = DatabaseConnection(**CONNECTION)
+            registry.add(conn, client.app.state.settings, "old", connection)
     if method == "GET":
         return client.get(path, follow_redirects=False)
-    form = next((f for suffix, f in GLOBAL_FORMS.items() if path.endswith(suffix)), {})
+    # the first suffix that matches, of the template for a connection's own path
+    key = template if "{cid}" in template else path
+    form = next((f for suffix, f in GLOBAL_FORMS.items() if key.endswith(suffix)), {})
     return client.post(path, data={"csrf_token": csrf or ""} | form, follow_redirects=False)
 
 
@@ -462,6 +498,8 @@ def test_table_covers_every_ui_route():
     assert routes == set(ACCOUNT_ROUTES)
     routes = {(m, r.path) for r in admin_ui.router.routes for m in r.methods - {"HEAD"}}
     assert routes == set(ADMIN_ROUTES)
+    routes = {(m, r.path) for r in databases_ui.router.routes for m in r.methods - {"HEAD"}}
+    assert routes == set(DATABASE_ROUTES)
     routes = {
         (m, SHARING_PATHS[r.path]) for r in sharing_ui.router.routes for m in r.methods - {"HEAD"}
     }
@@ -512,13 +550,15 @@ def test_assistant_route(make_client, fake_llm, route, persona):
 
 
 @pytest.mark.parametrize("persona", list(GLOBAL_PERSONAS))
-@pytest.mark.parametrize("route", sorted(ACCOUNT_ROUTES) + sorted(ADMIN_ROUTES))
+@pytest.mark.parametrize(
+    "route", sorted(ACCOUNT_ROUTES) + sorted(ADMIN_ROUTES) + sorted(DATABASE_ROUTES)
+)
 def test_account_and_admin_route(make_client, route, persona):
     world = make_world(make_client())
     add_user(world.client, "gv", Role.VIEWER)
     username = GLOBAL_PERSONAS[persona]
     csrf = world.login(username)
-    table = ACCOUNT_ROUTES if route in ACCOUNT_ROUTES else ADMIN_ROUTES
+    table = ACCOUNT_ROUTES | ADMIN_ROUTES | DATABASE_ROUTES
     expected = table[route][list(GLOBAL_PERSONAS).index(persona)]
     r = global_request(world, *route, csrf, username)
     assert r.status_code == expected, r.text
@@ -629,7 +669,7 @@ def test_module_run_ids_of_another_project_are_404(make_client, route):
 @pytest.mark.parametrize("persona", list(AUTOML_PERSONAS))
 @pytest.mark.parametrize("route", sorted(AUTOML_ROUTES))
 def test_automl_route(make_client, route, persona):
-    world = make_world(make_client())
+    world = make_world(make_client(database_connections=connections()))
     csrf = world.login(AUTOML_PERSONAS[persona])
     expected = AUTOML_ROUTES[route][list(AUTOML_PERSONAS).index(persona)]
     r = automl_request(world, *route, csrf)

@@ -6,7 +6,7 @@ import pandas as pd
 from fione.engine import metrics
 from fione.engine.model import TrainedModel
 from fione.engine.search import row_copies
-from fione.predict.batch import prediction_columns
+from fione.predict.batch import class_columns
 
 # they rank one class against another or average over the classes
 _NEED_TWO_CLASSES = frozenset(
@@ -62,7 +62,7 @@ def labelled_scores(
         prior = None  # the predictions are final: the cut points of a rating are applied
     else:
         y = pd.Index(model.classes_).get_indexer(_as_classes(truth, model.classes_))
-        pred = predicted[prediction_columns(model)[1:]].to_numpy("float64")
+        pred = predicted[class_columns(model.classes_)[1:]].to_numpy("float64")
         known = y >= 0
         prior = model.class_prior
     rows = int(known.sum())

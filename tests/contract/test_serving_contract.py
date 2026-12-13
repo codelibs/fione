@@ -1,6 +1,7 @@
 """The serving API contract (``/invocations``) and the serving bundle."""
 
 import asyncio
+import copy
 import json
 import os
 import shlex
@@ -195,11 +196,25 @@ def test_the_label_matches_the_probabilities_for_many_rows(iris):
         assert p["index"] == int(np.argmax(p["class_probabilities"]))
 
 
-def test_regression_rows_are_a_value(reg):
+def test_regression_rows_are_a_value_and_its_range(reg, reg_model):
     r = invoke(reg, [JP_ROW, {"x": -1, "幅": 1, "color": "blue"}])
     rows = strict(r.text)["predictions"]
-    assert [list(row) for row in rows] == [["value"], ["value"]]
-    assert all(isinstance(row["value"], float) for row in rows)
+    assert [list(row) for row in rows] == [["value", "lower", "upper"]] * 2
+    for row in rows:
+        assert row["value"] - row["lower"] == pytest.approx(reg_model.half_width)
+        assert row["upper"] - row["value"] == pytest.approx(reg_model.half_width)
+
+
+def test_warnings_stay_after_the_range(reg):
+    (row,) = strict(invoke(reg, [dict(JP_ROW, x=99.0)]).text)["predictions"]
+    assert list(row) == ["value", "lower", "upper", "warnings"]
+
+
+def test_a_model_without_a_range_is_served_as_a_value_alone(reg_model, stored):
+    old = copy.copy(reg_model)
+    del old.__dict__["half_width"]  # as unpickled from before the field
+    (row,) = strict(invoke(client_for(stored(old)[1]), [JP_ROW]).text)["predictions"]
+    assert list(row) == ["value"]
 
 
 def test_one_bad_row_does_not_fail_the_request(iris):
@@ -546,7 +561,7 @@ def test_contributions_key_order(iris, reg):
     assert list(row["contributions"]) == ["bias", "columns"]
     assert list(row["contributions"]["columns"]) == columns
     (row,) = strict(invoke(reg, [JP_ROW], contributions=True).text)["predictions"]
-    assert list(row) == ["value", "contributions"]
+    assert list(row) == ["value", "lower", "upper", "contributions"]
     assert list(row["contributions"]["columns"]) == list(reg.app.state.loaded.model.columns)
 
 

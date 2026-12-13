@@ -215,9 +215,26 @@ def test_a_regression_flow(runner_owner):
     job_url = location(
         client.post(analysis_url.replace("/analyze", "/run"), data=form, follow_redirects=False)
     )
-    summary = client.get(follow_job(client, job_url)).text
+    summary_url = follow_job(client, job_url)
+    summary = client.get(summary_url).text
     assert 1 <= stars_of(summary) <= 5
     assert "typically off by about" in summary and "Regression" in summary
+
+    predict_url = summary_url.replace("/summary", "/predict")
+    data = frame.drop(columns=["price"]).to_csv(index=False).encode()
+    columns_url = location(upload(client, predict_url, csrf, data, "houses.csv"))
+    dataset_id = parse_qs(urlsplit(columns_url).query)["dataset"][0]
+    assert "“predict_lower” and “predict_upper”" in client.get(columns_url).text
+    form = {"csrf_token": csrf, "dataset_id": dataset_id}
+    job_url = location(client.post(predict_url + "/run", data=form, follow_redirects=False))
+    result = client.get(follow_job(client, job_url)).text
+    heads = re.findall(r'<th scope="col"[^>]*>([^<]+)</th>', result)
+    assert heads[:3] == ["predict", "predict_lower", "predict_upper"]
+    assert "about 9 in 10 true values fall inside" in result
+    download = re.search(r'href="(/api/v1/projects/[^"]+/download)"', result).group(1)
+    rows = list(csv.reader(io.StringIO(client.get(download).text)))
+    assert rows[0] == ["predict", "predict_lower", "predict_upper"]
+    assert all(float(low) < float(value) < float(high) for value, low, high in rows[1:])
 
 
 # --- refusals: nothing is stored or queued ------------------------------------------------

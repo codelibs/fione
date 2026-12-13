@@ -29,6 +29,8 @@ dependencies = [
     "uvicorn>=0.54.0",
     "xgboost>=3.4.1",
     "openpyxl>=3.1.5",
+    "pg8000>=1.31.8",
+    "pymysql>=1.2.4",
     "pypdf>=7.3.1",
     "cryptography>=51.0.1",
     # No build for Intel Macs, where a ZIP of images is refused.

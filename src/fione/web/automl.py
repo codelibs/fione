@@ -32,6 +32,7 @@ from fione.jobs.store import TERMINAL, Job, JobStatus
 from fione.models import service as models
 from fione.modules import service as modules
 from fione.modules.registry import redact
+from fione.projects import databases
 from fione.projects import service as projects
 from fione.projects.ingest import read_dataset_rows, skipped_documents
 from fione.projects.service import Dataset, DatasetNotFound, DatasetType, ProjectNotFound
@@ -78,7 +79,15 @@ DATA_MAX_COLUMNS = 50  # and columns per page
 TOP_PAIRS = 20  # correlations: what the profile keeps
 JOBS_PER_PAGE = 50
 POLL_ACTIVE, POLL_IDLE = "5s", "30s"  # job-list refresh
-JOB_KINDS = ("automl", "batch_predict", "module", "export_models", "explain", "images")
+JOB_KINDS = (
+    "automl",
+    "batch_predict",
+    "module",
+    "export_models",
+    "explain",
+    databases.JOB_KIND,
+    "images",
+)
 TASKS = ("auto", "classification", "regression")
 DECISIONS = ("argmax", "balanced", "tuned")
 TRANSFORMS = ("none", "log1p", "auto")
@@ -189,7 +198,10 @@ def _leaks(request: Request, dataset: Dataset, target: str) -> dict:
 # --- datasets -------------------------------------------------------------------------------
 
 
-def _datasets_view(request: Request, conn, ctx: Ctx, *, status=200, problem=None) -> Response:
+def _datasets_view(
+    request: Request, conn, ctx: Ctx, *, status=200, problem=None, database=None
+) -> Response:
+    """``database``: the database form as it was posted, with the ``error`` that refused it."""
     total = projects.count_datasets(conn, ctx.project.id)
     pages = max(1, math.ceil(total / DATASETS_PER_PAGE))
     number = _int_param(request.query_params.get("page"), 1, 1, pages)
@@ -210,6 +222,10 @@ def _datasets_view(request: Request, conn, ctx: Ctx, *, status=200, problem=None
         kinds=[t.value for t in DatasetType],
         limit=size_text(request.app.state.settings.max_upload_bytes),
         problem=problem,
+        connections=databases.names(conn, request.app.state.settings, ctx.project.id),
+        database=database or {},
+        database_open=database is not None or request.query_params.get("import") == "database",
+        query_limit=databases.MAX_QUERY_CHARS,
         join_targets=join_targets(projects.list_datasets(conn, ctx.project.id)),
     )
 
@@ -229,6 +245,27 @@ async def upload_dataset(request: Request, conn: Conn, pid: str) -> Response:
     if isinstance(made, Job):  # a ZIP of images
         return RedirectResponse(f"/projects/{pid}/jobs/{made.id}", 303)
     return RedirectResponse(f"/projects/{pid}/datasets/{made.id}", 303)
+
+
+@router.post("/projects/{pid}/datasets/database")
+def import_database(request: Request, conn: Conn, pid: str, form: SmallForm) -> Response:
+    ctx = action(request, conn, pid, field(form, "csrf_token"))
+    posted = {k: field(form, k) for k in ("connection", "query", "name", "kind")}
+    try:
+        job = databases.submit_import(
+            conn,
+            request.app.state.settings,
+            ctx.auth.user,
+            ctx.project.id,
+            posted["connection"],
+            posted["query"],
+            posted["name"],
+            posted["kind"],
+        )
+    except databases.ImportRefused as e:
+        posted["error"] = f"database.error.{e.code}"
+        return _datasets_view(request, conn, ctx, status=422, database=posted)
+    return RedirectResponse(f"/projects/{pid}/jobs/{job.id}", 303)
 
 
 async def _posted(request: Request) -> FormData | None:
