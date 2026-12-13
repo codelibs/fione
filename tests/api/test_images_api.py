@@ -167,6 +167,7 @@ def test_the_screen_goes_to_the_job_and_on_to_the_analysis(make_setup, monkeypat
     page = client.get(job_url).text
     assert "Reading" in page and f"/projects/{pid}/jobs" in page
     analyze = follow(client, job_url)
+    assert f'href="{job_url}"' in client.get(f"/projects/{pid}").text
     (dataset,) = datasets(client, pid)
     assert dataset.name == "pets"
     assert analyze == f"/projects/{pid}/datasets/{dataset.id}/analyze"
