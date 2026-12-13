@@ -91,6 +91,12 @@ def test_the_range_of_a_target_never_below_zero_does_not_go_below_zero():
     assert upper.tolist() == [model.half_width, 100.0 + model.half_width]
 
 
+def test_a_row_repeated_by_its_weight_is_not_more_rows():
+    frame = _frame().assign(w=0.0)
+    frame.loc[::30, "w"] = 1.0  # 8 rows count: too few for a range, however often each is taken
+    assert _fit(frame, weight_column="w").half_width is None
+
+
 def test_a_model_saved_without_a_half_width_reads_as_one_without_a_range(fitted):
     old = copy.copy(fitted)
     del old.__dict__["half_width"]  # as unpickled from before the field

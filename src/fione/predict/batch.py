@@ -16,6 +16,7 @@ RANGE_COLUMNS = [f"{PREDICT}_lower", f"{PREDICT}_upper"]  # of a regression with
 CHUNK_ROWS = 50_000
 MAX_CONTRIBUTION_ROWS = 100_000  # contributions cost 30-300x a prediction
 CONTRIBUTION_CHUNK_ROWS = 5_000
+REASONS = 3  # inputs named for each row, the largest contributions first
 _SHOWN_VALUES = 3
 _SHOWN_COLUMNS = 5
 
@@ -63,6 +64,13 @@ def contribution_columns(model: TrainedModel) -> list[str]:
     return [*names, bias]
 
 
+def reason_columns(model: TrainedModel) -> list[str]:
+    """``reason_<i>``, an input's name, and ``reason_<i>_effect``, its contribution, for the
+    ``REASONS`` inputs that moved a row's prediction most."""
+    found = range(1, min(REASONS, len(model.columns)) + 1)
+    return [name for i in found for name in (f"reason_{i}", f"reason_{i}_effect")]
+
+
 def check_contribution_rows(n_rows: int) -> None:
     if n_rows > MAX_CONTRIBUTION_ROWS:
         raise PredictInputError(f"contributions are limited to {MAX_CONTRIBUTION_ROWS:,} rows")
@@ -94,7 +102,7 @@ def included_columns(
     chosen = list(columns if include_columns is None else include_columns)
     reserved = set(prediction_columns(model))
     if contributions:
-        reserved |= set(contribution_columns(model))
+        reserved |= set(contribution_columns(model)) | set(reason_columns(model))
     taken = reserved | {c for c in chosen if c not in reserved}
     out: dict[str, str] = {}
     for column in chosen:
@@ -172,9 +180,8 @@ def check_inputs(model: TrainedModel, df: pd.DataFrame) -> None:
             and levels.str.fullmatch(THOUSANDS_NUMBER).all()
         ):
             raise PredictInputError(
-                f"column {column!r} was learned as text with thousands separators (such as "
-                f"{separated.iloc[0]!r}), but the file now reads it as numbers: train the model "
-                "again on the current upload"
+                f"column {column!r} was learned as text with thousands separators, but the file "
+                "now reads it as numbers: train the model again on the current upload"
             )
         if pd.api.types.is_numeric_dtype(df[column].dtype) and len(
             marked := marked_numbers(levels)
@@ -188,11 +195,7 @@ def check_inputs(model: TrainedModel, df: pd.DataFrame) -> None:
                 and not df[column].isna().any()
             ):
                 continue
-            how = (
-                "? among its numbers"
-                if first == "?"
-                else f"blanks around its numbers (such as {first!r})"
-            )
+            how = "? among its numbers" if first == "?" else "blanks around its numbers"
             raise PredictInputError(
                 f"column {column!r} was learned as text with {how}, but the file now reads it "
                 "as numbers: train the model again on the current upload"
@@ -366,11 +369,19 @@ def _predict(
 
 
 def _contributions(model: TrainedModel, part: pd.DataFrame, slots: np.ndarray) -> pd.DataFrame:
-    """Each row's contributions to its explained output, then that output's bias."""
+    """Each row's contributions to its explained output, then that output's bias and reasons."""
     c = explain.contributions(model, part)
     rows = np.arange(len(part))
-    values = np.column_stack([c.values[rows, slots], c.bias[rows, slots]])
-    return pd.DataFrame(values, columns=contribution_columns(model))
+    effects = c.values[rows, slots]
+    values = np.column_stack([effects, c.bias[rows, slots]])
+    out = pd.DataFrame(values, columns=contribution_columns(model))
+    order = np.argsort(-np.abs(effects), axis=1, kind="stable")
+    inputs = np.asarray(model.columns, dtype=object)
+    names = reason_columns(model)
+    for i, (name, effect) in enumerate(zip(names[::2], names[1::2], strict=True)):
+        out[name] = inputs[order[:, i]]
+        out[effect] = effects[rows, order[:, i]]
+    return out
 
 
 def batch_predict(
@@ -388,10 +399,10 @@ def batch_predict(
     the ``contribution_columns`` (to ``p_<classes_[1]>`` for binary, to the predicted class's
     ``p_`` for multiclass, to ``predict`` for regression; they and the bias add up to it, before
     any rounding or floor of the prediction), then
-    the input columns chosen by ``include_columns`` (all of them by default; see
-    ``included_columns`` for renames). Raises ``PredictInputError`` for missing columns,
-    unknown ``include_columns`` or text in a column the model reads as numeric. Rows are
-    predicted ``chunk_rows`` at a time.
+    the ``reason_columns``, then the input columns chosen by ``include_columns`` (all of them
+    by default; see ``included_columns`` for renames). Raises ``PredictInputError`` for missing
+    columns, unknown ``include_columns`` or text in a column the model reads as numeric. Rows
+    are predicted ``chunk_rows`` at a time.
     """
     return pd.concat(
         predict_chunks(

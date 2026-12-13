@@ -599,6 +599,20 @@ def test_live_models_refuse_waiters_beyond_the_cap(env):
     assert entered == [True] and live._waiting == 0
 
 
+def test_live_models_run_one_search_at_a_time(env):
+    """A second search is refused at once; other requests still get the slot after it."""
+    record = env.model()
+    live = LiveModels(env.storage, env.client.app.state.secret, wait_secs=0.01)
+    with live.search(record):
+        with pytest.raises(Busy, match="another search"), live.search(record):
+            pass
+        assert live._waiting == 0
+    with live.use(record):
+        pass
+    with live.search(record):
+        pass
+
+
 def test_live_models_lru_is_bounded(env):
     secret = env.client.app.state.secret
     first, second, third = (env.model() for _ in range(3))
@@ -708,3 +722,67 @@ def test_live_models_cap_prediction_threads(env, monkeypatch):
     live = LiveModels(env.storage, env.client.app.state.secret)
     with live.use(record) as loaded:
         assert thread_counts(loaded) == [1] * len(thread_counts(loaded))
+
+
+# --- input search ------------------------------------------------------------------------------
+
+
+def input_search(env, model_id, body, persona="viewer"):
+    return env.client.post(
+        f"/api/v1/models/{model_id}/input-search", json=body, headers=env.h[persona]
+    )
+
+
+SEARCH = {
+    "vary": {COLUMN: {"min": 1, "max": 7}},
+    "goal": "maximize",
+    "class_name": "virginica",
+    "trials": 40,
+    "candidates": 3,
+}
+
+
+def test_a_viewer_searches_inputs_from_a_base_row(env):
+    model = env.model()
+    r = input_search(env, model.id, {**SEARCH, "dataset_id": env.d, "row": 100})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    base = iris_frame()[FEATURES].iloc[100].to_dict()
+    assert out["model_id"] == model.id and out["trials"] == 40 and out["stopped"] == "trials"
+    assert out["held"] == {c: base[c] for c in FEATURES if c != COLUMN}
+    assert out["typical_columns"] == [] and len(out["candidates"]) >= 1
+    best = out["candidates"][0]
+    assert best["prediction"] > 0.5 and best["inputs"][COLUMN] > 3
+    row = contributions(env, model.id, {"instances": [out["held"] | best["inputs"]]})
+    assert row.status_code == 200, row.text
+    # the outsider cannot tell the model exists
+    assert input_search(env, model.id, SEARCH, "outsider").status_code == 404
+
+
+def test_input_search_comes_close_to_a_value(env):
+    model = env.model()
+    r = input_search(env, model.id, {**SEARCH, "goal": "closest", "value": 1})  # a whole number
+    assert r.status_code == 200, r.text
+    gaps = [abs(c["prediction"] - 1) for c in r.json()["candidates"]]
+    assert gaps and gaps == sorted(gaps)
+
+
+def test_input_search_refuses(env):
+    model = env.model()
+    for body, status in (
+        ({**SEARCH, "dataset_id": env.dq}, 404),  # a dataset of another project
+        ({**SEARCH, "dataset_id": env.d, "row": 10**6}, 422),
+        ({**SEARCH, "vary": {"nope": {"min": 1, "max": 2}}}, 422),
+        ({**SEARCH, "class_name": "nope"}, 422),
+        ({**SEARCH, "trials": 1001}, 422),
+        ({**SEARCH, "candidates": 21}, 422),
+        ({**SEARCH, "goal": "closest"}, 422),
+        ({**SEARCH, "goal": "closest", "value": True}, 422),
+        ({**SEARCH, "other": 1}, 422),
+    ):
+        r = input_search(env, model.id, body)
+        assert r.status_code == status, (body, r.text)
+    imported = env.model(trusted=False)
+    r = input_search(env, imported.id, SEARCH)
+    assert r.status_code == 409 and r.json()["code"] == "untrusted", r.text
+    assert "explain job" not in r.text

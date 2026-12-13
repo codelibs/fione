@@ -727,7 +727,9 @@ def test_contributions_are_stored_and_add_up(
     assert list(fallbacks[0]) == ["x", "幅", "color", "input_contrib_x"]
     rest = ["p_悪", "p_普通", "p_良"] if kind == "multiclass" else batch.RANGE_COLUMNS
     predictions = ["predict", *rest]
-    assert list(out.columns) == [*predictions, *contrib, "x", "幅", "color", "input_contrib_x"]
+    reasons = batch.reason_columns(model)
+    inputs = ["x", "幅", "color", "input_contrib_x"]
+    assert list(out.columns) == [*predictions, *contrib, *reasons, *inputs]
     total = out[contrib].sum(axis=1).to_numpy()
     if kind == "regression":
         explained = out["predict"].to_numpy()

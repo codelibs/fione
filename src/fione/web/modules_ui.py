@@ -1,5 +1,6 @@
-"""Python modules (global, not per project): the list for everyone signed in; upload and
-delete for administrators, as in the API. Uploaded modules are not sandboxed: they run in
+"""Python modules (global, not per project): the list for everyone signed in, with the choice
+of a dataset to run one on (the run form is ``web/module_run.py``); upload and delete for
+administrators, as in the API. Uploaded modules are not sandboxed: they run in
 job workers with the application's privileges, which every page about them says, and an
 upload needs the administrator's explicit acknowledgement (checked on the server)."""
 
@@ -11,10 +12,11 @@ from starlette.datastructures import UploadFile
 from fione.api.deps import Auth, Conn, cookie_auth, request_host
 from fione.api.downloads import tmp_dir
 from fione.api.security import origin_matches, tokens_equal
-from fione.auth.roles import Role
+from fione.auth.roles import Role, can_access_project
 from fione.modules import service as modules
 from fione.modules.registry import MODULE_ID, redact
 from fione.modules.service import MAX_SOURCE_BYTES, ModuleNotFound
+from fione.projects import service as projects
 from fione.web.automl import Posted, _text
 from fione.web.uploads import UploadFormError, read_form
 from fione.web.views import UiError, action_auth, render, size_text
@@ -56,7 +58,25 @@ def modules_page(request: Request, conn: Conn) -> Response:
         for m in listed
     ]
     admin = auth.user.role == Role.ADMIN
-    return render(request, "modules.html", auth, rows=rows, admin=admin)
+    runs = auth.user.role != Role.VIEWER
+    return render(request, "modules.html", auth, rows=rows, admin=admin, runs=runs)
+
+
+@router.get("/modules/{module_id}/run")
+def choose_dataset(request: Request, conn: Conn, module_id: str) -> Response:
+    """The datasets the user can run the module on: those of the projects they can write."""
+    auth = _signed_in(request, conn)
+    try:
+        module = modules.get_module(conn, module_id)
+    except ModuleNotFound:
+        raise UiError(404, "error.not_found") from None
+    groups = [
+        (project, datasets)
+        for project in projects.list_projects(conn, auth.user, newest_first=True)
+        if can_access_project(conn, auth.user, project.id, "write")
+        and (datasets := projects.list_datasets(conn, project.id))
+    ]
+    return render(request, "module_datasets.html", auth, module=module, groups=groups)
 
 
 def _upload_view(

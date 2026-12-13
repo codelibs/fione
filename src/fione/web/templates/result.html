@@ -26,6 +26,7 @@
     <h2 class="section-header__title" id="result-preview-title">{{ t('result.preview', n=preview.rows|length) }}</h2>
     {{ preview_table(t, preview, t('result.preview', n=preview.rows|length)) }}
     <p class="text-muted text-sm">{{ t('result.columns_explain') }}</p>
+    {% if contributions and contributions.reasons %}<p class="text-muted text-sm">{{ t('result.reasons_explain') }}</p>{% endif %}
     {% if contributions %}
     <details class="details card card-padded">
       <summary>{{ t('result.contributions', n="{:,}".format(contributions.total)) }}</summary>

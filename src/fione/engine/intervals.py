@@ -20,7 +20,8 @@ def half_width(
 ) -> float | None:
     """The ``_rank``-th smallest ``|truth - predicted|``; ``None`` when an error is not finite or
     the rank does not exist: with fewer than 9 rows, or fewer than 9 ``groups`` (one label per
-    row) when the rows of a group are validated together and so are not independent."""
+    row) when the entries of a group (related rows, or the copies of one row) are not
+    independent."""
     errors = np.sort(np.abs(truth - predicted))
     independent = len(errors) if groups is None else len(np.unique(groups))
     if _rank(independent) > independent or not np.isfinite(errors).all():
