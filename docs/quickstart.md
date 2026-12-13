@@ -125,6 +125,17 @@ whose later rows lie beyond by design, is not checked. It also warns when a text
 5% of the rows or more, values that the training rows never held (checked in columns whose values
 repeat, not in names or free text).
 
+When the data to predict holds the column to predict too, the prediction is also scored: the
+result page shows each metric on these rows next to the one of the cross-validation (in the API,
+`scores` of the job's result: the rows compared, the rows left out for having no usable value, and
+the metrics). Use rows the model did not learn from; scores on training rows are far too good. No scores are
+given for a dataset the model was trained on.
+A model trained with a weight column weights the scores by that column when the data holds it
+with a number of 0 or more on every row.
+Where the cross-validation measured a metric in another way (weighted rows and data without the
+weight column, or a rating given by cut points), its value is not shown next to it
+(`not_comparable` in `scores`).
+
 ## 7. Serve the model
 
 The summary's card *Serve it from your own system* offers **Download the serving bundle** and
@@ -169,7 +180,9 @@ column's statistics and charts, the full training settings (which start with the
 recommended for the size of the data and show the same warnings and tips as **Data analysis**),
 the job list, the models with their leaderboard, variable importance and score history, a
 side-by-side comparison of two models' scores, settings and input columns, model export and
-import, and project sharing. Administrators also manage users, Python modules and the
+import, and project sharing. On a model's page you can give it a name such as `production`
+(and later go back to the model that had it), rename it and describe it. Administrators also
+manage users, Python modules and the
 system status from that menu.
 
 To drive Fione from Python, use `fione-sdk` (see [sdk/README.md](../sdk/README.md)). To use it
