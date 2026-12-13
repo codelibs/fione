@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ t('report.title') }} · {{ record.name }}</title>
+<style>
+body { font: 14px/1.6 system-ui, sans-serif; color: #1f2430; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }
+h1 { font-size: 1.5rem; } h2 { font-size: 1.15rem; margin-top: 2rem; border-bottom: 1px solid #ccc; }
+table { border-collapse: collapse; width: 100%; } th, td { border: 1px solid #ddd; padding: .25rem .5rem; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+th { font-weight: 600; } .num { text-align: right; white-space: nowrap; } .muted { color: #5b6272; }
+progress { width: 14rem; }
+</style>
+</head>
+<body>
+<h1>{{ t('report.title') }}: {{ record.name }}</h1>
+<p class="muted">{{ t('report.made', project=ctx.project.name, when=made|utc, version=version) }}</p>
+
+<h2>{{ t('report.model') }}</h2>
+<table>
+  <tr><th scope="row">{{ t('summary.best_model') }}</th><td>{{ record.best_model }}</td></tr>
+  <tr><th scope="row">{{ t('summary.task') }}</th><td>{{ t('task.' ~ record.task) }}</td></tr>
+  <tr><th scope="row">{{ t('model.cfg.target') }}</th><td>{{ record.target }}</td></tr>
+  <tr><th scope="row">{{ t('report.trained') }}</th><td>{{ created|utc }} UTC</td></tr>
+  <tr><th scope="row">{{ t('summary.stop_reason') }}</th><td>{{ t('stop_reason.' ~ record.stop_reason) }}</td></tr>
+  <tr><th scope="row">{{ t('report.data') }}</th><td>{% if dataset %}{{ dataset.name }} ({{ t('report.rows', n="{:,}".format(dataset.n_rows)) }}){% else %}{{ t('report.data_gone') }}{% endif %}</td></tr>
+</table>
+
+<h2>{{ t('report.columns') }}</h2>
+<table>
+  <tr><th scope="col">{{ t('report.column') }}</th><th scope="col">{{ t('report.use') }}</th></tr>
+  {% for name, use, role in columns %}
+  <tr><td>{{ name }}</td><td>{{ t(use) }}{% if role %} ({{ t('train.f.' ~ role) }}){% endif %}</td></tr>
+  {% endfor %}
+</table>
+
+<h2>{{ t('model.tab.metrics') }}</h2>
+<p class="muted">{{ t('model.metrics_note') }}</p>
+<table>
+  <tr><th scope="col">{{ t('model.col.metric') }}</th><th scope="col" class="num">{{ t('model.col.value') }}</th><th scope="col">{{ t('model.col.meaning') }}</th></tr>
+  {% for name, value in metric_rows %}
+  <tr><th scope="row">{{ t('metric.' ~ name) if name in known_metrics else name }}</th><td class="num">{{ value|cellnum if value is not none else "—" }}</td><td>{{ t('metric.' ~ name ~ '.explain') if name in known_metrics else "" }}</td></tr>
+  {% endfor %}
+</table>
+
+<h2>{{ t('model.config') }}</h2>
+<table>
+  {% for name, value in config %}
+  <tr><th scope="row">{{ t('train.f.' ~ name) if name not in ("target", "max_runtime_secs", "ignored_columns") else t('model.cfg.' ~ name) }}</th><td>{{ t(value[1]) if value[1] else value[0] }}</td></tr>
+  {% endfor %}
+</table>
+
+{% if leaderboard %}
+<h2>{{ t('model.tab.leaderboard') }}</h2>
+<p class="muted">{{ t('model.board_hint', metric=t('metric.' ~ sort_metric) if sort_metric else "—") }}</p>
+<table>
+  <tr><th scope="col">{{ t('model.col.model') }}</th><th scope="col" class="num">{{ t('model.col.score') }}</th><th scope="col" class="num">{{ t('model.col.spread') }}</th><th scope="col" class="num">{{ t('model.col.weight') }}</th></tr>
+  {% for row in leaderboard %}
+  <tr><th scope="row">{{ row.model }}</th><td class="num">{{ row.cv_score|cellnum if row.cv_score is not none else "—" }}</td><td class="num">{{ row.cv_std|cellnum if row.cv_std is not none else "—" }}</td><td class="num">{{ "%.2f"|format(row.weight) if row.weight is not none else "—" }}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+
+{% if importance %}
+<h2>{{ t('model.tab.importance') }}</h2>
+<p class="muted">{{ t('summary.top_inputs_hint') }}</p>
+<table>
+  {% for name, value in importance %}
+  <tr><th scope="row">{{ name }}</th><td><progress max="1000" value="{{ (value * 1000)|round|int }}"></progress></td><td class="num">{{ "%.1f"|format(value * 100) }}%</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+
+<h2>{{ t('report.warnings') }}</h2>
+{% if warnings is none %}
+<p>{{ t('report.no_log') }}</p>
+{% elif warnings %}
+<ul>{% for message in warnings %}<li>{{ message }}</li>{% endfor %}</ul>
+{% else %}
+<p>{{ t('report.no_warnings') }}</p>
+{% endif %}
+</body>
+</html>

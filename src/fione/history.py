@@ -1,0 +1,163 @@
+"""The operation history: every change a signed-in user makes through the REST API, the web UI or a
+one-time URL, and every tool an MCP client calls.
+
+The code that identifies a request's user leaves it on the request (``note_user``), and the MCP
+endpoint the call it ran (``note_call``). ``Recorder`` writes one row once the request is
+answered: a request without a user (refused sign-ins included) is not recorded, and neither are
+reads outside MCP, except one that changes something (``note_change``). A row holds the route,
+never the path: a one-time URL's path is its credential.
+"""
+
+import json
+import logging
+import sqlite3
+import time
+from contextlib import closing
+from pathlib import Path
+
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import Request
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from fione import db
+from fione.auth.roles import User
+from fione.schema import clean_text
+
+log = logging.getLogger(__name__)
+
+_USER, _CALL = "history_user", "history_call"
+_PROJECT, _CHANGED = "history_project", "history_changed"
+_UNSAFE = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_UNRECORDED = frozenset({"/ui/lang", "/ui/mode"})  # display preferences: nothing changes
+_PROJECT_PARAMS = ("project_id", "pid")
+
+
+def note_user(request: Request, user: User, project_id: str | None = None) -> None:
+    """Who the request is from, and its project when the path does not name one."""
+    setattr(request.state, _USER, user)
+    setattr(request.state, _PROJECT, project_id)
+
+
+def note_change(request: Request) -> None:
+    """The request changed something although its method only reads."""
+    setattr(request.state, _CHANGED, True)
+
+
+def note_call(
+    request: Request, tool: str, project_id: object, arguments: dict, *, failed: bool
+) -> None:
+    """The MCP tool the request ran; ``arguments`` must already be safe to store."""
+    call = {
+        "action": clean_text(tool, 80),
+        "project_id": clean_text(project_id, 40) if isinstance(project_id, str) else None,
+        "detail": arguments,
+        "outcome": "error" if failed else "ok",
+    }
+    setattr(request.state, _CALL, call)
+
+
+def record(
+    conn: sqlite3.Connection,
+    user: User,
+    via: str,
+    action: str,
+    *,
+    retention_days: int,
+    project_id: str | None = None,
+    detail: dict | None = None,
+    outcome: str = "ok",
+) -> None:
+    """Add one row and drop the rows older than ``retention_days``."""
+    now = time.time()
+    conn.execute("DELETE FROM operation_history WHERE ts < ?", (now - retention_days * 86400,))
+    conn.execute(
+        "INSERT INTO operation_history"
+        " (ts, user_id, username, via, action, project_id, detail, outcome)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            now,
+            user.id,
+            user.username,
+            via,
+            action,
+            project_id,
+            json.dumps(detail or {}, ensure_ascii=False),
+            outcome,
+        ),
+    )
+
+
+def page(conn: sqlite3.Connection, *, limit: int, offset: int) -> tuple[int, list[dict]]:
+    """The number of rows, and ``limit`` of them after the ``offset`` newest ones."""
+    total = conn.execute("SELECT COUNT(*) FROM operation_history").fetchone()[0]
+    found = conn.execute(
+        "SELECT ts, username, via, action, project_id, detail, outcome"
+        " FROM operation_history ORDER BY id DESC LIMIT ? OFFSET ?",
+        (limit, offset),
+    )
+    return total, [{**dict(row), "detail": json.loads(row["detail"])} for row in found]
+
+
+def _request_row(scope: Scope, status: int, api_prefix: str) -> dict:
+    """What a REST or web request did: its route and the ids in its path."""
+    route = getattr(scope.get("route"), "path", None) or "unmatched"
+    if scope["path"].startswith(api_prefix + "/"):  # the API's routes are declared below it
+        route = api_prefix + route
+    params = scope.get("path_params") or {}
+    project = next((params[name] for name in _PROJECT_PARAMS if name in params), None)
+    ids = {
+        name: str(value)
+        for name, value in params.items()
+        if name not in _PROJECT_PARAMS and str(value).isdigit()  # a token is never all digits
+    }
+    return {
+        "action": f"{scope['method']} {route}",
+        "project_id": None if project is None else clean_text(str(project), 40),
+        "detail": ids,
+        "outcome": str(status),
+    }
+
+
+class Recorder:
+    """Writes the row of each request that changes something or calls a tool."""
+
+    def __init__(self, app: ASGIApp, *, db_path: Path, retention_days: int, api_prefix: str):
+        self.app = app
+        self.api_prefix = api_prefix
+        self.db_path = db_path
+        self.retention_days = retention_days
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        state = scope.setdefault("state", {})
+        status = 500  # unless the app answers
+
+        async def watched(message: Message) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+            await send(message)
+
+        try:
+            await self.app(scope, receive, watched)
+        finally:
+            user, path = state.get(_USER), scope["path"]
+            changes = scope["method"] in _UNSAFE or state.get(_CHANGED)
+            if user is not None and changes and path not in _UNRECORDED:
+                call = state.get(_CALL)
+                if call is not None:
+                    await run_in_threadpool(self._write, user, "mcp", call)
+                elif path != "/mcp":  # initialize, ping and tools/list change nothing
+                    via = "api" if path.startswith(self.api_prefix + "/") else "web"
+                    row = _request_row(scope, status, self.api_prefix)
+                    row["project_id"] = row["project_id"] or state.get(_PROJECT)
+                    await run_in_threadpool(self._write, user, via, row)
+
+    def _write(self, user: User, via: str, row: dict) -> None:
+        try:
+            with closing(db.connect(self.db_path)) as conn:
+                record(conn, user, via, retention_days=self.retention_days, **row)
+        except Exception:  # the request is answered; losing its row must not fail it
+            log.exception("could not write the operation history")

@@ -125,6 +125,17 @@ whose later rows lie beyond by design, is not checked. It also warns when a text
 5% of the rows or more, values that the training rows never held (checked in columns whose values
 repeat, not in names or free text).
 
+When the data to predict holds the column to predict too, the prediction is also scored: the
+result page shows each metric on these rows next to the one of the cross-validation (in the API,
+`scores` of the job's result: the rows compared, the rows left out for having no usable value, and
+the metrics). Use rows the model did not learn from; scores on training rows are far too good. No scores are
+given for a dataset the model was trained on.
+A model trained with a weight column weights the scores by that column when the data holds it
+with a number of 0 or more on every row.
+Where the cross-validation measured a metric in another way (weighted rows and data without the
+weight column, or a rating given by cut points), its value is not shown next to it
+(`not_comparable` in `scores`).
+
 ## 7. Serve the model
 
 The summary's card *Serve it from your own system* offers **Download the serving bundle** and
@@ -157,6 +168,11 @@ before the `docker run` (see [API key](serving.md#api-key)), and `-p 8081:8080` 
 network interface of this machine; to keep it on this machine only, use
 `-p 127.0.0.1:8081:8080`. See [Fione Serving](serving.md) for the API.
 
+**Keep a report.** **Download a report** at the foot of the summary saves one HTML file about the
+model: the columns of the training data and how each was used, the metrics and how they were
+measured, the training settings, the leaderboard, the importance of the inputs and the warnings of
+the training. It opens in a browser without the server.
+
 ## Beyond the wizard
 
 Choose **View: Detailed** in the account menu (your name, top right) for the AutoML screens: every
@@ -164,7 +180,10 @@ column's statistics and charts, the full training settings (which start with the
 recommended for the size of the data and show the same warnings and tips as **Data analysis**),
 the job list, the models with their leaderboard, variable importance and score history, a
 side-by-side comparison of two models' scores, settings and input columns, model export and
-import, and project sharing. Administrators also manage users, Python modules and the
+import, and project sharing. On a model's page you can give it a name such as `production`
+that programs predict with (and later go back to the model that had it), rename it, describe it
+and train it again on new data with the same settings. Administrators also
+manage users, Python modules and the
 system status from that menu.
 
 To drive Fione from Python, use `fione-sdk` (see [sdk/README.md](../sdk/README.md)). To use it
@@ -213,6 +232,14 @@ LightGBM_L1, XGBoost_L1 and CatBoost_L1, the boosting models trained to predict 
 instead of the mean, which suits a target with large outliers. They run after the other
 models, in the search time left for them, and the blend gives them weight only where they
 improve it on the ranking metric.
+
+With a regression target of 0 or more that is exactly 0 in at least 30 % of the rows (claim
+amounts, spend, usage), ranked by anything but `mae`, `medae` or `smape`, the search also tries
+LightGBM_Tweedie, XGBoost_Tweedie and CatBoost_Tweedie: the boosting models with a Tweedie
+objective, which suits many zeros and a long tail above them. Their predictions are never
+negative. They are not tried with a quantile, an event column, a base column,
+`monotone_constraints` or `target_transform` `log1p`. Their contributions are shared out in the target's own units in
+proportion to their log-scale values, an approximation, and still add up to the prediction.
 
 - Classification: log loss, AUC, accuracy, average precision (`aucpr`), Gini, lift of the top 10%
   (`lift_top_group`), balanced accuracy, error rate (`misclassification`), mean error per class
@@ -682,6 +709,13 @@ other rows, with `error` too.
 read the same way. When some rows are labelled as unusual, a classification learned from them is
 usually far better.
 
+**Isolation forest (train)** (`isolation_train`) finds unusual rows without assuming that most rows
+follow a few directions: it splits the number columns (`columns`) at random and adds
+`anomaly_score`, from 0 to 1, higher for a row that fewer splits single out. Most ordinary rows are
+near 0.5 or below; what score is unusual enough is yours to choose. `n_estimators` is the number of
+random trees and `sample_size` the rows each is built on (at most all of them). **Isolation forest (score)**
+(`isolation_predict`) scores other rows with the same trees; a gap counts as the column's mean.
+
 ## Mining a text column
 
 Four built-in modules read the words of a text column (`target_column`):
@@ -876,8 +910,30 @@ mostly missed; a threshold picked on the rows you score makes their score look b
 
 To find whom an action changes most (the customers an e-mail makes buy, the patients a treatment
 helps), rather than who will respond anyway, you need rows from a test where the action was given
-to some and not to others (at random, ideally), with the outcome of each. Fione has no task of its
-own for this; one training and two predictions do it:
+to some and not to others (at random, ideally), with the outcome of each.
+
+With number and text columns, the built-in uplift modules do it in one job:
+
+- **Uplift (train)** (`uplift_train`) takes the outcome (`target`: 1 and 0, or a number) and the
+  column saying who got the action (`treatment`: 1 and 0). It learns one model from the rows with
+  the action and one from the others, and gives each row `uplift`, `outcome_if_treated` and
+  `outcome_if_not`. A training row is scored by models that did not learn from it. `columns` are
+  the inputs (when empty, all the others that can be read; the job names those left out): leave
+  out identifiers and every column recorded after the action. Inputs are numbers, or text with at
+  most 1,000 values. Each group needs 20 rows or
+  more. To measure the ranking afterwards, keep the
+  `treatment` and `target` columns in the result with `output_columns`.
+- **Uplift (predict)** (`uplift_predict`) scores other rows with those models.
+- **Uplift curve** (`uplift_curve`) measures a ranking on rows of the test: `score` is the column
+  to rank by (`uplift`, or one made another way), with `treatment` and `target`. For each 1 % of the rows ranked first it gives `uplift` (the mean outcome
+  with the action less the one without), `qini` (the outcomes gained over the untreated rate) and
+  `qini_random`. The job's notice gives the AUUC (the area under `uplift` times the share of rows)
+  and the Qini coefficient (the area between `qini` and `qini_random`, per treated row): 0 for
+  random order, higher for a better ranking. Both assume the action was given at random. Each
+  group needs 20 rows or more here too, and `uplift` and `qini` are 0 while the rows ranked first
+  hold none of one group.
+
+Without the modules, one training and two predictions do it, with any kind of input column:
 
 1. Mark who got the action with **Add a calculated column**: `treated` as
    `group == "email"` (1 for those rows, 0 for the others), or the column you already have.
@@ -1151,6 +1207,32 @@ to an event) does not tell its rows' labels; the model's own cross-validation sc
 counts of all the training rows, and a notice says so when such a group is kept.
 
 A group column and a time column can be used together (see "Data that follows time").
+
+## Choosing the algorithms, weighting rows, constraining the model
+
+The training form, `start_training` and the REST API take these settings.
+
+- **Algorithms to leave out** (`exclude_algorithms`), or only those to search (`algorithms`, not on
+  the form; one of the two at most): `Linear`, `LightGBM`, `XGBoost`, `CatBoost`, `RandomForest`,
+  `ExtraTrees`, `DeepLearning`, `TextEmbedding`.
+- **Row weight column** (`weight_column`): numbers of 0 or more that say how much each row counts
+  (2: as two rows; 0: not at all). It is not an input. Rows are weighted in training, and a
+  validation row counts in the scores about as often as its weight over the mean weight (a row
+  of far less than the mean may count in none, and then has no kept prediction). It cannot be
+  used with extra training data.
+- **Monotone constraints** (`monotone_constraints`, such as `{"price": -1, "quality": 1}`): with 1
+  the prediction never falls when the column rises, with -1 it never rises. For number columns, in
+  a regression or with two classes; with two classes it is the probability of the class that
+  comes second when the two names are sorted (of `stay` for `churn` and `stay`, of `yes` for
+  `no` and `yes`). Only the boosting models that hold to them are searched, and no derived
+  feature is added, so the score can be lower.
+- **Each input on its own** (`additive`): no two inputs meet in the model, so it is a sum of one
+  curve per input (in log-odds for classes, in log(1 + value) with a log target), and no input
+  changes how another acts on that sum. The **Explain** tab draws predictions, not the sum: for
+  classes, for a log target, or where a prediction is kept from going below 0 or rounded, the
+  curve of an input can still differ from row to row. Only LightGBM is searched, no derived
+  feature is added, and with classes the one best model is kept in place of an ensemble, so the
+  score can be lower.
 
 ## Extra training data
 

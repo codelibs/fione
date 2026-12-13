@@ -28,7 +28,9 @@ spec 5.1/5.7) and spends it in phases:
    curve for each number), and for a regression ranked by MAE,
    MEDAE or SMAPE with no ``quantile``, the L1 variants of the boosting families
    (``MEDIAN_ORDER``: LightGBM_L1, XGBoost_L1, CatBoost_L1, which learn the median; each after the
-   family it varies). When any applies, ``LATE_SHARE`` of the search
+   family it varies). For a regression with a target of 0 or more that is often exactly 0, the
+   Tweedie variants of the boosting families (``TWEEDIE_ORDER``) are late ones too, the first of
+   them. When any applies, ``LATE_SHARE`` of the search
    time is kept for them, taken from
    the base families' shares (scaled to 0.85) except TextLinear's, which is as without them.
    After the late families come the *extra* ones (``EXTRA_ORDER``, LightGBM_Extra: LightGBM with
@@ -42,11 +44,12 @@ spec 5.1/5.7) and spends it in phases:
    search time. With no time left, or with ``families`` named, nothing changes.
    The late families get what is left of the search time (that and what the base families
    leave), never the time of the later phases:
-   each one the search time still left times its ``LATE_WEIGHTS`` share among the late families
+   each one the search time still left times its ``LATE_WEIGHTS`` (or ``TWEEDIE_WEIGHTS``)
+   share among the late families
    not yet run, and only when its first trial is expected to fit in that share (``cost`` times
    the first trial of its reference family: TextLinear, Linear for LinearWide, LinearBoost,
    LinearOpen and LinearSpline, LinearBoost for LinearValues,
-   the boosting family itself for its L1 variant). A late
+   the boosting family itself for its L1 and Tweedie variants). A late
    family that does not apply to the data is not run and changes nothing; one that does not
    improve the ensemble gets weight 0 from ``caruana``.
    With few rows the folds are drawn again, with other seeds, ``repeats_for`` times (or
@@ -127,7 +130,14 @@ import pandas as pd
 from fione.data.frames import is_time_counter, parse_datetimes
 from fione.data.profile import training_leak_suspects
 from fione.engine import embedding, metrics
-from fione.engine.config import ConfigError, Deadline, DeadlineExceeded, NoModelError, TrainConfig
+from fione.engine.config import (
+    ALGORITHMS,
+    ConfigError,
+    Deadline,
+    DeadlineExceeded,
+    NoModelError,
+    TrainConfig,
+)
 from fione.engine.diagnostics import diagnostics
 from fione.engine.ensemble import caruana
 from fione.engine.events import Event, EventSink, jsonable
@@ -160,6 +170,8 @@ from fione.engine.search import (
     repeat_folds,
     repeats_for,
     run_family,
+    scored_rows,
+    weighted_folds,
 )
 from fione.engine.survival import km_target
 
@@ -185,6 +197,10 @@ FAMILY_WEIGHTS = {
     "DeepLearning": 0.096,
     "Linear": 0.048,
 }
+# The families that hold to monotone_constraints, the only ones searched with them.
+MONOTONE_FAMILIES = ("LightGBM", "CatBoost", "XGBoost", "LightGBM_Extra")
+# The families that can keep every tree to one input, the only ones searched for ``additive``.
+ADDITIVE_FAMILIES = ("LightGBM", "LightGBM_Extra", "LightGBM_L1")
 # The families that can learn a quantile, the only ones searched for a ``quantile``.
 QUANTILE_FAMILIES = tuple(f for f in FAMILY_ORDER if FAMILIES[f].quantile_objective)
 # Run after the others, in the search time they leave (see the module docstring); each only
@@ -205,7 +221,13 @@ OPT_IN_WEIGHTS = {
 # the loss they are ranked by, and on a heavy-tailed target the median predicts better.
 MEDIAN_ORDER = ("LightGBM_L1", "XGBoost_L1", "CatBoost_L1")
 MEDIAN_METRICS = frozenset({"mae", "medae", "smape"})
+# The Tweedie variants are late candidates for a regression whose target is 0 or more and exactly
+# 0 in at least ``TWEEDIE_ZERO_SHARE`` of the rows, ranked by anything but an absolute error: the
+# squared error the others learn then fits the zeros and the long tail badly.
+TWEEDIE_ORDER = ("LightGBM_Tweedie", "XGBoost_Tweedie", "CatBoost_Tweedie")
+TWEEDIE_ZERO_SHARE = 0.3
 LATE_ORDER = (
+    *TWEEDIE_ORDER,
     "LinearWide",
     "TextLinearChar",
     "TextLinearPlain",
@@ -219,7 +241,9 @@ LATE_ORDER = (
 # sum 1; LinearBoost comes after the text ones and takes what they leave. LinearSpline has a
 # nominal weight: it takes what is left only where no median variant follows it, so LinearBoost
 # keeps nearly all the time it had. LinearOpen takes 1/16, and the others are scaled alike, so
-# that their shares are what they were wherever it does not apply; LinearValues likewise.
+# that their shares are what they were wherever it does not apply; LinearValues likewise. The
+# Tweedie variants come first, so that the others share what is left of the late time in the
+# same proportions as without them (LinearSpline still takes what is left).
 _OTHER_LATE_WEIGHTS = {
     "LinearWide": 5 / 64,
     "TextLinearChar": 25 / 128,
@@ -238,6 +262,13 @@ _WITHOUT_VALUES = {
 LATE_WEIGHTS = {
     "LinearValues": 1 / 16,
     **{name: weight * 15 / 16 for name, weight in _WITHOUT_VALUES.items()},
+}
+# Of the Tweedie variants, only where they apply: beside the LATE_WEIGHTS of the other late
+# families searched, these times the sum of those, so a quarter of the late time between them.
+TWEEDIE_WEIGHTS = {
+    "LightGBM_Tweedie": 1 / 6,
+    "XGBoost_Tweedie": 1 / 12,
+    "CatBoost_Tweedie": 1 / 12,
 }
 # The extra families come after the late ones, last of all: patterns beyond what the base and late
 # families cover, in the order of their priority. They are given no time of their own: each takes
@@ -481,6 +512,22 @@ def _codes(values) -> bool:
     return bool(code.mean() >= 0.9)
 
 
+def algorithm_of(family: str) -> str:
+    """The name in ``config.ALGORITHMS`` that covers ``family``."""
+    return next((name for name in ALGORITHMS if family.startswith(name)), "Linear")
+
+
+def _allowed(family: str, config: TrainConfig) -> bool:
+    """Whether the settings let ``family`` be searched."""
+    algorithm = algorithm_of(family)
+    return (
+        (config.algorithms is None or algorithm in config.algorithms)
+        and algorithm not in config.exclude_algorithms
+        and (not config.monotone_constraints or family in MONOTONE_FAMILIES)
+        and (not config.additive or family in ADDITIVE_FAMILIES)
+    )
+
+
 class AutoML:
     def __init__(
         self,
@@ -517,11 +564,27 @@ class AutoML:
                     if name == "TextEmbedding"
                     else f"{name} needs a model in embedding_extra"
                 )
+        conditional = (*MEDIAN_ORDER, *TWEEDIE_ORDER)  # late only for some targets
         self.late = [
-            f for f in LATE_ORDER if f not in MEDIAN_ORDER and (families is None or f in families)
+            f for f in LATE_ORDER if f not in conditional and (families is None or f in families)
         ]
+        self.tweedie = [f for f in TWEEDIE_ORDER if families is None or f in families]
         self.median = [f for f in MEDIAN_ORDER if families is None or f in families]
         self.extra = [f for f in EXTRA_ORDER if families is None or f in families]
+        narrowed = config.algorithms or config.exclude_algorithms
+        if narrowed or config.monotone_constraints or config.additive:
+            for tier in (self.families, self.late, self.median, self.tweedie, self.extra):
+                tier[:] = [f for f in tier if _allowed(f, config)]
+            if not (self.families or self.late):
+                raise ConfigError(
+                    "no algorithm is left to search: algorithms, exclude_algorithms, "
+                    "monotone_constraints, additive and quantile leave none"
+                )
+        self._monotone: tuple[int, ...] | None = None  # by view column, set in each fit
+        # with ``additive``, the view columns of each input, set in each fit
+        self._interactions: list[list[int]] | None = None
+        # True: the final model is one model, not an average (see ``_fit_once``)
+        self._one_model = False
         self._leaked: set[str] = set()  # the columns ``_notice_leaks`` named in this fit
 
     def _event(self, type: str, **data) -> None:
@@ -1187,7 +1250,7 @@ class AutoML:
             level = quantile if metric == "pinball" else 0.5
             constant = np.full(len(rows), np.nan)
             for train, valid in folds:
-                constant[np.searchsorted(rows, valid)] = np.quantile(y[train], level)
+                constant[np.flatnonzero(np.isin(rows, valid))] = np.quantile(y[train], level)
             truth = y[rows]
             seen = np.isfinite(constant)
             if seen.sum() < BASELINE_MIN_ROWS:
@@ -1447,7 +1510,9 @@ class AutoML:
         as log(1 + value), each with half of the time, and the model with the clearly better
         score in the target's own units is kept."""
         c = self.config
-        ranked = self._auto_score(df) if c.target_transform == "auto" else None
+        # A Tweedie variant asked for learns the values themselves: no log1p to compare.
+        compare = c.target_transform == "auto" and not (self.explicit and self.tweedie)
+        ranked = self._auto_score(df) if compare else None
         if ranked is None:
             if c.target_transform == "auto":
                 self.config = dataclasses.replace(c, target_transform="none")
@@ -1529,7 +1594,8 @@ class AutoML:
         if c.time_column is not None:
             return []
         rows = df.sample(min(len(df), AUTO_ROWS), random_state=c.seed)
-        features = rows.drop(columns=[c.target, *c.ignored_columns])
+        left_out = [c.target, *c.ignored_columns, c.weight_column]
+        features = rows.drop(columns=[column for column in left_out if column in rows.columns])
         target = pd.to_numeric(rows[c.target], errors="coerce").fillna(0.0).to_numpy()
         try:
             prep = Prep().fit(features, [], target)
@@ -1583,6 +1649,12 @@ class AutoML:
             if extra is not None and c.target in extra.columns:  # (else refused below)
                 extra, _ = _less_base(extra, c.target, c.base_column)
         not_features = [c.target, *c.ignored_columns, *([c.event_column] if survival else [])]
+        row_weight = None
+        if c.weight_column is not None:
+            if extra is not None:
+                raise ConfigError("extra rows cannot be used with a weight_column")
+            row_weight = _row_weights(df, c.weight_column)
+            not_features.append(c.weight_column)
         own_df, own = df, len(df)
         if extra is not None:
             own_df = df.reset_index(drop=True)  # (numbered as the joined rows are)
@@ -1664,20 +1736,31 @@ class AutoML:
         )
         for notice in notices:
             self.emit(notice)
-        weight = None
+        weight = row_weight
+        if row_weight is not None:
+            self._notice(
+                f"the rows are weighted by '{c.weight_column}', in training and in the scores "
+                "(a validation row counts about as often as its weight)",
+                kind="weight_column",
+                column=c.weight_column,
+            )
         if c.balance_classes and task == "regression":
             self._notice("balance_classes is ignored for regression")
         elif c.balance_classes:
-            counts = np.bincount(y)
-            weight = (len(y) / (len(counts) * counts))[y]
+            counts = np.bincount(y, weights=row_weight)
+            share = np.divide(  # (a class whose rows all weigh nothing weighs nothing)
+                counts.sum() / len(counts), counts, out=np.zeros(len(counts)), where=counts > 0
+            )
+            weight = share[y] if weight is None else weight * share[y]
         if task == "regression" and sort_metric in metrics.RELATIVE_ERRORS:
             metrics.check(sort_metric, y, len(classes), "sort_metric")
-            weight = metrics.relative_weight(y, sort_metric, c.target_transform == "log1p")
+            relative = metrics.relative_weight(y, sort_metric, c.target_transform == "log1p")
+            weight = relative if weight is None else weight * relative
             self._notice(
                 f"the rows are weighted by their share of {sort_metric}, in training "
                 "and in the blend"
             )
-        mix_weight = None  # the weights of the extra rows alone, for the class mix below
+        mix_weight = row_weight  # the rows' own weights, for the class mix below
         if extra is not None and c.extra_weight != 1.0:  # (training only: scores stay unweighted)
             mix_weight = np.ones(len(y))
             mix_weight[own:] = c.extra_weight
@@ -1757,7 +1840,7 @@ class AutoML:
         rating_cuts = 3 <= len(ratings) <= metrics.MAX_ORDINAL_CLASSES and bool(
             (ratings == np.round(ratings)).all()
         )
-        if c.quantile is None:
+        if c.quantile is None and not (c.monotone_constraints or c.additive):
             more = None if extra is None else (X.iloc[own:].reset_index(drop=True), y[own:])
             groups, tried = self._engineer(
                 X_own, y[:own], task, nfolds, deadline, row_groups, X, more, own_df
@@ -1765,7 +1848,14 @@ class AutoML:
         else:  # the gate judges a feature on squared error
             groups, tried = [], None
             if c.feature_engineering:
-                self._notice("derived features are not tried with a quantile")
+                why = (
+                    "monotone_constraints"
+                    if c.monotone_constraints
+                    else "additive"
+                    if c.additive
+                    else "a quantile"
+                )
+                self._notice(f"derived features are not tried with {why}")
         try:
             prep = Prep().fit(X, groups, y, trend=c.time_column, deadline=deadline)
         except DeadlineExceeded:  # the search would have no time for a first trial
@@ -1774,6 +1864,10 @@ class AutoML:
             ) from None
         self._notice_dropped_columns(prep, X)
         self._notice_time_trend(prep)
+        self._monotone = None
+        if c.monotone_constraints:
+            self._monotone = _monotone_signs(prep, c.monotone_constraints, task, len(classes))
+        self._interactions = _by_input(prep) if c.additive else None
         self._leaked = set()
         leak_secs = min(LEAK_SECS, LEAK_SHARE * max(deadline.remaining(), 0.0))
         leak_start = time.monotonic()
@@ -1835,6 +1929,9 @@ class AutoML:
             if row_groups is not None and c.time_window is None:
                 # windows learn from most of the rows by design: no part is lopsided
                 self._notice_lopsided_parts(folds, len(y), nfolds)
+        if row_weight is not None:
+            folds = weighted_folds(folds, row_weight)
+            first_run = folds[: len(first_run)]
         if task == "regression" and not survival and c.quantile is None:
             self._notice_missing_history(
                 own_df, X_own, y_seen[:own], c.time_column or next(iter(dates), None)
@@ -1842,7 +1939,8 @@ class AutoML:
             self._notice_zero_stretches(
                 own_df, X_own, y_seen[:own], c.time_column or next(iter(dates), None)
             )
-        rows = covered(folds, len(y))  # the rows some fold predicts (all but the first part)
+        # the rows some fold predicts (all but the first part), by their weight
+        rows = scored_rows(folds, repeats)
         families = self._without_wide_linear_view(prep, len(X))
         # The words are read only from prose columns.
         families = [
@@ -1866,6 +1964,18 @@ class AutoML:
             )
         if median and (self.explicit or sort_metric in MEDIAN_METRICS):
             late = [*late, *self.median]
+        # The Tweedie variants run when asked for, or for a target with many zeros.
+        tweedie = median and c.target_transform != "log1p" and level is None and y.min() >= 0
+        if self.tweedie and self.explicit and not tweedie:
+            raise ConfigError(
+                f"{', '.join(self.tweedie)} learn a regression of values of 0 or more, with no "
+                "quantile, event column, base column or log1p"
+            )
+        if tweedie and (
+            self.explicit
+            or (sort_metric not in MEDIAN_METRICS and float((y == 0).mean()) >= TWEEDIE_ZERO_SHARE)
+        ):
+            late = [*late, *self.tweedie]
         extra = [] if survival and not self.explicit else self.extra
         families = [*families, *late]
         if reading:
@@ -1934,6 +2044,13 @@ class AutoML:
             for name, p in oof.items()
         }
         pick = max if sort_metric in metrics.HIGHER_IS_BETTER else min
+        # An average of the probabilities of additive models is not additive in log-odds, so
+        # neither candidates, seeds nor fold models are averaged then.
+        self._one_model = c.additive and task == "classification"
+        if self._one_model:
+            found = {k: v for k, v in scores.items() if np.isfinite(v)} or scores
+            best = pick(found, key=found.get)
+            weights = {name: float(name == best) for name in weights}
         # (a tuned decision has no threshold yet: these progress scores count at argmax)
         ensemble_score = metrics.value(
             sort_metric, y_seen[rows], original(_blend(oof, weights)), prior, c.quantile
@@ -1969,11 +2086,12 @@ class AutoML:
         final = {member.key: member.weight for member in members}
         blended = original(_blend(oof, final))
         # the folds' rows, counted among the validated rows only
-        at = [(None, np.searchsorted(rows, valid)) for _, valid in first_run]
+        at = [(None, np.flatnonzero(np.isin(rows, valid))) for _, valid in first_run]
         factor = None
         if (
             original is np.expm1
             and c.quantile is None
+            and not c.additive  # a factor on exp(sum) - 1 leaves no scale the inputs add up on
             # only when asked for by name: "auto" is what the proposal leaves with its log1p,
             # chosen for the relative and absolute errors that a factor makes larger
             and c.sort_metric != "auto"
@@ -2464,6 +2582,8 @@ class AutoML:
         references = {
             FAMILIES[f].reference for f in families if f in LATE_ORDER and FAMILIES[f].keeps_share
         }
+        others = sum(LATE_WEIGHTS.get(f, 0.0) for f in families) or 1.0
+        late_weights = {**LATE_WEIGHTS, **{f: w * others for f, w in TWEEDIE_WEIGHTS.items()}}
         for i, name in enumerate(families):
             if self.should_stop():
                 reasons[name] = "cancelled"
@@ -2482,7 +2602,7 @@ class AutoML:
             weights = (
                 EXTRA_WEIGHTS
                 if extra
-                else LATE_WEIGHTS
+                else late_weights
                 if late
                 else {**FAMILY_WEIGHTS, **OPT_IN_WEIGHTS}
             )
@@ -2537,6 +2657,8 @@ class AutoML:
                     first_deadline=None if late else own.child(allowed),
                     quantile=c.quantile,
                     embedding=c.embedding_for(name),
+                    monotone=self._monotone,
+                    interactions=self._interactions,
                 )
             except NoModelError as e:
                 if late:
@@ -2669,6 +2791,8 @@ class AutoML:
                         quantile=c.quantile,
                         embedding=c.embedding_for(name),
                         trial_offset=numbered[name],
+                        monotone=self._monotone,
+                        interactions=self._interactions,
                     )
                 except NoModelError:  # no time for a trial: a pass that finds none says nothing
                     continue
@@ -2820,7 +2944,7 @@ class AutoML:
             # time-ordered fold models learned from fewer rows than all and none from the latest
             # ones: every family is refit then, and only the last fold model, with the most rows,
             # stands in when there is no refit
-            models = result.models[-1:] if ahead else result.models
+            models = result.models[-1:] if ahead or self._one_model else result.models
             wanted = result.spec.refit or ahead
             if stop_reason != "cancelled" and not self.should_stop() and wanted:
                 start = time.monotonic()
@@ -2895,6 +3019,8 @@ class AutoML:
         """Refit the members that were refit once more, with other seeds, while the time and the
         size limits allow it (heaviest member first, one extra model each per round). An extra
         model is kept only if, at its real size, the member and all the members still fit."""
+        if self._one_model:
+            return
         sizes = {n: sum(results[n].spec.size_bytes(m) for m in members_of[n]) for n in chosen}
         first_secs = dict(refit_secs)
         for extra in range(1, BAG_EXTRA + 1):
@@ -3154,8 +3280,9 @@ def _range_text(values: list[int], say: Callable[[int], str]) -> str:
 
 
 def _spread(values: np.ndarray, rows: np.ndarray, n: int) -> np.ndarray:
-    """``values`` of the validated ``rows`` in an array of ``n`` rows, empty (NaN) elsewhere."""
-    if len(rows) == n:
+    """``values`` of the validated ``rows`` in an array of ``n`` rows, empty (NaN) elsewhere.
+    With row weights ``rows`` can hold a row twice and another not at all, at any length."""
+    if np.array_equal(rows, np.arange(n)):
         return values
     out = np.full((n, *values.shape[1:]), np.nan)
     out[rows] = values
@@ -3182,6 +3309,50 @@ def _mean_factor(y: np.ndarray, predicted: np.ndarray, folds: list) -> float | N
         scaled += float(np.sum((y[valid] - fit(others) * predicted[valid]) ** 2))
     factor = fit(np.arange(len(y)))
     return factor if scaled < plain and factor > 0 else None
+
+
+def _row_weights(df: pd.DataFrame, column: str) -> np.ndarray:
+    """The weight of each row from ``column``, scaled to a mean of 1."""
+    if column not in df.columns:
+        raise ConfigError(f"weight column '{column}' is not in the data")
+    values = pd.to_numeric(df[column], errors="coerce").to_numpy("float64", na_value=np.nan)
+    if not (np.isfinite(values).all() and (values >= 0).all() and values.sum() > 0):
+        raise ConfigError(
+            f"the weight column '{column}' needs a number of 0 or more on every row, not all 0"
+        )
+    return values / values.mean()
+
+
+def _monotone_signs(
+    prep: Prep, constraints: dict[str, int], task: Task, classes: int
+) -> tuple[int, ...]:
+    """``constraints`` by column of the tree and CatBoost views. Raises ``ConfigError`` for a
+    column no constraint can hold on."""
+    if task == "classification" and classes > 2:
+        raise ConfigError("monotone_constraints cannot be used with more than two classes")
+    kinds = dict(prep.input_kinds)
+    for column in constraints:
+        if column not in kinds:
+            raise ConfigError(
+                f"monotone_constraints: '{column}' is not an input, or holds a single value"
+            )
+        if kinds[column] != "numeric" or any(
+            column in sources and name != column
+            for name, sources in zip(prep.feature_names, prep.sources, strict=True)
+        ):  # (a number read as a date has parts of its own that no constraint holds)
+            raise ConfigError(f"monotone_constraints: '{column}' is not a column of numbers")
+    return tuple(
+        constraints.get(name, 0) if sources == (name,) else 0
+        for name, sources in zip(prep.feature_names, prep.sources, strict=True)
+    )
+
+
+def _by_input(prep: Prep) -> list[list[int]]:
+    """The view columns that come from each input (a date gives several)."""
+    found: dict[tuple, list[int]] = {}
+    for at, sources in enumerate(prep.sources):
+        found.setdefault(sources, []).append(at)
+    return list(found.values())
 
 
 def _blend(oof: dict[str, np.ndarray], weights: dict[str, float]) -> np.ndarray:

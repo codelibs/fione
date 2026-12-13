@@ -17,6 +17,7 @@ from fione.engine.artifact import UntrustedArtifactError, read_manifest
 from fione.engine.events import jsonable
 from fione.jobs import store
 from fione.jobs.store import TERMINAL, Job, JobStatus
+from fione.models import aliases
 from fione.models import service as models
 from fione.models.live import Busy, TooLarge, Untrusted
 from fione.models.service import ModelNotFound
@@ -376,7 +377,16 @@ def _loaded(
 
 
 def _predict(ctx: ToolContext, args: dict) -> dict:
-    record = _model(ctx, args["project_id"], args["model_id"])
+    _readable(ctx, args["project_id"])
+    try:
+        model_id = aliases.pick_model(
+            ctx.conn, args["project_id"], args.get("model_id"), args.get("model_alias")
+        )
+    except aliases.AliasNotFound:
+        raise ToolError("no model has this name") from None
+    except ValueError as e:
+        raise ToolError(str(e)) from None
+    record = _model(ctx, args["project_id"], model_id)
     rows = _rows(args["rows"])
     with _loaded(ctx, record, "; use start_batch_predict") as model:
         frame = instances_frame(model, rows, "row")
@@ -610,7 +620,8 @@ for _tool in (
     ),
     Tool(
         "predict",
-        f"Predict rows now with a trained model of a project (1 to {MAX_PREDICT_ROWS} rows, each "
+        f"Predict rows now with a trained model of a project, given as model_id or as model_alias "
+        f"such as `production` (1 to {MAX_PREDICT_ROWS} rows, each "
         "an object with a value for every column the model reads; other keys are ignored). "
         "Returns one prediction per row, in order: `predict` and, for classification, the "
         "probability `p_<class>` of each class. A row unlike the training rows also has "
@@ -624,13 +635,14 @@ for _tool in (
             {
                 "project_id": _PROJECT,
                 "model_id": _ID,
+                "model_alias": {"type": "string", "maxLength": 32},
                 "rows": {
                     "type": "array",
                     "items": {"type": "object"},
                     "maxItems": MAX_PREDICT_ROWS,
                 },
             },
-            ["project_id", "model_id", "rows"],
+            ["project_id", "rows"],
         ),
         False,
         _predict,

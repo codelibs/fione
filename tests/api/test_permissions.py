@@ -442,6 +442,7 @@ ROWS = [
     ),
     Row("GET", M, "/api/v1/models/999999", e(401, 404, 404, 404, 404, 404, 404), note="missing"),
     Row("GET", M + "/export", "/api/v1/models/{M}/export", READ),
+    Row("GET", M + "/export/mlflow", "/api/v1/models/{M}/export/mlflow", READ),
     Row("GET", M + "/serving", "/api/v1/models/{M}/serving", READ),
     Row("GET", M + "/serving/info", "/api/v1/models/{M}/serving/info", READ),
     Row(
@@ -538,6 +539,42 @@ ROWS = [
     ),
     Row("DELETE", M, "/api/v1/models/{M}", e(401, 403, 204, 204, 204, 404, 403)),
     Row(
+        "PATCH",
+        M,
+        "/api/v1/models/{M}",
+        e(401, 403, 200, 200, 200, 404, 403),
+        json={"description": "d"},
+    ),
+    Row(
+        "POST",
+        M + "/retrain",
+        "/api/v1/models/{M}/retrain",
+        e(401, 403, 201, 201, 201, 404, 403),
+        json=lambda v: {"dataset_id": v["DI"]},
+    ),
+    Row("GET", R_P + "/model-aliases", P + "/model-aliases", READ),
+    Row(
+        "PUT",
+        R_P + "/model-aliases/{name}",
+        P + "/model-aliases/production",
+        e(401, 403, 200, 200, 200, 404, 403),
+        json=lambda v: {"model_id": v["M"]},
+    ),
+    Row(
+        "POST",
+        R_P + "/model-aliases/{name}/revert",
+        P + "/model-aliases/production/revert",
+        e(401, 403, 404, 404, 404, 404, 403),
+        note="no such name",
+    ),
+    Row(
+        "DELETE",
+        R_P + "/model-aliases/{name}",
+        P + "/model-aliases/production",
+        e(401, 403, 404, 404, 404, 404, 403),
+        note="no such name",
+    ),
+    Row(
         "POST",
         R_P + "/models/import",
         P + "/models/import",
@@ -606,6 +643,12 @@ ROWS = [
         "/api/v1/system/status",
         "/api/v1/system/status",
         e(401, 200, 200, 200, 200, 200, 200),
+    ),
+    Row(
+        "GET",
+        "/api/v1/system/history",
+        "/api/v1/system/history",
+        e(401, 403, 403, 403, 200, 403, 403),
     ),
     Row(
         "PUT",

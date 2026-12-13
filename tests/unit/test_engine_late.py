@@ -9,7 +9,14 @@ import pytest
 
 from fione.engine import automl as automl_module
 from fione.engine import explain, search
-from fione.engine.automl import EXTRA_ORDER, FAMILY_ORDER, LATE_ORDER, MEDIAN_ORDER, AutoML
+from fione.engine.automl import (
+    EXTRA_ORDER,
+    FAMILY_ORDER,
+    LATE_ORDER,
+    MEDIAN_ORDER,
+    TWEEDIE_ORDER,
+    AutoML,
+)
 from fione.engine.config import ConfigError, Deadline, NoModelError, TrainConfig
 from fione.engine.ensemble import caruana
 from fione.engine.families import FAMILIES, TextLinear
@@ -24,7 +31,7 @@ TEXT_LATE = tuple(
     name
     for name in LATE_ORDER
     if name not in ("LinearWide", "LinearBoost", "LinearOpen", "LinearValues", "LinearSpline")
-    and name not in MEDIAN_ORDER
+    and name not in (*MEDIAN_ORDER, *TWEEDIE_ORDER)
 )
 # The base families of data with no column of whole numbers.
 NO_COPIES = tuple(name for name in FAMILY_ORDER if name != "LightGBM_Levels")
@@ -70,6 +77,8 @@ def _schedule(
     passes=0,
     kept=None,
     seed=0,
+    monotone=None,
+    interactions=None,
 ):
     """Run ``AutoML._search`` over the ``base`` families and ``late`` with a ``run_family`` that
     takes no time (with ``exhaust``, the last base family takes the whole search time, 0.3 s).
@@ -111,6 +120,8 @@ def _schedule(
     runner = AutoML(TrainConfig(target="y", max_models=max_models, seed=seed))
     families = [*base, *late]
     runner.passes = passes
+    runner._monotone = monotone
+    runner._interactions = interactions
     out = runner._search(families, None, None, None, "classification", None, total, None, None)
     if kept is not None:
         kept["out"] = out
@@ -856,6 +867,22 @@ def test_a_further_pass_adds_candidates_under_new_names_and_trial_numbers(monkey
     assert set(results) == {"Linear", "LightGBM", "LightGBM#2"}
     offsets = [kw.get("trial_offset", 0) for name, kw in kept["kwargs"] if name == "LightGBM"]
     assert offsets == [0, 1]  # the fake ran one trial: the next pass numbers on from it
+
+
+def test_every_pass_searches_with_the_constraints_of_the_fit(monkeypatch):
+    kept = {}
+    _schedule(
+        monkeypatch,
+        reference_secs=0.1,
+        late=(),
+        base=["LightGBM", "XGBoost"],
+        passes=2,
+        kept=kept,
+        monotone=(1, 0),
+        interactions=[[0], [1]],
+    )
+    assert [kw["monotone"] for _, kw in kept["kwargs"]] == [(1, 0)] * 6
+    assert [kw["interactions"] for _, kw in kept["kwargs"]] == [[[0], [1]]] * 6
 
 
 def test_no_further_pass_when_the_others_used_the_search_time(monkeypatch):
