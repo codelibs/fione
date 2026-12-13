@@ -18,7 +18,7 @@ from typing import Annotated, Literal
 
 from fastapi import Depends, Request
 
-from fione import db
+from fione import db, history
 from fione.api.errors import ApiError, not_found
 from fione.api.security import SESSION_COOKIE, Session, origin_matches, tokens_equal
 from fione.auth import service as auth_service
@@ -89,6 +89,7 @@ def cookie_auth(request: Request, conn: sqlite3.Connection) -> Auth | None:
     session = None if found is None else signer.verify(cookie, found[1])
     if found is None or session is None:
         return None
+    history.note_user(request, found[0])
     return Auth(found[0], "cookie", session)
 
 
@@ -99,6 +100,7 @@ def get_auth(request: Request, conn: Conn) -> Auth:
         if found is None:
             raise _unauthorized("invalid, expired or revoked API token")
         user, record = found
+        history.note_user(request, user)
         _check_scopes(request, record.scopes)
         return Auth(user, "bearer", None, record.scopes, record.expires_at)
     if not request.cookies.get(SESSION_COOKIE):

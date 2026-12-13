@@ -287,6 +287,37 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX oauth_tokens_grant_id ON oauth_tokens(grant_id);
     """,
+    """
+    ALTER TABLE models ADD COLUMN description TEXT NOT NULL DEFAULT '';
+    CREATE TABLE model_aliases (
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        model_id INTEGER NOT NULL REFERENCES models(id) ON DELETE CASCADE,
+        previous_model_id INTEGER REFERENCES models(id) ON DELETE SET NULL,
+        updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        updated_at REAL NOT NULL,
+        PRIMARY KEY (project_id, name)
+    );
+    CREATE INDEX model_aliases_model_id ON model_aliases(model_id);
+    """,
+    """
+    ALTER TABLE models ADD COLUMN parent_model_id INTEGER
+        REFERENCES models(id) ON DELETE SET NULL;
+    """,
+    """
+    CREATE TABLE operation_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts REAL NOT NULL,
+        user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        username TEXT NOT NULL,
+        via TEXT NOT NULL CHECK (via IN ('api', 'web', 'mcp')),
+        action TEXT NOT NULL,
+        project_id TEXT,
+        detail TEXT NOT NULL,
+        outcome TEXT NOT NULL
+    );
+    CREATE INDEX operation_history_ts ON operation_history(ts);
+    """,
 ]
 
 

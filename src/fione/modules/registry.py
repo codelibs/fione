@@ -25,8 +25,10 @@ MAX_OUTPUT_CELLS = 150_000_000
 # A predict module only accepts a state made by its train module.
 TRAIN_FOR = {
     "kmeans_predict": "kmeans_train",
+    "impute_predict": "impute_train",
     "gmm_predict": "gmm_train",
     "lowrank_predict": "lowrank_train",
+    "uplift_predict": "uplift_train",
     "isolation_predict": "isolation_train",
     "topics_predict": "topics_train",
 }
@@ -99,7 +101,14 @@ def register(module: Module) -> Module:
 
 
 def _load_builtins() -> None:
-    from fione.modules import forecast_ops, frame_ops, text_ops, unsupervised  # noqa: F401  (they register on import)
+    from fione.modules import (  # noqa: F401  (they register on import)
+        fairness,
+        forecast_ops,
+        frame_ops,
+        text_ops,
+        unsupervised,
+        uplift,
+    )
 
 
 def builtin_modules() -> list[Module]:

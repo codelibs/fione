@@ -125,6 +125,17 @@ whose later rows lie beyond by design, is not checked. It also warns when a text
 5% of the rows or more, values that the training rows never held (checked in columns whose values
 repeat, not in names or free text).
 
+When the data to predict holds the column to predict too, the prediction is also scored: the
+result page shows each metric on these rows next to the one of the cross-validation (in the API,
+`scores` of the job's result: the rows compared, the rows left out for having no usable value, and
+the metrics). Use rows the model did not learn from; scores on training rows are far too good. No scores are
+given for a dataset the model was trained on.
+A model trained with a weight column weights the scores by that column when the data holds it
+with a number of 0 or more on every row.
+Where the cross-validation measured a metric in another way (weighted rows and data without the
+weight column, or a rating given by cut points), its value is not shown next to it
+(`not_comparable` in `scores`).
+
 ## 7. Serve the model
 
 The summary's card *Serve it from your own system* offers **Download the serving bundle** and
@@ -169,7 +180,10 @@ column's statistics and charts, the full training settings (which start with the
 recommended for the size of the data and show the same warnings and tips as **Data analysis**),
 the job list, the models with their leaderboard, variable importance and score history, a
 side-by-side comparison of two models' scores, settings and input columns, model export and
-import, and project sharing. Administrators also manage users, Python modules and the
+import, and project sharing. On a model's page you can give it a name such as `production`
+that programs predict with (and later go back to the model that had it), rename it, describe it
+and train it again on new data with the same settings. Administrators also
+manage users, Python modules and the
 system status from that menu.
 
 To drive Fione from Python, use `fione-sdk` (see [sdk/README.md](../sdk/README.md)). To use it
@@ -272,6 +286,21 @@ predictions to the nearest whole number lowers their error, `predict` returns wh
 notice of the training says so. The scores of the model are those of the rounded predictions; the
 explanation of a row shows the prediction before rounding. A quantile model and one that learns the
 difference from a column are not rounded.
+
+## Calibrated probabilities
+
+A model's probabilities can be more, or less, certain than the data supports. After the search,
+a classification tries one temperature on the ensemble's validation predictions: above 1 it pulls
+every probability towards equal, below 1 towards certainty. It is kept only where it lowers the
+log loss by at least 1 % on rows it was not fitted on (each fold at the temperature of the other
+folds), with at least 200 validation rows, and a notice gives its value. It is not tried with a
+`time_column` or with `decision: "balanced"`. The most probable class of a row does not change
+(with `balanced_logloss`, whose probabilities are shifted to equal class priors afterwards, it
+can). The scores, the diagnostics, the thresholds below, batch prediction, Fione Serving and the
+explanation use the calibrated probabilities, and the rows of the single models on the leaderboard
+are scored at the same temperature. It is chosen on the same validation predictions the scores
+are reported on, so they are very slightly optimistic. Set `calibrate_probabilities` to `false`
+(in the training form or the API) to have the probabilities as the models give them.
 
 ## Choosing the predicted class
 
@@ -708,6 +737,26 @@ the BIC of the fit: lower is better between runs with another `n_components` on 
 but it does not choose the number of groups for you. A mixture is fitted on at most 200,000 rows
 (all are assigned), and one with full covariances over very many columns is refused (use `diag`).
 
+## Filling missing numbers
+
+Training reads missing values as they are, so a dataset needs no filling before it. To fill them
+for another use (an export, a clustering or projection that would otherwise take the column's
+mean, a calculated column), use **Fill missing numbers (train)** (`impute_train`). With the default
+`method`, `iterative`, each number column is learned from the other chosen columns (a penalised
+linear regression, repeated for up to `max_iterations` rounds), so a gap in a related column gets
+a value that fits the row; `mean` and `median` fill with the column's statistic. A filled value
+stays within the range seen in training, and the other columns and values are kept as they are.
+A filled column of whole numbers can hold fractions.
+**Fill missing numbers (apply)** fills other rows with the same rule, so the data a model will
+predict is filled as its training data was.
+
+`columns` names the number columns to fill and learn from; by default every number column but an
+id or one that holds one value. Name them when the dataset holds the value you want to predict:
+leave it out, or its value shapes the fills. `iterative` takes at most 200 columns and is fitted
+on at most 50,000 rows.
+
+To fill gaps from the rows next to them (a series), use **Fill missing values** (`fillna`).
+
 ## Finding unusual rows
 
 To rank rows by how unusual they are when no column says which ones are (frauds, faults, odd
@@ -932,8 +981,30 @@ mostly missed; a threshold picked on the rows you score makes their score look b
 
 To find whom an action changes most (the customers an e-mail makes buy, the patients a treatment
 helps), rather than who will respond anyway, you need rows from a test where the action was given
-to some and not to others (at random, ideally), with the outcome of each. Fione has no task of its
-own for this; one training and two predictions do it:
+to some and not to others (at random, ideally), with the outcome of each.
+
+With number and text columns, the built-in uplift modules do it in one job:
+
+- **Uplift (train)** (`uplift_train`) takes the outcome (`target`: 1 and 0, or a number) and the
+  column saying who got the action (`treatment`: 1 and 0). It learns one model from the rows with
+  the action and one from the others, and gives each row `uplift`, `outcome_if_treated` and
+  `outcome_if_not`. A training row is scored by models that did not learn from it. `columns` are
+  the inputs (when empty, all the others that can be read; the job names those left out): leave
+  out identifiers and every column recorded after the action. Inputs are numbers, or text with at
+  most 1,000 values. Each group needs 20 rows or
+  more. To measure the ranking afterwards, keep the
+  `treatment` and `target` columns in the result with `output_columns`.
+- **Uplift (predict)** (`uplift_predict`) scores other rows with those models.
+- **Uplift curve** (`uplift_curve`) measures a ranking on rows of the test: `score` is the column
+  to rank by (`uplift`, or one made another way), with `treatment` and `target`. For each 1 % of the rows ranked first it gives `uplift` (the mean outcome
+  with the action less the one without), `qini` (the outcomes gained over the untreated rate) and
+  `qini_random`. The job's notice gives the AUUC (the area under `uplift` times the share of rows)
+  and the Qini coefficient (the area between `qini` and `qini_random`, per treated row): 0 for
+  random order, higher for a better ranking. Both assume the action was given at random. Each
+  group needs 20 rows or more here too, and `uplift` and `qini` are 0 while the rows ranked first
+  hold none of one group.
+
+Without the modules, one training and two predictions do it, with any kind of input column:
 
 1. Mark who got the action with **Add a calculated column**: `treated` as
    `group == "email"` (1 for those rows, 0 for the others), or the column you already have.
@@ -956,6 +1027,29 @@ one model on the treated rows and another on the others (**Slice rows**), predic
 target with each and subtracting works as well. The validation scores of these models rank them by
 how well they predict the outcome, not the effect: check the effect itself on rows held out of the
 test, comparing the outcome of treated and untreated rows among those ranked first.
+
+## Comparing predictions between groups
+
+To see whether predictions differ between groups (by sex, age band or region, say), run the
+built-in module **Fairness by group** (`fairness`) on a file of predictions. A batch prediction
+keeps the input columns, so the column to compare by can be one the model was never given; keep
+the column of true answers in the rows you predict to compare errors too, and use rows the model
+did not learn from.
+
+`group` is the column to compare by, `prediction` the column of predictions (`predict`), `target`
+the true answers (optional) and `positive` the class to look at; without `positive` the columns
+are read as numbers. Each group gets one row, with its `rows` and their `share` of all rows, and:
+
+- For a class: `selection_rate` (the share predicted `positive`) and `ratio_to_highest` (that rate
+  divided by the highest group's). With `target`, also `actual_rate`, `true_positive_rate`,
+  `false_positive_rate` and `accuracy`.
+- For a number: `mean_prediction`, and with `target` `mean_actual`, `mean_error` (prediction less
+  truth) and `rmse`.
+
+Rows without a group form a group of their own, and a group of fewer than 30 rows is marked
+`few_rows`: its figures may well be chance. A column of more than 100 groups (an age, say) has to
+be put into fewer classes first. A difference between groups is a reason to look closer, not proof
+of unfair treatment, and similar figures do not prove fair treatment either.
 
 ## A time that may be cut short
 
@@ -1226,6 +1320,27 @@ The training form, `start_training` and the REST API take these settings.
   comes second when the two names are sorted (of `stay` for `churn` and `stay`, of `yes` for
   `no` and `yes`). Only the boosting models that hold to them are searched, and no derived
   feature is added, so the score can be lower.
+- **Each input on its own** (`additive`): no two inputs meet in the model, so it is a sum of one
+  curve per input (in log-odds for classes, in log(1 + value) with a log target), and no input
+  changes how another acts on that sum. The **Explain** tab draws predictions, not the sum: for
+  classes, for a log target, or where a prediction is kept from going below 0 or rounded, the
+  curve of an input can still differ from row to row. Only LightGBM is searched, no derived
+  feature is added, and with classes the one best model is kept in place of an ensemble, so the
+  score can be lower.
+
+## Predicting several columns
+
+In the training form (**View: Detailed**), choose more columns under **Also predict** to train up
+to 10 columns at once. Each column gets its own training job and model with the same settings (the
+run time is per job), and the columns to predict are left out of one another's inputs. The
+prediction type and the score, when left automatic, are decided for each column. A time order,
+group column or row weight column applies to every job and cannot be a column to predict.
+**Learn the difference from**, the monotone constraints and the logarithm of the target are
+offered with one column to predict only. All jobs are checked first: if one column cannot be
+trained, no job is queued. The inputs the form leaves unchecked, and its notes and tips, are for
+the first column chosen: a checked input may give away another column to predict, and that
+column's training run warns of the inputs it finds doing so. With `start_training` or the REST API, queue one job per column and
+name the other columns to predict in `ignored_columns`.
 
 ## Extra training data
 

@@ -217,15 +217,21 @@ def scored_rows(folds: Folds, repeats: int = 1) -> np.ndarray:
     return np.sort(np.concatenate([valid for _, valid in folds[: len(folds) // repeats]]))
 
 
+def row_copies(weight: np.ndarray) -> np.ndarray:
+    """How often each row is taken to weight a score by ``weight``: about its weight over the
+    mean weight (not at all at a weight of 0). The weights must not all be 0."""
+    total = np.cumsum(weight)
+    # evenly spaced points over the summed weights: the same rows on every run
+    at = (np.arange(len(weight)) + 0.5) * (total[-1] / len(weight))
+    return np.bincount(np.searchsorted(total, at, side="right"), minlength=len(weight))
+
+
 def weighted_folds(folds: Folds, weight: np.ndarray) -> Folds:
     """The folds with each validation row repeated about as often as its weight over the mean
     weight (and left out at a weight of 0), so that early stopping and every score are weighted,
     whatever the metric. How often a row is taken does not depend on the fold, so every repeat
     validates the same rows. Rows of equal weight are each taken once."""
-    total = np.cumsum(weight)
-    # evenly spaced points over the summed weights: the same rows on every run
-    at = (np.arange(len(weight)) + 0.5) * (total[-1] / len(weight))
-    copies = np.bincount(np.searchsorted(total, at, side="right"), minlength=len(weight))
+    copies = row_copies(weight)
     found = []
     for train, valid in folds:
         taken = np.repeat(valid, copies[valid])
@@ -407,6 +413,7 @@ def run_family(
     embedding=None,
     trial_offset: int = 0,
     monotone: tuple[int, ...] | None = None,
+    interactions: list[list[int]] | None = None,
 ) -> FamilyResult:
     """Search family ``name`` within ``deadline``; ``y`` is float targets or class codes 0..k-1.
     ``folds`` holds ``repeats`` runs of folds (see ``repeat_folds``). ``trial_offset`` is added
@@ -422,6 +429,7 @@ def run_family(
         task, n_classes, seed=seed, n_jobs=n_threads(len(X)), quantile=quantile, embedding=embedding
     )
     spec.monotone = monotone
+    spec.interactions = interactions
 
     def cap() -> float | None:
         if max_trial_secs is None or not spec.unit_secs:

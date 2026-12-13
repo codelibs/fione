@@ -46,6 +46,12 @@ MIXTURE_FIT_ROWS = 200_000
 # Numbers in the covariances of a full mixture (k x columns x columns), at most: the saved state
 # stays well under its 8 MB, and a diagonal mixture has many fewer.
 MIXTURE_MAX_COVARIANCE = 250_000
+# Iterative imputation regresses each column on the others: its time grows with the square of the
+# columns and more, so they are limited and the regressions fitted on a seeded sample of the rows.
+IMPUTE_MAX_COLUMNS = 200
+IMPUTE_FIT_ROWS = 50_000
+_IMPUTE_RIDGE = 1.0  # the penalty on the standardised columns
+_IMPUTE_TOLERANCE = 1e-4  # of a column's spread: rounds stop when no fill moves more
 
 
 def _schema(properties: dict, required: tuple[str, ...] = ()) -> dict:
@@ -552,11 +558,159 @@ def isolation_predict(df, params, ctx):
     return ModuleOutput(_isolation(df, ctx.state, params["output_columns"]))
 
 
+# --- imputation -----------------------------------------------------------------------------
+
+
+def _fill(matrix: np.ndarray, state: dict) -> np.ndarray:
+    """``matrix`` with its gaps filled by the rule of ``state``: the column's statistic, then for
+    "iterative" rounds of each column's regression on the others, within the range seen."""
+    gaps = np.isnan(matrix)
+    filled = np.where(gaps, state["fill"], matrix)
+    for _ in range(state["iterations"]):
+        for j in np.flatnonzero(gaps.any(axis=0)):
+            rows = gaps[:, j]
+            value = state["intercepts"][j] + filled[rows] @ state["coefficients"][j]
+            filled[rows, j] = np.clip(value, state["low"][j], state["high"][j])
+    return filled
+
+
+def _fit_regressions(matrix: np.ndarray, state: dict, rounds: int) -> None:
+    """Chained ridge regressions: round after round, each column is fitted on the rows that have
+    it, from the other columns as filled so far. Sets the coefficients, intercepts and the number
+    of rounds of ``state``."""
+    gaps = np.isnan(matrix)
+    filled = np.where(gaps, state["fill"], matrix)
+    d = matrix.shape[1]
+    coefficients, intercepts = np.zeros((d, d)), np.zeros(d)
+    spread = np.nanstd(matrix, axis=0)
+    spread = np.where(spread > 0, spread, 1.0)
+    done = 0
+    while done < rounds:
+        done, moved = done + 1, 0.0
+        for j in range(d):
+            seen, others = ~gaps[:, j], np.arange(d) != j
+            x, y = filled[seen][:, others], matrix[seen, j]
+            center, scale = x.mean(axis=0), x.std(axis=0)
+            scale = np.where(scale > 0, scale, 1.0)
+            z = (x - center) / scale
+            gram = z.T @ z + _IMPUTE_RIDGE * np.eye(d - 1)
+            weights = np.linalg.solve(gram, z.T @ (y - y.mean())) / scale
+            coefficients[j, others] = weights
+            intercepts[j] = y.mean() - center @ weights
+            missing = ~seen
+            if missing.any():
+                value = intercepts[j] + filled[missing] @ coefficients[j]
+                value = np.clip(value, state["low"][j], state["high"][j])
+                moved = max(moved, float(np.abs(value - filled[missing, j]).max() / spread[j]))
+                filled[missing, j] = value
+        if moved <= _IMPUTE_TOLERANCE:
+            break
+    state.update(coefficients=coefficients, intercepts=intercepts, iterations=done)
+
+
+def _imputed(df: pd.DataFrame, state: dict) -> pd.DataFrame:
+    columns = state["columns"]
+    missing = [c for c in columns if c not in df.columns]
+    if missing:
+        raise ModuleError(f"missing columns: {missing}")
+    _, matrix = numeric_matrix(df, columns)
+    filled = _fill(matrix, state)
+    out = df.copy()
+    for j, column in enumerate(columns):
+        if np.isnan(matrix[:, j]).any():  # a column without a gap keeps its type
+            out[column] = filled[:, j]
+    return out
+
+
+def impute_train(df, params, ctx):
+    columns, matrix, notes = _chosen(df, params["columns"])
+    means = _fill_gaps(columns, matrix)[1]  # refuses a column without a value
+    method, d = params["method"], len(columns)
+    if method == "iterative" and d > IMPUTE_MAX_COLUMNS:
+        raise ModuleError(
+            f"iterative imputation takes at most {IMPUTE_MAX_COLUMNS} columns, not {d:,}; "
+            "name fewer in 'columns' or use method 'mean' or 'median'"
+        )
+    state = {
+        "type": "impute",
+        "columns": columns,
+        "fill": np.nanmedian(matrix, axis=0) if method == "median" else means,
+        "low": np.nanmin(matrix, axis=0),
+        "high": np.nanmax(matrix, axis=0),
+        "coefficients": np.zeros((0, d)),  # "iterative" alone: columns x columns
+        "intercepts": np.zeros(d),
+        "iterations": 0,
+    }
+    if method == "iterative" and d > 1:
+        fit_rows = matrix
+        if len(matrix) > IMPUTE_FIT_ROWS:
+            rng = np.random.default_rng(params["seed"])
+            fit_rows = matrix[rng.choice(len(matrix), IMPUTE_FIT_ROWS, False)]
+        empty = np.isnan(fit_rows).all(axis=0)
+        if empty.any():
+            raise ModuleError(f"column '{columns[int(empty.argmax())]}' has too few values")
+        _fit_regressions(fit_rows, state, params["max_iterations"])
+    out = _imputed(df, state)
+    plain = {k: v.tolist() if isinstance(v, np.ndarray) else v for k, v in state.items()}
+    return ModuleOutput(out, plain, notes)
+
+
+def impute_predict(df, params, ctx):
+    keys = ("fill", "low", "high", "intercepts", "coefficients")
+    if not isinstance(ctx.state, dict) or ctx.state.get("type") != "impute":
+        raise ModuleError("the model is not a missing-value model")
+    damaged = ModuleError("the model state is damaged")
+    try:
+        columns, rounds = ctx.state["columns"], ctx.state["iterations"]
+        state = {key: np.asarray(ctx.state[key], dtype=float) for key in keys}
+        d = len(columns)
+        if not rounds:  # without regressions none are kept
+            state["coefficients"] = state["coefficients"].reshape(0, d)
+    except (KeyError, TypeError, ValueError):
+        raise damaged from None
+    shapes = dict.fromkeys(keys, (d,)) | {"coefficients": (d if rounds else 0, d)}
+    if not (
+        isinstance(columns, list)
+        and all(isinstance(c, str) for c in columns)
+        and type(rounds) is int
+        and 0 <= rounds <= 100
+        and all(state[k].shape == shapes[k] and np.isfinite(state[k]).all() for k in keys)
+        and (state["low"] <= state["high"]).all()
+    ):
+        raise damaged
+    return ModuleOutput(_imputed(df, {**state, "columns": columns, "iterations": rounds}))
+
+
 def _train_params(**extra) -> dict:
     return {"columns": _NAMES, "output_columns": _NAMES, "seed": _SEED, **extra}
 
 
 for module in (
+    Module(
+        "impute_train",
+        "Fill missing numbers (train)",
+        "train",
+        _schema(
+            {
+                "columns": _NAMES,
+                "method": {
+                    "type": "string",
+                    "enum": ["iterative", "mean", "median"],
+                    "default": "iterative",
+                },
+                "max_iterations": {"type": "integer", "minimum": 1, "maximum": 100, "default": 10},
+                "seed": _SEED,
+            }
+        ),
+        impute_train,
+    ),
+    Module(
+        "impute_predict",
+        "Fill missing numbers (apply)",
+        "predict",
+        _schema({"module_model_id": _MODEL}, ("module_model_id",)),
+        impute_predict,
+    ),
     Module(
         "kmeans_train",
         "K-means (train)",

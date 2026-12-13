@@ -35,6 +35,11 @@ What this release does not do, or does with a catch. Japanese summary at the end
   allows, in every project they can reach, and a token cannot be limited to one project. The
   time a token was last used is kept to within a minute.
   Revoke tokens you no longer need on the Account page.
+- **The operation history does not cover everything.** It lists the changes of signed-in
+  users and the tool calls of MCP clients. Reads and downloads through the web UI, the REST API
+  or a one-time URL are not listed, nor are refused sign-ins and other requests without a
+  valid sign-in or token, predictions of Fione Serving, or what a job does after it is queued.
+  Administrators can read it, not edit it; anyone with access to the database file can.
 - **Fione Serving asks for no key unless you set `FIONE_SERVING_API_KEY`** (one shared key, no
   per-caller keys or expiry). It has no rate or concurrency limit for predictions
   (only the request size limits). Requests for contributions are capped (2 at once by default,
@@ -68,6 +73,16 @@ What this release does not do, or does with a catch. Japanese summary at the end
   still read them by id.
 - **Deleting a project or a dataset removes its record first and its files second.** If the
   storage fails in between, files can be left behind in the bucket.
+- **A model's export carries neither its description nor the names (such as `production`)
+  that point at it**; set them again after an import.
+- **The MLflow export of a model** (`GET /api/v1/models/{id}/export/mlflow`, **Export (MLflow)**
+  on the model page) holds the code, the model files and the Python and library versions of the
+  server, for the `python_function` flavour: install its `requirements.txt` with that Python
+  version (LightGBM also needs the system's OpenMP library). It takes a table with the model's
+  input columns and returns `predict` and, for classification, `p_<class>`; it has no signature.
+  The server verifies the model's signature and hash before writing it. Loading it runs code from the directory and only checks the model file against its hash, not
+  who made it, so load only exports you made or trust. It cannot be imported back into Fione.
+  A model trained with a text embedding backend is not exported this way.
 - **Only the latest export of all models is kept** per project; a new export replaces it.
   Anyone who can read the project can start an export.
 - **Excel uploads read the first sheet only**, and a formula as the value saved with it (a
@@ -167,6 +182,12 @@ What this release does not do, or does with a catch. Japanese summary at the end
 
 ## Explanations and leak warnings
 
+- **Contributions of a calibrated model** are those of the probabilities before the
+  temperature, with what the temperature changes shared among the columns in proportion to the
+  size of their contributions. They still add up to the prediction.
+- **A calibrated model needs this version.** An older installation refuses to import it (it does
+  not know the setting), and an older serving image loads it without a warning and gives the
+  probabilities without the temperature.
 - **Contributions are approximations.** Each row's contributions (on the result page, through
   the API, in batch predictions and from Fione Serving) add up to the prediction (before it is
   rounded, for a model that predicts whole numbers), to rounding,
@@ -442,6 +463,8 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - 追加の学習データは、すべての fold の学習に使うため時間がかかります。大きいと試行の数が減り、後発候補（文字 n-gram など）は最初の試行に届かないことがあります。提案の実行時間は追加データの行を数えません。主データの行とほぼ同じ内容の行は、完全に一致するものしか見つけられません。モデルの記録には、使った追加データセットが残りません（ジョブの入力には残ります）。
 - TextEmbedding は、学習と予測をする場所にテキストのベクトルが必要です。`torch_lm` バックエンドは torch、transformers、モデルがある場所（Fione のコンテナの中ではありません）で動き、それ以外ではキャッシュにすべてのテキストのベクトルがなければ、学習は最初に止まり、キャッシュにないテキストの予測は失敗します。学習中はすべての行のベクトルがメモリに載り（幅 2,560 の層で 1 行あたりディスクで約 5 KB、学習中は 32 ビットで約 10 KB）、行が多いと試行が遅くなります。`embedding_extra` のモデルを増やすと、その分のベクトルが学習中のメモリに載ります。メモリに置くモデルは一度に 1 つなので、キャッシュにないテキストの予測では、予測のたびに各モデルを順に読み込みます。設定はエンジン（`TrainConfig`。REST API はそのまま渡します）にあり、学習フォームとアシスタントにはまだありません。
 - 複数期間先の予測（`forecast_rows` モジュール）は、日付の列、系列を識別する列、予測する数値の列だけを使います（価格や祝日などは、先に分かるものでも使いません）。日付は時刻のない日で、系列ごとに 1 期間 1 行、全系列で同じ間隔（日次、週次、暦の月次など）が必要です。間隔は日付の差の最小値です。日付が 2 つ以上ある系列は、その間隔で隣り合う日付が必要です（日次の中の週次の系列や、連続する 2 期間が一度もない系列は拒否します）。その間隔の差が全体の 1 割未満の表も拒否します。日付が 1 つの系列は予測だけして、学習用の行は作りません。時間単位の予測はできません。営業日だけのデータは日次として読み、土日は空の期間になって予測もされます。学習では必ず「行の時間順」（`time_column`）に日付の列を指定し、グループの列は指定しないでください（指定がないとスコアが大幅に高く出ます）。先の期間ほど交差検証はやや楽観的なので、直近の期間を除いた履歴から予測して実績と比べるのが正確です。木のモデルは学習した値を超える予測をしないため、伸び続ける系列は低めに予測されることがあります。学習用の行数はおよそ「履歴の行数 × 予測期間」になり、モジュールのセル数の上限を超える結果は拒否します。
+- 確率を較正したモデルの寄与度は、較正前の確率の寄与度に、較正で変わる分を各列の寄与度の大きさに比例して配分したものです。合計は予測値に一致します。
+- 確率を較正したモデルは、古いインストールではインポートできません（設定を認識できないため）。古いサービングイメージは警告なしに読み込みますが、較正前の確率を返します。
 - 寄与度は近似です。各行の寄与度は予測値（整数を予測するモデルでは丸める前の値。分類では確率、回帰では目的変数の単位。log-odds ではありません）に丸め誤差の範囲で一致しますが、各ライブラリの TreeSHAP（RandomForest と ExtraTrees は Saabas、Linear と LinearSpline と TextLinear（と LinearBoost、LinearOpen、LinearValues の線形部分。木の部分は TreeSHAP。値ごとの列は元の列にまとめます）は係数×平均からの差、DeepLearning は平均からの積分勾配）を確率に変換してアンサンブルで合成したもので、厳密な Shapley 値ではありません。説明するのは 1 行につき 1 つの出力です（2 クラスでは 2 番目のクラス、それ以上では予測したクラス、回帰では値）。
 - 交差検証のスコアは、数百行のデータではかなり高く出ることがあります。同じ学習を繰り返しても同程度ずれることがあり、その場合は通知でお知らせします。
 - 派生特徴量（文字列の語と話題、件数、和・比、グループ平均など）は、元の列にまとめて寄与度・重要度を数えます。複数の列から作る特徴量は、それらの列に等分します。このバージョンで学習したモデルは、派生特徴量の有無にかかわらず、それより前のインストールで使わないでください（警告なしに読み込めますが、予測や説明が正しくなくなります）。派生特徴量を採用するかの判定は、交差検証と同じ行を（別の分割と厳しい基準で）使うため、学習のスコアはやや楽観的です。小さいデータでは損失の 1% 程度の本物の改善でも基準を満たさず、採用されないことがあります。
@@ -460,6 +483,7 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - 学習は、同じチェックで疑われた列を、探索の前の通知で挙げます（最大 5 列、理由つき）。学習は止めません。チェックは、モデルが読む列の最大 10,000 行を、時間の 5%（最大 3 秒）以内で調べます。数千列の表では、後ろの列を警告なしに調べないことがあります。ここで挙げた列は、ほぼ満点のスコアの通知では重ねて挙げません。
 - 負荷の高いマシンでは、同じ時間予算で学習できるブースティングの回数が減ります。いちばん影響を受けるのは CatBoost です。
 - API トークンは、有効期限を指定しない限り期限切れにならず、スコープを外さない限りすべてのスコープを持ちます。最後に使われた日時は 1 分単位の精度で記録します。不要なトークンは無効にしてください。スコープは大まかで、`write` はユーザーのロールで行えるすべての変更を対象にします。トークンを 1 つのプロジェクトに限定することはできません。
+- 操作履歴に残るのは、サインインしたユーザーの変更操作と、MCP クライアントのツール呼び出しです。画面・REST API・一度だけの URL での閲覧とダウンロード、失敗したサインインなど認証のない要求、Fione Serving の予測、ジョブを積んだ後の処理は残りません。データベースのファイルを扱える人は書き換えられます。
 - Fione Serving は `FIONE_SERVING_API_KEY` を設定しない限りキーを求めません（キーは共有の 1 つだけで、呼び出し元ごとのキーや期限はありません）。予測のリクエスト数・同時実行数の制限はありません。寄与度を求めるリクエストだけは同時に 2 件まで（それ以上は 503）ですが、計算中はモデルを占有するので、通常の予測はその間待たされます。最大のリクエストでは約 100 MiB のメモリを使います。画面に出る `-p 8081:8080` はすべてのネットワークインターフェースで公開するので、このマシンだけで使うなら `-p 127.0.0.1:8081:8080` にしてください。サーバーは平文の HTTP なので、他のマシンに提供するときは TLS のリバースプロキシを前に置いてください。
 - Excel のアップロードは先頭のシートだけを読み、数式は保存されている値として読みます（値を保存しないプログラムが書いたブックでは空のセルになります）。ブックの読み込みは Web プロセスで行い、同じ表の CSV よりずっと時間がかかります。Parquet の文字列の列は、すべての値が数でも文字列のままです（ファイルがそう宣言しているためです）。`DELTA_BYTE_ARRAY` で保存した文字列のリストの列は、読むまで大きさが分からないため、小さいもの以外は受け付けません。大きな `DELTA_BYTE_ARRAY` の文字列の列が多いファイルは数行ずつ読むため、100 万行で 1 分ほどかかることがあります。
 - 学習・バッチ予測・Python モジュールはデータセット全体をメモリに読み込みます。16 コアの Mac で、150 MB の CSV（20 万行 × 42 列）で最大約 1.9 GB、750 MB の CSV（100 万行 × 42 列）で約 2.5 GB でした（うち約 1.5〜1.7 GB はデータの大きさによらない分）。メモリは 4 GB 以上を目安にしてください。Linear と DeepLearning は文字列列を最大 15 列に展開したコピー（分割ごとにさらにコピー）を使うため、そのコピーが 1 億セルを超えるときは、通知を出してこの 2 種類を実行から外します。

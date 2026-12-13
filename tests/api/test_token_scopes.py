@@ -30,7 +30,10 @@ NO_API_TOKEN = {  # a password, the setup token or a one-time URL is the credent
     ("PUT", "/api/v1/uploads/{token}"),
     ("POST", "/api/v1/runs/{token}"),
 }
-TRAINS = {("POST", "/api/v1/projects/{project_id}/jobs/automl")}
+TRAINS = {
+    ("POST", "/api/v1/projects/{project_id}/jobs/automl"),
+    ("POST", "/api/v1/models/{model_id}/retrain"),
+}
 # what could give out more than the token has: they need every scope
 ALL_NEEDED = {
     ("POST", "/api/v1/users"),
@@ -47,9 +50,15 @@ def token(client, user_id, scopes=ALL_SCOPES, *, expires_at=None, name="t") -> d
 
 
 def rows_of(client) -> dict:
+    """Rows per table. A refused request still leaves its line in the operation history."""
+    skip = {"operation_history", "sqlite_sequence"}
     with closing(connect(client)) as conn:
         tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")]
-        return {t: conn.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] for t in tables}
+        return {
+            t: conn.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0]
+            for t in tables
+            if t not in skip
+        }
 
 
 def mutating_routes(app) -> set[tuple[str, str]]:
@@ -241,8 +250,9 @@ MCP_WRITE = {
     "start_batch_predict",
     "run_module",
     "cancel_job",
+    "set_model_alias",
 }
-MCP_TRAIN = {"start_training"}
+MCP_TRAIN = {"start_training", "retrain_model"}
 MCP_WRITE_AND_TRAIN = {"train_and_predict"}
 
 

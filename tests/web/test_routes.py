@@ -218,9 +218,14 @@ MODEL_ROUTES = {
     ("POST", P + "/models/import"): ADMIN_POST,
     ("GET", P + "/models/{model}"): READ,
     ("GET", P + "/models/{model}/export"): (303, 200, 200, 200, 404, 200),
+    ("GET", P + "/models/{model}/export/mlflow"): (303, 200, 200, 200, 404, 200),
     ("POST", P + "/models/{model}/delete"): WRITE_POST,
     ("GET", P + "/models/{model}/explain/pd"): READ,
     ("POST", P + "/models/{model}/explain"): WRITE_POST,
+    ("POST", P + "/models/{model}/alias"): WRITE_POST,
+    ("POST", P + "/models/{model}/details"): WRITE_POST,
+    ("POST", P + "/models/{model}/retrain"): WRITE_POST,
+    ("POST", P + "/model-aliases/production/delete"): WRITE_POST,
     ("GET", P + "/models/{model}/report"): READ,
 }
 MODEL_PATHS = {
@@ -230,9 +235,14 @@ MODEL_PATHS = {
     "/projects/{pid}/models/import": P + "/models/import",
     "/projects/{pid}/models/{mid}": P + "/models/{model}",
     "/projects/{pid}/models/{mid}/export": P + "/models/{model}/export",
+    "/projects/{pid}/models/{mid}/export/mlflow": P + "/models/{model}/export/mlflow",
     "/projects/{pid}/models/{mid}/delete": P + "/models/{model}/delete",
     "/projects/{pid}/models/{mid}/explain/pd": P + "/models/{model}/explain/pd",
     "/projects/{pid}/models/{mid}/explain": P + "/models/{model}/explain",
+    "/projects/{pid}/models/{mid}/alias": P + "/models/{model}/alias",
+    "/projects/{pid}/models/{mid}/details": P + "/models/{model}/details",
+    "/projects/{pid}/models/{mid}/retrain": P + "/models/{model}/retrain",
+    "/projects/{pid}/model-aliases/{name}/{change}": P + "/model-aliases/production/delete",
     "/projects/{pid}/models/{mid}/report": P + "/models/{model}/report",
 }
 # The global modules screens x anonymous and the global roles.
@@ -282,6 +292,7 @@ ADMIN_ROUTES = {
     ("POST", "/admin/users/{uid}/role"): (401, 403, 403, 303),
     ("POST", "/admin/users/{uid}/password"): (401, 403, 403, 303),
     ("POST", "/admin/users/{uid}/delete"): (401, 403, 403, 303),
+    ("GET", "/admin/history"): (303, 403, 403, 200),
     ("GET", "/admin/system"): (303, 403, 403, 200),
     ("POST", "/admin/system/llm/pull"): (401, 403, 403, 303),
     ("POST", "/admin/system/mcp"): (401, 403, 403, 303),
@@ -393,6 +404,22 @@ def model_request(world, method, template, csrf, objects=None):
         params = {"column": "petal width (cm)"} if path.endswith("/explain/pd") else None
         return client.get(path, params=params, follow_redirects=False)
     token = {"csrf_token": csrf or ""}
+    model = world.ids[objects or world.p]["model"]
+    if path.endswith(("/alias", "/details")):
+        form = {"alias": "production", "name": "renamed", "description": ""}
+        return client.post(path, data=token | form, follow_redirects=False)
+    if "/model-aliases/" in path:  # a name to take away
+        with closing(connect(client)) as conn:
+            conn.execute(
+                "INSERT INTO model_aliases (project_id, name, model_id, updated_at)"
+                " VALUES (?, 'production', ?, 0)",
+                (world.p, model),
+            )
+        return client.post(path, data=token | {"model": str(model)}, follow_redirects=False)
+    if path.endswith("/retrain"):
+        ids = world.ids[objects or world.p]
+        form = {"train_dataset_id": str(ids["train"])}
+        return client.post(path, data=token | form, follow_redirects=False)
     if path.endswith("/explain"):  # the model has no training data: a dataset is chosen
         ids = world.ids[objects or world.p]
         return client.post(
