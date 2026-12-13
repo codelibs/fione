@@ -301,6 +301,10 @@ MIGRATIONS: list[str] = [
     CREATE INDEX model_aliases_model_id ON model_aliases(model_id);
     """,
     """
+    ALTER TABLE models ADD COLUMN parent_model_id INTEGER
+        REFERENCES models(id) ON DELETE SET NULL;
+    """,
+    """
     CREATE TABLE operation_history (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         ts REAL NOT NULL,

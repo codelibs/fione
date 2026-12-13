@@ -181,7 +181,8 @@ recommended for the size of the data and show the same warnings and tips as **Da
 the job list, the models with their leaderboard, variable importance and score history, a
 side-by-side comparison of two models' scores, settings and input columns, model export and
 import, and project sharing. On a model's page you can give it a name such as `production`
-(and later go back to the model that had it), rename it and describe it. Administrators also
+that programs predict with (and later go back to the model that had it), rename it, describe it
+and train it again on new data with the same settings. Administrators also
 manage users, Python modules and the
 system status from that menu.
 
@@ -909,8 +910,30 @@ mostly missed; a threshold picked on the rows you score makes their score look b
 
 To find whom an action changes most (the customers an e-mail makes buy, the patients a treatment
 helps), rather than who will respond anyway, you need rows from a test where the action was given
-to some and not to others (at random, ideally), with the outcome of each. Fione has no task of its
-own for this; one training and two predictions do it:
+to some and not to others (at random, ideally), with the outcome of each.
+
+With number and text columns, the built-in uplift modules do it in one job:
+
+- **Uplift (train)** (`uplift_train`) takes the outcome (`target`: 1 and 0, or a number) and the
+  column saying who got the action (`treatment`: 1 and 0). It learns one model from the rows with
+  the action and one from the others, and gives each row `uplift`, `outcome_if_treated` and
+  `outcome_if_not`. A training row is scored by models that did not learn from it. `columns` are
+  the inputs (when empty, all the others that can be read; the job names those left out): leave
+  out identifiers and every column recorded after the action. Inputs are numbers, or text with at
+  most 1,000 values. Each group needs 20 rows or
+  more. To measure the ranking afterwards, keep the
+  `treatment` and `target` columns in the result with `output_columns`.
+- **Uplift (predict)** (`uplift_predict`) scores other rows with those models.
+- **Uplift curve** (`uplift_curve`) measures a ranking on rows of the test: `score` is the column
+  to rank by (`uplift`, or one made another way), with `treatment` and `target`. For each 1 % of the rows ranked first it gives `uplift` (the mean outcome
+  with the action less the one without), `qini` (the outcomes gained over the untreated rate) and
+  `qini_random`. The job's notice gives the AUUC (the area under `uplift` times the share of rows)
+  and the Qini coefficient (the area between `qini` and `qini_random`, per treated row): 0 for
+  random order, higher for a better ranking. Both assume the action was given at random. Each
+  group needs 20 rows or more here too, and `uplift` and `qini` are 0 while the rows ranked first
+  hold none of one group.
+
+Without the modules, one training and two predictions do it, with any kind of input column:
 
 1. Mark who got the action with **Add a calculated column**: `treated` as
    `group == "email"` (1 for those rows, 0 for the others), or the column you already have.
