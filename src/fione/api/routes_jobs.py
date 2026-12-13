@@ -16,6 +16,7 @@ from fione.api.schemas import (
     MAX_ID,
     AutomlIn,
     BatchPredictIn,
+    DatabaseImportIn,
     ExplainJobIn,
     IdPath,
     ModuleJobIn,
@@ -30,6 +31,7 @@ from fione.models import explanations
 from fione.models import service as models
 from fione.models.transfer import submit_export_all
 from fione.modules import service as modules
+from fione.projects import databases
 from fione.projects import service as projects
 
 router = APIRouter(tags=["jobs"])
@@ -125,6 +127,34 @@ def submit_module(body: ModuleJobIn, ctx: Writer, conn: Conn) -> dict:
             )
     except OverflowError:  # an id parameter beyond SQLite's integers
         raise ApiError(422, "invalid", "a parameter is out of range") from None
+    return job_out(job, admin=_admin(ctx.user))
+
+
+@router.get("/projects/{project_id}/database-connections")
+def list_database_connections(ctx: Writer, request: Request) -> list[dict]:
+    """The names of the databases the project can import from, as the server's operator defined
+    them; their settings are never returned."""
+    names = databases.names(request.app.state.settings, ctx.project.id)
+    return [{"name": name} for name in names]
+
+
+@router.post("/projects/{project_id}/jobs/database-import", status_code=201)
+def submit_database_import(
+    body: DatabaseImportIn, ctx: Writer, conn: Conn, request: Request
+) -> dict:
+    """Queue the job that makes a dataset (``type`` train, test or predict) from the result of
+    one SELECT on the database ``connection``. The job's result has the ``dataset_id``."""
+    with service_errors():
+        job = databases.submit_import(
+            conn,
+            request.app.state.settings,
+            ctx.user,
+            ctx.project.id,
+            body.connection,
+            body.query,
+            body.name,
+            body.type,
+        )
     return job_out(job, admin=_admin(ctx.user))
 
 

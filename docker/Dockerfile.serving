@@ -23,7 +23,9 @@ ENV UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1 UV_NO_CACH
 # The dependencies first, so that a source change does not reinstall them. No dev group
 # (pytest, Playwright), and the project itself is used from src/ through PYTHONPATH.
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-project
+# cryptography signs in to databases, which the serving image never does
+RUN uv sync --frozen --no-dev --no-install-project --no-install-package cryptography \
+    --no-install-package cffi --no-install-package pycparser
 
 COPY src/ src/
 # COPY keeps the modes of the checkout: one made under a strict umask (077) would leave the
