@@ -158,7 +158,9 @@ column's statistics and charts, the full training settings (which start with the
 recommended for the size of the data and show the same warnings and tips as **Data analysis**),
 the job list, the models with their leaderboard, variable importance and score history, a
 side-by-side comparison of two models' scores, settings and input columns, model export and
-import, and project sharing. Administrators also manage users, Python modules and the
+import, and project sharing. On a model's page you can give it a name such as `production`
+(and later go back to the model that had it), rename it and describe it. Administrators also
+manage users, Python modules and the
 system status from that menu.
 
 To drive Fione from Python, use `fione-sdk` (see [sdk/README.md](../sdk/README.md)). To use it
