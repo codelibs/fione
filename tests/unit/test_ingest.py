@@ -1,3 +1,4 @@
+import csv
 import datetime
 import gzip
 import io
@@ -395,6 +396,25 @@ def test_export_csv_reingests_to_same_frame(conn, storage, project):
     ds2, df2 = load(conn, storage, project, out)
     pd.testing.assert_frame_equal(df, df2)
     assert ds2.schema == ds.schema
+
+
+def test_export_csv_for_a_spreadsheet_writes_formulas_as_text(conn, storage, project):
+    cells = ["=1+1", "+cmd|x", "-2+3", "@SUM(A1)", "\tx", "＝1", "-5", "+3.5", "-1,200", "a=b"]
+    data = io.StringIO()
+    csv.writer(data).writerows([["=name", "n"], *([c, -1] for c in cells)])
+    ds, _ = load(conn, storage, project, data.getvalue().encode())
+
+    def rows(**kwargs):
+        out = b"".join(ingest.export_csv(storage, ds, **kwargs)).decode()
+        return list(csv.reader(io.StringIO(out, newline="")))
+
+    safe = rows(spreadsheet=True)
+    assert safe[0] == ["'=name", "n"]
+    assert [r[0] for r in safe[1:]] == [
+        "'=1+1", "'+cmd|x", "'-2+3", "'@SUM(A1)", "'\tx", "'＝1", "-5", "+3.5", "-1,200", "a=b",
+    ]  # fmt: skip
+    assert {r[1] for r in safe[1:]} == {"-1"}  # numbers are numbers
+    assert rows()[1][0] == "=1+1" and rows()[0][0] == "=name"  # programs get the values as kept
 
 
 def test_export_csv_is_streamed_in_batches(conn, storage, project, monkeypatch):

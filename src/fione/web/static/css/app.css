@@ -2487,6 +2487,11 @@ select.input {
   gap: var(--space-3);
 }
 
+select.input[multiple] {
+  padding-right: var(--space-3);
+  background-image: none;
+}
+
 .input-md {
   width: auto;
   min-width: 10rem;

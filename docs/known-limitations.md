@@ -8,7 +8,8 @@ What this release does not do, or does with a catch. Japanese summary at the end
   state. Signing out deletes the cookie in that browser only; a copied cookie stays valid
   until it expires (`FIONE_SESSION_MAX_AGE_SECS`, 7 days by default). Changing a password ends
   every session of that user (sessions are bound to the password).
-- **A password reset by an administrator keeps the user's API tokens.** Revoke them as well
+- **A password reset by an administrator keeps the user's API tokens** (connected MCP clients
+  are disconnected). Revoke them as well
   if the account is compromised; the user can do so on the Account page, and an administrator
   can through the API (`DELETE /api/v1/tokens/{id}`). There is no screen for an administrator
   to manage other users' tokens. Deleting the user removes their tokens, but is refused while
@@ -20,21 +21,28 @@ What this release does not do, or does with a catch. Japanese summary at the end
   source as it is when the job starts, not as it was when the job was queued.
 - **Error messages shown to non-administrators lose file paths, but not URLs or host
   names** (for example `seaweedfs:8333` in a storage error).
-- **CSV downloads are not protected against spreadsheet formula injection.** A cell starting
-  with `=` is written as it is; spreadsheets may evaluate it.
+- **CSV downloads keep values as they are for programs.** In a browser, the download puts a `'`
+  before a text or column name that starts with `=`, `+`, `-`, `@`, a tab or a carriage return
+  (plain signed numbers excepted), so that a spreadsheet does not run it as a formula. Downloads
+  with an API token (the SDK among them) and the predictions of `train_and_predict` are
+  unchanged: do not open those in a spreadsheet when the data comes from people you do not trust.
 - **The first-administrator setup token is in the log** until an administrator exists (unless
   you set `FIONE_SETUP_TOKEN`).
 - **The S3 credentials are visible** in the containers' environment (`docker inspect`,
   `docker exec`) to anyone who can use Docker on the host.
-- **API tokens you create never expire**, and Fione does not record when one was last used.
+- **API tokens do not expire unless you give them an expiry date**, and one has every scope
+  unless you leave some out. Scopes are coarse: `write` covers every change the user's role
+  allows, in every project they can reach, and a token cannot be limited to one project. The
+  time a token was last used is kept to within a minute.
   Revoke tokens you no longer need on the Account page.
-- **Fione Serving has no authentication** and no rate or concurrency limit for predictions
+- **Fione Serving asks for no key unless you set `FIONE_SERVING_API_KEY`** (one shared key, no
+  per-caller keys or expiry). It has no rate or concurrency limit for predictions
   (only the request size limits). Requests for contributions are capped (2 at once by default,
   then 503), but each one holds the model while it runs, so plain predictions wait for it, and
   can take about 100 MiB of memory at the largest request body. The
   command the UI shows, `docker run --rm -p 8081:8080 …`, publishes it on every network
   interface of the host; use `-p 127.0.0.1:8081:8080` to keep it on that machine, and a reverse
-  proxy with authentication to serve others.
+  proxy with TLS to serve others, since the server speaks plain HTTP.
 - **Imported models** that were not made by this installation load only if an administrator
   ticks the trust option on import; the model is then marked "Imported, unverified". Loading
   a model file runs code, so trust only files you know.
@@ -62,6 +70,13 @@ What this release does not do, or does with a catch. Japanese summary at the end
   storage fails in between, files can be left behind in the bucket.
 - **Only the latest export of all models is kept** per project; a new export replaces it.
   Anyone who can read the project can start an export.
+- **Excel uploads read the first sheet only**, and a formula as the value saved with it (a
+  workbook written by a program that saves no values gives empty cells). A workbook is read in
+  the web process and takes far longer than a CSV of the same table. A Parquet text column
+  stays text even where every value is a number, as the file says it is text. A list column of
+  texts stored as `DELTA_BYTE_ARRAY` is refused unless it is small, as its size cannot be told
+  before it is read. A file of many large `DELTA_BYTE_ARRAY` text columns is read a few rows at a
+  time and can take about a minute for a million rows.
 - **Datasets are loaded whole into memory** for training, batch prediction and Python modules
   (there is no out-of-core processing). Measured on a 16-core Mac, a training job peaked at about
   1.9 GB of memory for a 150 MB CSV (200,000 rows × 42 columns) and 2.5 GB for a 750 MB CSV
@@ -88,7 +103,7 @@ What this release does not do, or does with a catch. Japanese summary at the end
   also where there is no text; it runs after the text candidates and LinearWide, before the median variants, and takes what they leave. LinearOpen (LinearBoost on numbers that are not clipped; the other linear models clip each number to 5 standard deviations, which flattens the line where a target follows a number with outliers) is a late candidate of a regression on a table that has a number past that clip; it runs right after LinearBoost. LinearValues (LinearBoost whose linear model also has a 0/1 column for every value of the categorical columns and of the numbers whose values repeat) is a late candidate of a table with a number that has 3 to 20,000 values and on average 20 rows or more for each (not counting a column of up to 30 whole numbers or one read as a code, which are read value by value already, nor a date written as a number, the time column or a column that moves with it); it runs after those two with a share about as large as LinearBoost's, so where it applies LinearBoost gets noticeably less time. LinearSpline (a linear model with a piecewise linear curve for each number that has many values) is a late candidate of the tables that have such numbers; it runs after those and takes what is left, except for a regression ranked by MAE, MEDAE or SMAPE, where the median variants follow it and it gets a very small share of that time. TextLinearChar is left out for more than about 5 million characters of
   text and for a text column without spaces, TextLinearPlain when no derived feature was added,
   and a late candidate whose model would be over the size limit is not run.
-  After them an extra candidate runs: LightGBM_Extra, LightGBM whose trees cut at random thresholds. It has no time kept for it and takes only the search time still left when it comes, so a run that used its search time before it does not run it.
+  After them an extra candidate runs: LightGBM_Extra, LightGBM whose trees cut at random thresholds. It has no time kept for it and takes only the search time still left when it comes, so a run that used its search time before it does not run it. Then, while search time is left, the families that have a model (not Linear or the text models) are searched again, up to three more passes, each with other seeds; the best trial of a pass joins the candidates as the next `Family#N`. A table on which every family stops by itself after about 20 trials without gain therefore uses its search time instead of a third of it, and a run takes longer.
 - **LightGBM_Levels takes half of LightGBM's search time** wherever the table has a column of 3
   to 100 different whole numbers, also where reading it as a category does not help, as is
   likely on a small table. Where the search time runs short, LightGBM is then tried less.
@@ -201,9 +216,10 @@ What this release does not do, or does with a catch. Japanese summary at the end
   out.
 - **Contribution columns in batch predictions** (**Explain each prediction** on the
   prediction form, `include_contributions` in the API): a `contrib_<column>` per model input,
-  then `contrib_bias` (`contrib_bias_2` when an input is named `bias`); an input column whose
-  name is taken is kept as `input_<name>`. Each row gains
-  one float64 column per input plus one, so 100,000 rows of a 2,000-column model make about
+  then `contrib_bias` (`contrib_bias_2` when an input is named `bias`), then `reason_1` to
+  `reason_3` (the inputs that moved the row most, fewer for a model with fewer inputs) each with
+  `reason_<i>_effect` (an effect of 0 means that input did not move the row); an input column whose name is taken is kept as `input_<name>`. Each row
+  gains one float64 column per input plus one, and the reasons, so 100,000 rows of a 2,000-column model make about
   1.6 GB of output. At most 100,000 rows; the work runs on at most 4 threads (not Linear, TextLinear and
   DeepLearning, which use the numerical library's own), in chunks of at most 5,000 rows, and is
   much slower than a plain prediction.
@@ -327,18 +343,32 @@ What this release does not do, or does with a catch. Japanese summary at the end
   read and propose, and a proposal starts nothing until a person confirms it.
 - **Calls to a real model's tools are checked only by an opt-in test.** The tests of the
   default suite use a fake server (`tests/llm` runs against a real one, by hand).
-- **MCP uses an API token** (the same rights as the REST API), runs at most two tool calls
-  at once and has no other rate limit. It is on by default, with the tools that change things;
+- **MCP takes an API token or an [OAuth](mcp.md#connecting-with-oauth) access token** (the same
+  scopes and at most the user's rights as in the REST API), runs at most two tool calls at once
+  and has no other rate limit. It is on by default, with the tools that change things;
   an administrator switches either off on the System page.
+- **Signing in from an MCP client has limits.** It needs `FIONE_PUBLIC_URL` (`https`, or `http`
+  on `localhost` or `127.0.0.1`). A client has to register itself (RFC 7591): Client ID Metadata
+  Documents, which the specification also describes, are not supported (Fione fetches nothing
+  from a client), and there are no clients with a secret or set up by hand. A client's name is
+  whatever it says, and any program on the user's computer can ask with a loopback address.
+  Fione has no token revocation endpoint (RFC 7009), so signing out in a client does not tell
+  Fione; disconnect it on the Account page. A connection has no maximum age: it ends after 30
+  days without a refresh. A client whose processes refresh with the same token at once ends its
+  own connection. An administrator has no screen for other users' connections (resetting the
+  password or deleting the user ends them). A client that lacks a scope is not asked to sign in
+  again for it: connect it again to grant more. A web page of another origin cannot use it
+  (Fione sends no CORS headers).
 - **MCP cannot ask a person to confirm.** While its tools that change things are on, a client that holds a
   token with write access can queue training, prediction and module jobs, which use the server's
   CPU, create projects, add datasets, and cancel other users' running jobs in a project they
   can write to; asking for approval is up to the client (the tools say they change things).
   Text in names that the read tools return could push a client towards them, so keep that
-  approval on. A token has
-  no read-only setting, so give a client that must not start jobs a token of a user who can
-  only read. A one-time upload URL from `create_upload_url` is a credential for 15 minutes:
-  anyone who holds it can add one dataset to that project, and a reverse proxy's access log
+  approval on. Give a client that
+  must not start a training a token without the `train` scope, and one that must not change
+  anything a token with only `read`. A one-time upload URL from `create_upload_url` is a credential for 15 minutes:
+  anyone who holds it can add one dataset to that project, also after the token that asked for it
+  has expired or been revoked (or its client disconnected), and a reverse proxy's access log
   records it (redact `/api/v1/uploads/` and `/api/v1/runs/` paths there). The one-time URL of `train_and_predict` is a credential too: for 15 minutes it takes one training file and one file to predict, and for the training time and an hour more it gives anyone who holds it that run's summary and predictions. MCP uploads of CSV text are limited to
   512 KiB, `predict` to 1000 rows and 32 KiB of result, and `wait_for_job` to 15 seconds per
   call; job messages are not sent over MCP.
@@ -372,10 +402,10 @@ What this release does not do, or does with a catch. Japanese summary at the end
 ## 日本語の要約
 
 - サーバー側でセッションを無効にできません（ログアウトはそのブラウザの Cookie を消すだけ。パスワード変更で全セッションが終了）。
-- 管理者がパスワードを再設定しても、そのユーザーの API トークンは残ります。管理者用のトークン管理画面はありません。自分で作ったトークンは期限切れになりません。
+- 管理者がパスワードを再設定しても、そのユーザーの API トークンは残ります。管理者用のトークン管理画面はありません。自分で作ったトークンは、有効期限を指定しない限り期限切れになりません。
 - アップロードした Python モジュールはサンドボックスなしで、サーバーと同じ権限で動きます（アップロードは管理者のみ）。待機中のジョブは、実行時点のモジュールのソースで動きます。
 - 管理者以外に見せるエラーメッセージからファイルのパスは消えますが、URL やホスト名は残ります。
-- CSV のダウンロードは数式インジェクション対策をしていません。
+- ブラウザからの CSV ダウンロードは、数式とみなされる文字（`=`、`+`、`-`、`@` など）で始まる文字列の前に `'` を付けます。API トークン（SDK）での取得と `train_and_predict` の予測結果は値を変えないので、信頼できない人のデータは表計算ソフトで開かないでください。
 - 管理者ができるまで、セットアップトークンがログに残ります。S3 の認証情報は `docker inspect` で見えます。
 - 実行中のジョブのキャンセルには最大 10 秒かかります。プロジェクトに属さないジョブは `GET /api/v1/jobs` に出ません。削除中にストレージが失敗すると、ファイルが残ることがあります。
 - 全モデルのエクスポートは、プロジェクトごとに最新の 1 つだけ残ります。
@@ -389,7 +419,7 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - 説明には学習データが必要です。インポートしたモデルや学習データを削除したモデルは、「説明」タブの「説明を計算」で、列のそろったデータセットを選んでください。説明ジョブが保存するのは、最大 1,000 行の寄与度による重要度と、上位 10 列の部分依存です。曲線のグリッドは 1 万行のサンプルから作り、そのうち 300 行（列の多いモデルではもっと少なく）で平均します。1 MiB を超える結果は、目印なしで削られます。
 - 部分依存のグリッドは 2〜98 パーセンタイルまでで、数値の列には欠損値の点がありません。時刻は UTC です。学習で見なかったカテゴリもグリッドに入ることがあります。その場で計算する曲線はグリッドも平均も最大 300 行から作るので、保存した曲線と点が少し違うことがあります。
 - Web プロセスがモデルを読み込むようになりました（閲覧者の操作でも）。結果画面での先頭 5 行の理由、最大 100 行の寄与度、1 列の部分依存を、サーバー全体で 1 件ずつ計算します。待てるのは 4 件まで、最大 15 秒で、それ以外はすぐに「混雑」（HTTP 503）になります。読み込んだままにするのは 2 モデル・512 MiB までです。ファイルが 512 MiB を超えるモデル、信頼を確認していないインポート、行 × クラス × 列が多すぎるモデルはそこでは断り、書き込み権限が必要な説明ジョブでだけ説明します。列が数千あるデータセットでは、部分依存 1 回の読み込みだけで数百 MiB 使うことがあります。説明ジョブはジョブ一覧に出ますが、ダッシュボードの最近のジョブには出ません。
-- バッチ予測で「各予測の内訳を含める」を選ぶと付く列は `contrib_<列>` と `contrib_bias`（入力に `bias` という列があると `contrib_bias_2`）で、名前がぶつかる入力列は `input_<名前>` になります。1 行あたり入力の列数 + 1 個の float64 の列が増え（2,000 列のモデルで 10 万行なら約 1.6 GB）、最大 10 万行、4 スレッドまで（Linear、TextLinear、DeepLearning は数値ライブラリ任せ）で計算するので、通常の予測よりかなり遅くなります。
+- バッチ予測で「各予測の内訳を含める」を選ぶと付く列は `contrib_<列>` と `contrib_bias`（入力に `bias` という列があると `contrib_bias_2`）で、その後ろに、行の予測を大きく動かした入力の名前 `reason_1`〜`reason_3`(入力が 3 未満のモデルではその数まで)と大きさ `reason_<i>_effect` が付きます(大きさが 0 の入力は、その行の予測を動かしていません)。名前がぶつかる入力列は `input_<名前>` になります。1 行あたり入力の列数 + 1 個の float64 の列が増え（2,000 列のモデルで 10 万行なら約 1.6 GB）、最大 10 万行、4 スレッドまで（Linear、TextLinear、DeepLearning は数値ライブラリ任せ）で計算するので、通常の予測よりかなり遅くなります。
 - 診断（指標タブ）は学習時の out-of-fold 予測から作るため、CV のスコアと同じくやや楽観的です。20 万行を超えるとランダムサンプルから作ります。
 - モデルの診断には学習データの値が含まれます（クラスのラベルと、回帰では学習行から抜き出した最大 2,000 件の実際の値とその予測値）。プロジェクトを読めるすべての人に見え、モデルのエクスポートにも入り、学習データを削除しても残ります。保存した説明も、カテゴリやクラスのラベルをデータセット削除後も保持します（エクスポートはされません）。モデルファイルとサービング用ファイルには診断は入りません。
 - 診断を持つエクスポートは、診断の機能より前のインストールでは読み込めません（どちらもバージョン 20.0.0 で区別できません）。インポートは、有限でない数や float の範囲を超える整数（診断の中も含め、どこにあっても）、未知の項目や深すぎる入れ子を持つ診断を拒否するようになりました。
@@ -400,12 +430,13 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - 予測する数値が、2 つの数値の列の和や差（に一定の値を足したもの）に見える場合も、提案と分析画面が注意を出します（値が 21 種類以上ある目的変数で、3 つとも値のある行の 99% 以上が「目的変数の標準偏差の 0.1% に、記録された値の丸めの刻みの 1.5 倍を足した幅」以内に収まり、2 つの列の値の組み合わせが 1,000 通り以上ある場合。先頭 60 列の数値の列を、最大 20,000 行、1 秒まで調べます）。`ignored_columns` には何も加えず、予測の時点で分かる組も挙げます。学習の実行では調べません。
 - 学習は、同じチェックで疑われた列を、探索の前の通知で挙げます（最大 5 列、理由つき）。学習は止めません。チェックは、モデルが読む列の最大 10,000 行を、時間の 5%（最大 3 秒）以内で調べます。数千列の表では、後ろの列を警告なしに調べないことがあります。ここで挙げた列は、ほぼ満点のスコアの通知では重ねて挙げません。
 - 負荷の高いマシンでは、同じ時間予算で学習できるブースティングの回数が減ります。いちばん影響を受けるのは CatBoost です。
-- API トークンに有効期限はなく、最後に使われた日時も記録しません。不要なトークンは無効にしてください。
-- Fione Serving には認証も、予測のリクエスト数・同時実行数の制限もありません。寄与度を求めるリクエストだけは同時に 2 件まで（それ以上は 503）ですが、計算中はモデルを占有するので、通常の予測はその間待たされます。最大のリクエストでは約 100 MiB のメモリを使います。画面に出る `-p 8081:8080` はすべてのネットワークインターフェースで公開するので、このマシンだけで使うなら `-p 127.0.0.1:8081:8080` にしてください。
+- API トークンは、有効期限を指定しない限り期限切れにならず、スコープを外さない限りすべてのスコープを持ちます。最後に使われた日時は 1 分単位の精度で記録します。不要なトークンは無効にしてください。スコープは大まかで、`write` はユーザーのロールで行えるすべての変更を対象にします。トークンを 1 つのプロジェクトに限定することはできません。
+- Fione Serving は `FIONE_SERVING_API_KEY` を設定しない限りキーを求めません（キーは共有の 1 つだけで、呼び出し元ごとのキーや期限はありません）。予測のリクエスト数・同時実行数の制限はありません。寄与度を求めるリクエストだけは同時に 2 件まで（それ以上は 503）ですが、計算中はモデルを占有するので、通常の予測はその間待たされます。最大のリクエストでは約 100 MiB のメモリを使います。画面に出る `-p 8081:8080` はすべてのネットワークインターフェースで公開するので、このマシンだけで使うなら `-p 127.0.0.1:8081:8080` にしてください。サーバーは平文の HTTP なので、他のマシンに提供するときは TLS のリバースプロキシを前に置いてください。
+- Excel のアップロードは先頭のシートだけを読み、数式は保存されている値として読みます（値を保存しないプログラムが書いたブックでは空のセルになります）。ブックの読み込みは Web プロセスで行い、同じ表の CSV よりずっと時間がかかります。Parquet の文字列の列は、すべての値が数でも文字列のままです（ファイルがそう宣言しているためです）。`DELTA_BYTE_ARRAY` で保存した文字列のリストの列は、読むまで大きさが分からないため、小さいもの以外は受け付けません。大きな `DELTA_BYTE_ARRAY` の文字列の列が多いファイルは数行ずつ読むため、100 万行で 1 分ほどかかることがあります。
 - 学習・バッチ予測・Python モジュールはデータセット全体をメモリに読み込みます。16 コアの Mac で、150 MB の CSV（20 万行 × 42 列）で最大約 1.9 GB、750 MB の CSV（100 万行 × 42 列）で約 2.5 GB でした（うち約 1.5〜1.7 GB はデータの大きさによらない分）。メモリは 4 GB 以上を目安にしてください。Linear と DeepLearning は文字列列を最大 15 列に展開したコピー（分割ごとにさらにコピー）を使うため、そのコピーが 1 億セルを超えるときは、通知を出してこの 2 種類を実行から外します。
 - CV のスコアはやや楽観的です（早期終了とアンサンブルの重みが同じ fold の予測で決まるため）。正直な数値は、学習に使わないテストデータで確かめてください。
 - Linux では XGBoost が NVIDIA の NCCL ライブラリ（`nvidia-nccl-cu13`、イメージ内で約 350 MB）を取り込みます。パッケージのメタデータはライセンスを `LicenseRef-NVIDIA-Proprietary` としており、ホイール内のライセンス文は BSD-3-Clause 型です。イメージを再配布する前に確認してください（CPU 専用の `xgboost-cpu` は macOS 用のホイールがないため使っていません）。
 - 1 プロセス・1 ワーカーで動かしてください。イメージは約 1.65 GB / 1.7 GB で、まだ公開していません（リリースは amd64 のみ、タグは CI が通ったコミットにだけ付けてください）。ベースイメージはタグ固定で、ダイジェスト固定ではありません。
 - モデルはイメージのタグに結び付いています。古い版のモデルが新しい版で読み込める保証はありません。
 - ダークモードは Chrome / Edge 123 以降、Firefox 120 以降、Safari 17.5 以降が必要です。ログインには JavaScript が必要です。簡易・詳細の表示はブラウザごとに記憶されます。
-- アシスタントと MCP：アシスタントは既定でオフで、使うには言語モデル（`FIONE_LLM_PROVIDER`）が要ります。MCP クライアントは自分の言語モデルを使うので、Fione 側には要りません。答えは間違うことがあります（Ollama の既定のモデルは小さい）。学習の提案は人が確認して初めて動きます。名前、統計、セルの値の例は設定した言語モデルのサーバーに届きます（MCP には値の例を渡しません）。このマシンの外のサーバーには管理者の一度だけの許可が必要です。データ内の文章はアシスタントの発言を左右できても、動作は左右できません。実モデルでのツール呼び出しは opt-in のテストでしか確かめていません。MCP は API トークンを使い、同時 2 呼び出しまでで、他のレート制限はありません。既定でオンで、変更するツールも使えます。管理者は システムページでどちらもオフにできます。変更するツールがオンのとき、書き込み権限のあるトークンを持つクライアントは学習・予測・モジュール実行のジョブを積めます（サーバーの CPU を使います）。また、プロジェクトの作成、データセットの追加、書き込める共有プロジェクトでの他のユーザーの実行中ジョブのキャンセルもできます。人への確認は MCP からはできず、クライアント側の承認に任されます（読み取りツールが返す名前の文章がクライアントを誘導しうるので、承認は有効のままにしてください）。トークンに読み取り専用の設定はないので、ジョブを始めさせたくないクライアントには閲覧しかできないユーザーのトークンを渡してください。`create_upload_url` の一度だけのアップロード URL は 15 分間は認証情報と同じで、持っている人はそのプロジェクトにデータセットを 1 つ追加できます。リバースプロキシのアクセスログにも記録されるので、`/api/v1/uploads/` と `/api/v1/runs/` のパスは伏せてください。`train_and_predict` の一度だけの URL も認証情報です。15 分間は学習用ファイルと予測用ファイルを 1 組受け取り、その後は学習時間と 1 時間のあいだ、持っている人にその実行の要約と予測を渡します。MCP で送れる CSV の文章は 512 KiB まで、`predict` は 1000 行・結果 32 KiB まで、`wait_for_job` は 1 回 15 秒までです。ジョブのメッセージは MCP では送られません。長い会話は古い部分から黙って省かれます（新しい話題は新しい会話で）。回答中の再起動でその回答は失われます。macOS の Docker では Ollama は CPU だけで動くため、ollama の既定のアドレスはホストの Ollama アプリです。Ollama のイメージは約 3.8 GB、モデルは約 8 GB です。会話は暗号化せずに保存され、管理者にも見えません。異常なモデルサーバーへの放棄された要求は、サーバーのタイムアウトまで共有の接続プール（約 100）を占めることがあります。ドットのないサーバー名は「ローカル」とみなされますが、リゾルバーの検索ドメインでリモートに届くことがあります。システムページのコンテキスト警告はモデルがロードされている間だけ出ます。
+- アシスタントと MCP：アシスタントは既定でオフで、使うには言語モデル（`FIONE_LLM_PROVIDER`）が要ります。MCP クライアントは自分の言語モデルを使うので、Fione 側には要りません。答えは間違うことがあります（Ollama の既定のモデルは小さい）。学習の提案は人が確認して初めて動きます。名前、統計、セルの値の例は設定した言語モデルのサーバーに届きます（MCP には値の例を渡しません）。このマシンの外のサーバーには管理者の一度だけの許可が必要です。データ内の文章はアシスタントの発言を左右できても、動作は左右できません。実モデルでのツール呼び出しは opt-in のテストでしか確かめていません。MCP は API トークンか OAuth のアクセストークンを使い、同時 2 呼び出しまでで、他のレート制限はありません。MCP クライアントからのサインインには `FIONE_PUBLIC_URL`（`https`、または `localhost`・`127.0.0.1` の `http`）が要ります。クライアントは自分で登録します（RFC 7591）。Client ID Metadata Documents、クライアントシークレット、手動登録には対応しません。クライアント名は自己申告です。トークン失効のエンドポイント（RFC 7009）はないので、切断はアカウント画面で行ってください。接続に最長期限はなく、30 日間更新がなければ終わります。同じリフレッシュトークンを同時に使うと接続が終了します。管理者が他のユーザーの接続を扱う画面はありません（パスワードの再設定かユーザーの削除で終了します）。別のオリジンの Web ページからは使えません（CORS ヘッダーを送りません）。既定でオンで、変更するツールも使えます。管理者は システムページでどちらもオフにできます。変更するツールがオンのとき、書き込み権限のあるトークンを持つクライアントは学習・予測・モジュール実行のジョブを積めます（サーバーの CPU を使います）。また、プロジェクトの作成、データセットの追加、書き込める共有プロジェクトでの他のユーザーの実行中ジョブのキャンセルもできます。人への確認は MCP からはできず、クライアント側の承認に任されます（読み取りツールが返す名前の文章がクライアントを誘導しうるので、承認は有効のままにしてください）。学習を始めさせたくないクライアントには `train` スコープのないトークンを、何も変更させたくないクライアントには `read` だけのトークンを渡してください。`create_upload_url` の一度だけのアップロード URL は 15 分間は認証情報と同じで、持っている人はそのプロジェクトにデータセットを 1 つ追加できます（発行に使ったトークンが期限切れや無効になった後も同じです）。リバースプロキシのアクセスログにも記録されるので、`/api/v1/uploads/` と `/api/v1/runs/` のパスは伏せてください。`train_and_predict` の一度だけの URL も認証情報です。15 分間は学習用ファイルと予測用ファイルを 1 組受け取り、その後は学習時間と 1 時間のあいだ、持っている人にその実行の要約と予測を渡します。MCP で送れる CSV の文章は 512 KiB まで、`predict` は 1000 行・結果 32 KiB まで、`wait_for_job` は 1 回 15 秒までです。ジョブのメッセージは MCP では送られません。長い会話は古い部分から黙って省かれます（新しい話題は新しい会話で）。回答中の再起動でその回答は失われます。macOS の Docker では Ollama は CPU だけで動くため、ollama の既定のアドレスはホストの Ollama アプリです。Ollama のイメージは約 3.8 GB、モデルは約 8 GB です。会話は暗号化せずに保存され、管理者にも見えません。異常なモデルサーバーへの放棄された要求は、サーバーのタイムアウトまで共有の接続プール（約 100）を占めることがあります。ドットのないサーバー名は「ローカル」とみなされますが、リゾルバーの検索ドメインでリモートに届くことがあります。システムページのコンテキスト警告はモデルがロードされている間だけ出ます。

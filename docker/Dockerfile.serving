@@ -1,7 +1,7 @@
 # Fione Serving: the prediction API for one model, mounted at /model (spec section 8).
 #
 #   docker build -f docker/Dockerfile.serving --build-arg FIONE_IMAGE_TAG=<tag> -t fione-serving:<tag> .
-#   docker run --rm -p 8081:8080 -v "$PWD/model:/model:ro" fione-serving:<tag>
+#   docker run --rm -p 8081:8080 -e FIONE_SERVING_API_KEY -v "$PWD/model:/model:ro" fione-serving:<tag>
 #
 # Built from the same uv.lock and src/ as the main image, because a model is a pickle of
 # fione.engine classes; the tag is recorded in each model's manifest and checked at startup.

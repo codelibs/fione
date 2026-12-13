@@ -763,8 +763,17 @@ def _job_view(request: Request, conn, ctx: Ctx, job: Job) -> dict:
             next_url = back_url
     elif job.kind == "export_models" and job.status == JobStatus.DONE:
         next_url = f"/projects/{pid}/models#export"  # the download is offered there
-    elif job.kind == "module" and job.status == JobStatus.DONE:
-        next_url = f"/projects/{pid}/datasets"  # a module job's result is a new dataset
+    elif job.kind == "module":
+        dataset_id, module_id = job.payload.get("dataset_id"), job.payload.get("module_id")
+        if ctx.can_write and isinstance(dataset_id, int) and isinstance(module_id, str):
+            # the form it was run from, filled in as it was
+            back_url = f"/projects/{pid}/datasets/{dataset_id}/modules/{module_id}?job={job.id}"
+        if job.status == JobStatus.DONE:
+            # the result is a new dataset: its rows
+            made = (job.result or {}).get("dataset_id")
+            next_url = f"/projects/{pid}/datasets"
+            if isinstance(made, int):
+                next_url += f"/{made}?tab=data"
     if job.status == JobStatus.DONE:
         progress = 1.0
     stage, stage_vars = _stage(job, events)
@@ -1103,9 +1112,11 @@ def prediction_result(request: Request, conn: Conn, pid: str, jid: str) -> Respo
             "preview": _preview(request, dataset, RESULT_PREVIEW_ROWS, shown),
             "total": len(found),
             "more": len(found) - len(shown),
+            "reasons": "reason_1" in names,
         }
     admin = _admin(ctx)
-    about_rows = ("columns_emptier", "inputs_outside")  # notices about the rows to predict
+    # notices about the rows to predict
+    about_rows = ("columns_emptier", "inputs_outside", "categories_unseen")
     warnings = [
         event_out(event_id, event, admin=admin)["data"]["message"]
         for event_id, event in store.events_since(conn, job.id)
