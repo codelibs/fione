@@ -1203,6 +1203,7 @@ def prediction_result(request: Request, conn: Conn, pid: str, jid: str) -> Respo
         contributions=contributions,
         model_id=job.payload.get("model_id"),
         scores=_scores(conn, ctx, job),
+        scores_withheld=(job.result or {}).get("scores_withheld") is True,
         known_metrics=engine_metrics.REGISTRY,
         why_gate=_why_gate(request, conn, job),
     )

@@ -58,7 +58,7 @@ def delete(world, dataset_id):
         projects.delete_dataset(conn, world.client.app.state.storage, dataset_id)
 
 
-def trained_on(world, dataset_id: int) -> int:
+def trained_on(world, dataset_id: int, extra: list[int] | None = None) -> int:
     """A model row like the project's own, trained on ``dataset_id``."""
     with closing(connect(world.client)) as conn:
         base = models.get_model(conn, world.ids[world.p]["model"])
@@ -79,6 +79,7 @@ def trained_on(world, dataset_id: int) -> int:
             trials=base.trials,
             metrics=base.metrics,
             importance=base.importance,
+            extra_dataset_ids=extra,
         ).id
 
 
@@ -162,3 +163,19 @@ def test_the_same_data_uploaded_twice_is_not_called_different(world):
     assert "compare-warning" not in get(world, "/projects/{p}/models/compare", a=a, b=b)
     delete(world, train)  # the fingerprints of the two models are still equal
     assert "compare-warning" not in get(world, "/projects/{p}/models/compare", a=a, b=b)
+
+
+def test_a_dataset_shows_the_models_that_learned_from_it_as_extra_data(world):
+    extra = made(world, None, "extra")
+    model = trained_on(world, world.ids[world.p]["train"], [extra])
+
+    assert href(world, "models", model) in dataset_page(world, extra)
+
+
+def test_other_extra_training_data_is_warned_about(world):
+    train, extra = world.ids[world.p]["train"], made(world, None, "extra")
+    plain, more = trained_on(world, train), trained_on(world, train, [extra])
+
+    assert "compare-warning" in get(world, "/projects/{p}/models/compare", a=plain, b=more)
+    again = trained_on(world, train, [extra])
+    assert "compare-warning" not in get(world, "/projects/{p}/models/compare", a=more, b=again)

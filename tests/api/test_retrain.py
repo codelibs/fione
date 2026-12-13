@@ -134,6 +134,21 @@ def test_retraining_without_the_job_uses_the_settings_the_model_records(world):
     assert payload(world, json.loads(text)["job_id"])["config"] == recorded
 
 
+def test_retraining_without_the_job_keeps_the_extra_data_the_model_records(world):
+    with closing(connect(world["client"])) as conn:
+        storage = world["client"].app.state.storage
+        extra = ingest_csv(
+            storage, conn, world["p"], "extra", DatasetType.TRAIN, io.BytesIO(iris_csv())
+        ).id
+        conn.execute(
+            "UPDATE models SET job_id = NULL, extra_dataset_ids_json = ?", (json.dumps([extra]),)
+        )
+    path = f"/api/v1/models/{world['model']}/retrain"
+    r = world["client"].post(path, json={"dataset_id": world["newer"]}, headers=world["ed"])
+    assert r.status_code == 201, r.text
+    assert payload(world, r.json()["id"])["extra_dataset_ids"] == [extra]
+
+
 def test_retraining_checks_the_data_and_the_user(world):
     path = f"/api/v1/models/{world['model']}/retrain"
     client = world["client"]
