@@ -27,6 +27,7 @@
         <tr>
           <td class="cell-name">
             {% if row.link %}<a href="{{ row.link }}">{{ t('job.kind.' ~ job.kind) }} #{{ job.id }}</a>{% else %}{{ t('job.kind.' ~ job.kind) if job.kind in kinds else job.kind }} #{{ job.id }}{% endif %}
+            {% if row.target %}<p class="text-muted text-sm">{{ t('jobs.target', column=row.target) }}</p>{% endif %}
             {% if row.message %}<p class="job-message">{{ row.message }}</p>{% endif %}
           </td>
           <td>{{ status_pill(t, job.status.value) }}</td>

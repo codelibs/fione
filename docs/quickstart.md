@@ -1191,6 +1191,20 @@ The training form, `start_training` and the REST API take these settings.
   `no` and `yes`). Only the boosting models that hold to them are searched, and no derived
   feature is added, so the score can be lower.
 
+## Predicting several columns
+
+In the training form (**View: Detailed**), choose more columns under **Also predict** to train up
+to 10 columns at once. Each column gets its own training job and model with the same settings (the
+run time is per job), and the columns to predict are left out of one another's inputs. The
+prediction type and the score, when left automatic, are decided for each column. A time order,
+group column or row weight column applies to every job and cannot be a column to predict.
+**Learn the difference from**, the monotone constraints and the logarithm of the target are
+offered with one column to predict only. All jobs are checked first: if one column cannot be
+trained, no job is queued. The inputs the form leaves unchecked, and its notes and tips, are for
+the first column chosen: a checked input may give away another column to predict, and that
+column's training run warns of the inputs it finds doing so. With `start_training` or the REST API, queue one job per column and
+name the other columns to predict in `ignored_columns`.
+
 ## Extra training data
 
 More rows of the same kind often help more than any setting: older data, another store's

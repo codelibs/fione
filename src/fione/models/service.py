@@ -6,6 +6,7 @@ import sqlite3
 import time
 from dataclasses import dataclass
 
+from fione import db
 from fione.assistant import store as assistant_store
 from fione.auth.roles import User, can_access_project
 from fione.engine import metrics
@@ -273,8 +274,41 @@ def submit_training(
     name: str | None = None,
     extra_dataset_ids: list[int] | None = None,
 ) -> Job:
-    """Queue an ``automl`` job after checking everything the user can get wrong up front,
-    the target column included: the whole column goes through the engine's own
+    """Queue the ``automl`` job of ``prepare_training``."""
+    payload = prepare_training(
+        conn,
+        storage,
+        user,
+        project_id,
+        dataset_id,
+        config,
+        name=name,
+        extra_dataset_ids=extra_dataset_ids,
+    )
+    return store.enqueue(conn, "automl", project_id, user.id, payload)
+
+
+def queue_trainings(
+    conn: sqlite3.Connection, user: User, project_id: str, payloads: list[dict]
+) -> list[Job]:
+    """Queue one ``automl`` job per payload of ``prepare_training``, all of them or none."""
+    with db.immediate(conn):
+        return [store.enqueue(conn, "automl", project_id, user.id, p) for p in payloads]
+
+
+def prepare_training(
+    conn: sqlite3.Connection,
+    storage: Storage,
+    user: User,
+    project_id: str,
+    dataset_id: int,
+    config: TrainConfig | dict,
+    *,
+    name: str | None = None,
+    extra_dataset_ids: list[int] | None = None,
+) -> dict:
+    """The payload of an ``automl`` job, after checking everything the user can get wrong up
+    front, the target column included: the whole column goes through the engine's own
     ``validate_target`` (``TargetError`` for gaps, a single value, too few rows...), and the
     metrics must apply to the resolved task (``ConfigError``).
 
@@ -321,7 +355,7 @@ def submit_training(
     payload = {"dataset_id": dataset_id, "config": config.to_dict(), "name": name}
     if extra_ids:
         payload["extra_dataset_ids"] = extra_ids
-    return store.enqueue(conn, "automl", project_id, user.id, payload)
+    return payload
 
 
 MAX_EXTRA_DATASETS = 10

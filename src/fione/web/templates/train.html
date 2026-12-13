@@ -99,6 +99,14 @@
           {{ error("task") }}
         </div>
         <div class="field">
+          <label class="field__label" for="f-also_targets">{{ t('train.f.also_targets') }} <span class="text-muted">({{ t('train.optional') }})</span></label>
+          <select class="input input-md input-limited" id="f-also_targets" name="also_targets" multiple size="4"{{ described("also_targets") }}>
+            {% for col in columns if not col.target %}<option value="{{ col.profile.name }}"{% if col.profile.name in values.also_targets %} selected{% endif %}>{{ col.profile.name }}</option>{% endfor %}
+          </select>
+          <p class="field__hint" id="also_targets-hint">{{ t('train.h.also_targets', n=max_targets - 1) }}</p>
+          {{ error("also_targets") }}
+        </div>
+        <div class="field">
           <p class="field__label" id="inputs-label">{{ t('analysis.inputs') }}</p>
           <p class="field__hint" id="inputs-hint">{{ t('train.h.inputs') }}</p>
           {{ error("inputs") }}
