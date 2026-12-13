@@ -18,8 +18,7 @@ from fione import history
 from fione.api.deps import Conn
 from fione.api.downloads import tmp_dir
 from fione.api.errors import ApiError, not_found
-from fione.api.routes_datasets import ingest_upload
-from fione.api.schemas import dataset_out
+from fione.api.routes_datasets import ingest_upload, uploaded_out
 from fione.auth import service as auth_service
 from fione.auth.roles import can_access_project
 from fione.projects import upload_tokens
@@ -81,4 +80,4 @@ async def put_upload(token: str, request: Request, conn: Conn) -> dict:
             raise ApiError(422, "invalid_csv", ingest_error_message(e)) from None
         raise
     await run_in_threadpool(upload_tokens.finish, conn, claimed.id)
-    return dataset_out(dataset, schema=True)
+    return await uploaded_out(request, dataset)

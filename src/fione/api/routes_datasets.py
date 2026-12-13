@@ -27,6 +27,7 @@ from fione.projects.ingest import (
     ingest_csv,
     read_dataset_runs,
     read_dataset_sample,
+    skipped_documents,
 )
 from fione.projects.service import Dataset, DatasetNotFound, DatasetType
 
@@ -85,7 +86,8 @@ def _form_text(form, field: str) -> str:
 
 @router.post("", status_code=201, openapi_extra=_UPLOAD_SCHEMA)
 async def upload_dataset(ctx: Writer, request: Request, conn: Conn) -> dict:
-    """Upload a CSV (multipart fields ``name``, ``type`` = train|test|predict, ``file``).
+    """Upload a CSV or another file ingest reads (multipart fields ``name``, ``type`` =
+    train|test|predict, ``file``).
 
     The form is parsed only after authorization (no body parameters are declared, so FastAPI
     does not read the body first); the file is streamed through ingest, which converts it to
@@ -109,7 +111,16 @@ async def upload_dataset(ctx: Writer, request: Request, conn: Conn) -> dict:
         )
     finally:
         await form.close()
-    return dataset_out(dataset, schema=True)
+    return await uploaded_out(request, dataset)
+
+
+async def uploaded_out(request: Request, dataset: Dataset) -> dict:
+    """The answer to an upload: the dataset and, for a ZIP of documents with files that were
+    not read, ``skipped`` (their number by reason)."""
+    out = dataset_out(dataset, schema=True)
+    if skipped := await run_in_threadpool(skipped_documents, request.app.state.storage, dataset):
+        out["skipped"] = skipped
+    return out
 
 
 async def ingest_upload(

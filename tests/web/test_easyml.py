@@ -10,6 +10,7 @@ import json
 import re
 import time
 import types
+import zipfile
 from contextlib import closing
 from html import escape
 from urllib.parse import parse_qs, urlsplit
@@ -31,6 +32,7 @@ from fione.jobs.store import JobStatus
 from fione.models import service as models
 from fione.models.rating import Baseline, star_rating
 from fione.predict import batch
+from fione.projects import documents
 from fione.projects import service as projects
 from fione.projects.ingest import ingest_csv
 from fione.projects.service import DatasetType
@@ -2086,3 +2088,104 @@ def test_the_average_error_is_the_regression_fallback():
     assert sentence_of("regression", {"mae": float("nan")}) is None
     assert sentence_of("regression", {"mae": 1.0, "rmse": 1.5})[0] == "summary.score.rmse"
     assert sentence_of("classification", {"mae": 1.0}) is None
+
+
+def documents_zip() -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        for i in range(12):
+            for folder, word in (("invoices", "amount"), ("minutes", "agenda")):
+                archive.writestr(f"{folder}/{i}.txt", f"the {word} of note number {i} to read")
+        archive.writestr("photo.png", b"x")
+        archive.writestr("note.png", b"x")
+    return out.getvalue()
+
+
+def test_a_zip_of_documents_says_what_was_not_read_and_leaves_the_path_out(owner):
+    client, pid, csrf = owner
+    r = upload(client, f"/projects/{pid}/upload", csrf, documents_zip(), filename="文書.zip")
+    analyze = location(r)
+    page = client.get(f"{analyze}?target=folder")
+    assert page.status_code == 200
+    assert "Files of the ZIP file that were not read: 2." in page.text
+    assert "Not a document format that is read: 2" in page.text
+    assert re.search(r'name="inputs" value="text"[^>]* checked', page.text)
+    assert not re.search(r'name="inputs" value="path"[^>]* checked', page.text)
+    assert "文書" in page.text and "文書.zip" not in page.text
+    dataset = client.get(analyze.removesuffix("/analyze"))
+    assert "Not a document format that is read: 2" in dataset.text
+    japanese = client.get(analyze, headers={"Accept-Language": "ja"})
+    assert "読み取れる文書の形式ではない: 2 件" in japanese.text
+
+
+def test_a_zip_without_documents_is_refused_in_plain_words(owner):
+    client, pid, csrf = owner
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        archive.writestr("data.csv", "a\n1\n")
+    r = upload(client, f"/projects/{pid}/upload", csrf, out.getvalue(), filename="data.zip")
+    assert r.status_code == 422, r.text
+    assert "could not read any document in this ZIP file" in r.text
+    assert "not read: 1 unsupported type" in r.text
+    assert dataset_count(client) == 0
+
+
+def test_the_documents_of_a_compressed_folder_are_sorted_into_its_folders(runner_owner):
+    client, pid, csrf = runner_owner
+    words = {"paid": "settled receipt thanks", "unpaid": "overdue reminder outstanding"}
+
+    def compressed(files: dict[str, str]) -> bytes:
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w") as archive:
+            for name, text in files.items():
+                archive.writestr(name, text)
+        return out.getvalue()
+
+    train = compressed(
+        {
+            f"bills/{folder}/{i}.txt": f"{text} of note number {i}"
+            for folder, text in words.items()
+            for i in range(12)
+        }
+    )
+    analysis_url = location(
+        upload(client, f"/projects/{pid}/upload", csrf, train, filename="bills.zip")
+    )
+    page = client.get(f"{analysis_url}?target=folder").text
+    assert re.search(r'name="inputs" value="text"[^>]* checked', page)
+    assert not re.search(r'name="inputs" value="path"[^>]* checked', page)
+
+    form = run_form(csrf, target="folder", inputs=["text"])
+    run_url = analysis_url.replace("/analyze", "/run")
+    job_url = location(client.post(run_url, data=form, follow_redirects=False))
+    model_id = follow_job(client, job_url).split("/")[-2]
+    new = compressed({f"new/{i}.txt": f"{words['unpaid']} of a new note {i}" for i in range(3)})
+    result_url = location(
+        upload(
+            client,
+            f"/projects/{pid}/models/{model_id}/predict",
+            csrf,
+            new,
+            filename="new.zip",
+        )
+    )
+    with closing(connect(client)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM datasets").fetchone()[0] == 2
+    assert client.get(result_url).status_code == 200
+
+
+def test_a_zip_of_documents_is_put_off_while_others_are_read(owner):
+    client, pid, csrf = owner
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        archive.writestr("a.txt", "a note")
+    for _ in range(documents.MAX_AT_ONCE):
+        assert documents._reading.acquire(blocking=False)
+    try:
+        r = upload(client, f"/projects/{pid}/upload", csrf, out.getvalue(), filename="a.zip")
+    finally:
+        for _ in range(documents.MAX_AT_ONCE):
+            documents._reading.release()
+    assert r.status_code == 422, r.text
+    assert "Wait a few minutes, then upload this one again." in r.text
+    assert dataset_count(client) == 0

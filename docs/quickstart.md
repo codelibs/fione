@@ -70,7 +70,22 @@ as its JSON text; a column of numbers and text is text. A single object whose ke
 numbers and whose values are all lists or objects (`{"7": [...], "12": [...]}`, rows keyed by an
 id) is refused: it would be one row of as many columns, so write it as JSON Lines or an array of
 objects instead. Any of these may be uploaded compressed with gzip (`.csv.gz`, `.jsonl.gz`); the
-upload limit then also applies to the unpacked file. To try with the classic iris flowers, export the copy that
+upload limit then also applies to the unpacked file.
+
+A ZIP of documents works too, and gives one row per document with three columns: `path` (where the
+file is in the archive), `folder` (its top folder, empty for a file at the root) and `text`. Plain
+text and Markdown (`.txt`, `.md`, `.markdown`, in the encodings of a CSV), PDF (the text layer
+only, no OCR) and Word (`.docx`, the body) are read. Other files, images and archives inside the
+ZIP among them, and files that cannot be read (damaged, encrypted, without text such as a scanned
+PDF, or too large) are left out: the upload says how many for each reason, and a ZIP with nothing
+to read is refused. To learn which folder a document belongs to, sort the documents into one folder
+per answer and compress them (or the folder that holds them: a folder that holds every file is not
+part of the paths), and choose `folder` as the column to predict. `path` starts with the answer,
+so it is left unchecked then; with the REST API or the SDK, put it in `ignored_columns`. A file at
+the root has no `folder`, and training needs one on every row: the training screen says how to set
+those rows aside and predict them.
+
+To try with the classic iris flowers, export the copy that
 ships with scikit-learn from the running container:
 
 ```sh

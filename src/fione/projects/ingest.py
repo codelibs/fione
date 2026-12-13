@@ -29,7 +29,7 @@ from fione.data.numbers import MAX_EXACT_FLOAT_INT as _MAX_EXACT_FLOAT_INT
 from fione.data.numbers import NULL_TEXTS as _NULL_TEXTS
 from fione.data.numbers import PLAIN_NUMBER as _PLAIN_NUMBER
 from fione.data.numbers import THOUSANDS_NUMBER, marked_numbers  # noqa: F401
-from fione.projects import service
+from fione.projects import documents, service
 from fione.projects.service import Dataset, DatasetType
 from fione.schema import clean_text
 from fione.storage import Storage
@@ -721,8 +721,8 @@ def _convert_json(path: Path, out: Path, form: str) -> tuple[int, pa.Schema]:
 
 
 def _binary_form(path: Path) -> str | None:
-    """``"parquet"`` or ``"excel"`` for a file of one of those, told by its content, else None (a
-    file read as text)."""
+    """``"parquet"``, ``"excel"`` or ``"documents"`` (a ZIP that is no Office file) for a file of
+    one of those, told by its content, else None (a file read as text)."""
     with path.open("rb") as f:
         head = f.read(len(_OLE_MAGIC))
         if head == _OLE_MAGIC:
@@ -736,13 +736,20 @@ def _binary_form(path: Path) -> str | None:
     if not head.startswith(_ZIP_MAGIC):
         return None
     try:
+        documents.check_directory(path)
         with zipfile.ZipFile(path) as archive:
             names = archive.namelist()
-    except zipfile.BadZipFile as e:
-        raise IngestError("could not read the Excel file: it is damaged or cut short") from e
-    if "xl/workbook.xml" not in names:
+    except documents.DocumentsError as e:
+        raise IngestError(str(e)) from None
+    except Exception as e:  # BadZipFile, or a name that is not the UTF-8 it says it is
+        if isinstance(e, OSError) and e.errno:
+            raise
+        raise IngestError("could not read the zip file: it is damaged or cut short") from e
+    if "xl/workbook.xml" in names:
+        return "excel"
+    if "[Content_Types].xml" in names:  # one Word or PowerPoint file, not an archive of them
         raise IngestError("the zip file is not an Excel workbook (.xlsx or .xlsm)")
-    return "excel"
+    return "documents"
 
 
 def _plain_type(dtype: pa.DataType) -> pa.DataType:
@@ -1122,6 +1129,29 @@ def _sheet_to_csv(path: Path, out: Path, max_bytes: int) -> bool:
         raise IngestError("could not read the Excel file: it is damaged or cut short") from e
 
 
+def _document_text(data: bytes) -> str | None:
+    """A text file of a ZIP of documents, in one of the encodings a CSV may have."""
+    try:
+        return _detect_encoding(data, True)[1]
+    except IngestError:
+        return None
+
+
+def _convert_documents(path: Path, out: Path, work: Path, max_bytes: int) -> tuple[int, pa.Schema]:
+    try:
+        return documents.convert(path, out, work, max_bytes, _document_text)
+    except documents.TooLarge:
+        raise ValueError("too large once unpacked") from None
+    except documents.DocumentsError as e:
+        raise IngestError(str(e)) from None
+
+
+def skipped_documents(storage: Storage, dataset: Dataset) -> dict[str, int]:
+    """The files of a ZIP of documents that are not in ``dataset``, counted by reason."""
+    with storage.open_read(dataset.key) as f:
+        return documents.skipped(f)
+
+
 def ingest_csv(
     storage: Storage,
     conn: sqlite3.Connection,
@@ -1134,15 +1164,15 @@ def ingest_csv(
     tmp_dir: Path | None = None,
     block_size: int = _BLOCK_SIZE,
 ) -> Dataset:
-    """Convert an uploaded CSV, JSON array of objects, JSON Lines, Parquet or Excel file, as it
-    is or compressed with gzip, to Parquet in storage and record it as a dataset (see
-    ``_binary_form`` and ``_json_form`` for how they are told apart).
+    """Convert an uploaded CSV, JSON array of objects, JSON Lines, Parquet or Excel file, or a
+    ZIP of documents, as it is or compressed with gzip, to Parquet in storage and record it as a
+    dataset (see ``_binary_form`` and ``_json_form`` for how they are told apart).
 
     The upload is streamed to a scratch file (under ``tmp_dir``, default the system temp
     dir), then converted block by block, so memory stays bounded by ``block_size``. Raises
     ``ValueError("too large")`` past ``max_bytes`` (``"too large once unpacked"`` for a gzip
-    file, a Parquet file or a workbook that only what it holds takes past it) and ``IngestError``
-    for an unreadable file.
+    file, a Parquet file, a workbook or a ZIP that only what it holds takes past it) and
+    ``IngestError`` for an unreadable file.
     Nothing is left in storage or the database unless the dataset is fully recorded.
     """
     service.require_project(conn, project_id)
@@ -1151,6 +1181,9 @@ def ingest_csv(
         _spool(stream, raw, max_bytes)
         _gunzip(raw, max_bytes)
         kind = _binary_form(raw)
+        if kind == "documents":
+            n_rows, schema = _convert_documents(raw, parquet, Path(work), max_bytes)
+            return _register(storage, conn, project_id, name, type, parquet, n_rows, schema)
         if kind == "parquet" or (kind is None and (form := _json_form(raw)) is not None):
             if kind == "parquet":
                 n_rows, schema = _convert_parquet(raw, parquet, max_bytes)

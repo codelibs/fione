@@ -182,7 +182,7 @@
 
 {% macro upload_field(t, limit, describedby="") %}
 <div class="dropzone" data-dropzone>
-  <input class="dropzone__input" type="file" id="upload-file" name="file" accept=".csv,text/csv,.json,.jsonl,.ndjson,application/json,.xlsx,.xlsm,.parquet,.gz,application/gzip" required aria-describedby="upload-help{% if describedby %} {{ describedby }}{% endif %}">
+  <input class="dropzone__input" type="file" id="upload-file" name="file" accept=".csv,text/csv,.json,.jsonl,.ndjson,application/json,.xlsx,.xlsm,.parquet,.zip,application/zip,.gz,application/gzip" required aria-describedby="upload-help{% if describedby %} {{ describedby }}{% endif %}">
   <label class="dropzone__label" for="upload-file">
     <span class="dropzone__icon" aria-hidden="true">{{ icon("upload") }}</span>
     <span class="dropzone__title">{{ t('upload.drop') }}</span>
@@ -197,6 +197,18 @@
   <li>{{ t('upload.rule_encoding') }}</li>
   <li>{{ t('upload.rule_header') }}</li>
 </ul>
+{% endmacro %}
+
+{% macro skipped_documents(t, skipped) %}
+{% if skipped %}
+<div class="alert alert-info" role="note">
+  {{ icon("info") }}
+  <div class="stack-tight">
+    <p>{{ t('upload.skipped', n=skipped.values()|sum) }}</p>
+    <ul class="error-list">{% for reason, n in skipped.items() %}<li>{{ t('upload.skipped.' ~ reason, n=n) }}</li>{% endfor %}</ul>
+  </div>
+</div>
+{% endif %}
 {% endmacro %}
 
 {% macro upload_problem(t, problem) %}

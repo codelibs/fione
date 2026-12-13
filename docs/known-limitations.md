@@ -99,6 +99,23 @@ What this release does not do, or does with a catch. Japanese summary at the end
   texts stored as `DELTA_BYTE_ARRAY` is refused unless it is small, as its size cannot be told
   before it is read. A file of many large `DELTA_BYTE_ARRAY` text columns is read a few rows at a
   time and can take about a minute for a million rows.
+- **A ZIP of documents** gives the text of each document and nothing else. PDF: the text layer
+  only (no OCR, so a scanned page gives nothing), in the order the file stores it, which in a layout
+  of several columns or a table may not be the reading order. Word: the body of a `.docx` only (no
+  headers, footers, footnotes or comments; `.doc` is not read). Images are not read. A file that is
+  not read is counted by reason but not named. Files the system or an editor adds (`__MACOSX`,
+  names starting with `.`, `~$` lock files, `Thumbs.db`, `desktop.ini`) are left out without being
+  counted. Limits: 10,000 files; 100 MiB a PDF or Word file (20 MiB for the XML of a Word body);
+  10 MiB of text a document; 2,000 pages and 60 seconds a PDF; 4 minutes for the whole ZIP; and
+  both the unpacked documents (by the size each declares) and their text within the upload limit.
+  Two ZIP files of documents are read at a time; a third is refused until one ends. Only stored and deflated entries are unpacked. A PDF that needs a password to open is not read;
+  one that only restricts printing or copying is. The rows of PDFs
+  come after those of the other documents. The upload request stays open while the documents are
+  read, so a reverse proxy may give up first (raise its read timeout).
+- **PDFs are parsed in a separate process**, with a time limit for each file and, on Linux only,
+  a limit of 2 GiB of address space (macOS does not enforce one, so there a crafted PDF can take
+  more memory). The ZIP itself, text files and Word files are read in the web process. Each of the
+  (at most two) ZIP files being read has a process of its own.
 - **A database import's account is the real boundary.** The query is one statement in a
   read-only transaction with a time limit, which does not stop functions with side effects or
   file access by a privileged account: give each connection a read-only account. A query's
@@ -305,8 +322,9 @@ What this release does not do, or does with a catch. Japanese summary at the end
   are slightly optimistic, like the cross-validation scores. Above 200,000 rows they come from
   a random sample. A model has none when it was trained before they existed or imported
   without them, or when they could not be computed or took more than 256 KiB.
-- **Only exact leaks are unchecked.** A column identical to the column to predict, or whose
-  value determines it, is left out of the EasyML defaults and of the assistant's training proposal
+- **Only exact leaks are unchecked.** A column identical to the column to predict, whose
+  value determines it, or whose values are paths under a folder named by it (the `path` of a ZIP
+  of documents when `folder` is predicted), is left out of the EasyML defaults and of the assistant's training proposal
   (row IDs stay unchecked as IDs). A column that only scores high stays checked, with a warning: one that predicts
   the answer on its own, one whose order or gaps follow the answer, one with a
   near-perfect correlation (|r| ≥ 0.99), and one that holds nothing (or one value) on most rows
@@ -504,7 +522,7 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - 診断（指標タブ）は学習時の out-of-fold 予測から作るため、CV のスコアと同じくやや楽観的です。20 万行を超えるとランダムサンプルから作ります。
 - モデルの診断には学習データの値が含まれます（クラスのラベルと、回帰では学習行から抜き出した最大 2,000 件の実際の値とその予測値）。プロジェクトを読めるすべての人に見え、モデルのエクスポートにも入り、学習データを削除しても残ります。保存した説明も、カテゴリやクラスのラベルをデータセット削除後も保持します（エクスポートはされません）。モデルファイルとサービング用ファイルには診断は入りません。
 - 診断を持つエクスポートは、診断の機能より前のインストールでは読み込めません（どちらもバージョン 20.0.0 で区別できません）。インポートは、有限でない数や float の範囲を超える整数（診断の中も含め、どこにあっても）、未知の項目や深すぎる入れ子を持つ診断を拒否するようになりました。
-- リークとして既定でチェックを外す（アシスタントの学習の提案でも除外する）のは完全なもの（予測する列と同じ列、値で答えが決まる列）だけです（行の ID の列はこれまでどおり ID としてチェックを外します）。スコアによる疑い（単独で答えをよく当てる列、並び順や欠損が答えに沿う列、相関 |r| ≥ 0.99 の列。相関の列は以前はチェックを外していました）は注意を出すだけで、チェックされたままです。
+- リークとして既定でチェックを外す（アシスタントの学習の提案でも除外する）のは完全なもの（予測する列と同じ列、値で答えが決まる列、予測する列の値と同じ名前のフォルダーを含むパスの列（文書の ZIP で `folder` を予測するときの `path`））だけです（行の ID の列はこれまでどおり ID としてチェックを外します）。スコアによる疑い（単独で答えをよく当てる列、並び順や欠損が答えに沿う列、相関 |r| ≥ 0.99 の列。相関の列は以前はチェックを外していました）は注意を出すだけで、チェックされたままです。
 - リークのスコアは注意であり、どちらの向きにも間違えます。強い正当な列が疑われることも、リークを見逃すこともあります。すでに 0.89〜0.95 の列がある場合は 0.99 以上だけが注意になり、値の 1% が違う答えのコピー（0.987）は報告されません。一方のクラスで常に 0 の列（もう一方の 80% だけ値がある金額など）は最大 0.90 で、報告されません。回帰のリークは約 5,000 行未満ではほとんど見逃します。101 クラス以上の目的変数にはスコアがなく、画面にもそう表示されません。200 行未満のデータセットは採点せず、3 秒で打ち切ると、採点しなかった列があることを表示します。
 - 予測する数値が、ある数値の列に、いくつかのカテゴリ列で決まる率を掛けたものに見える場合（通貨と期間で決まる率を掛けた金額など）は、提案と分析画面が注意を出します（0 より大きい数値の目的変数、カテゴリは 2〜300 種類で組み合わせごとに平均 20 行以上、カテゴリが比の変動の 90% 以上、目的変数の対数の変動の 99% 以上を説明し、カテゴリだけでは 90% 以下しか説明しない場合）。目的変数と相関の高い数値列から 15 列、最大 5 万行を 1 秒まで探し、時間で打ち切った結果は保存しません（非常に列の多い表は調べないことがあります）。差や和、ノイズが 20% 以上の率、3 列で決まる率は見つけません。列は自動では除外されず、分析画面でチェックを外すと注意が消えます。学習の実行中は調べません。
 - 予測する数値が、2 つの数値の列の積や比（の一定倍）に見える場合（面積あたりの価格に面積を掛けた価格など）は、提案と分析画面が注意を出します（値が 21 種類以上あり、中央値の 5% 以内の行が半分以下の目的変数で、3 つとも 0 より大きい行の 90% 以上が 5% 以内に収まり、その 3 つの値の組み合わせが 1,000 通り以上ある場合。単位は問いません）。目的変数と対数で相関の高い数値列から 15 列を組にし、最大 3 組を挙げます。最大 5 万行を 1 秒まで探します。どちらかの列だけで目的変数の一定倍に見える組（その行の半分以上）は挙げません。和や 3 列の積、ノイズが 5% 以上のものは見つけません。列は自動では除外されず、予測時にも分かる組（数量と単価から求めた金額など）も挙げます。分析画面では、組の両方の列がチェックされている間だけ注意を出します。学習の実行中は調べません。
@@ -516,6 +534,8 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - 操作履歴に残るのは、サインインしたユーザーの変更操作と、MCP クライアントのツール呼び出しです。画面・REST API・一度だけの URL での閲覧とダウンロード、失敗したサインインなど認証のない要求、Fione Serving の予測、ジョブを積んだ後の処理は残りません。データベースのファイルを扱える人は書き換えられます。
 - Fione Serving は `FIONE_SERVING_API_KEY` を設定しない限りキーを求めません（キーは共有の 1 つだけで、呼び出し元ごとのキーや期限はありません）。予測のリクエスト数・同時実行数の制限はありません。寄与度を求めるリクエストだけは同時に 2 件まで（それ以上は 503）ですが、計算中はモデルを占有するので、通常の予測はその間待たされます。最大のリクエストでは約 100 MiB のメモリを使います。画面に出る `-p 8081:8080` はすべてのネットワークインターフェースで公開するので、このマシンだけで使うなら `-p 127.0.0.1:8081:8080` にしてください。サーバーは平文の HTTP なので、他のマシンに提供するときは TLS のリバースプロキシを前に置いてください。
 - Excel のアップロードは先頭のシートだけを読み、数式は保存されている値として読みます（値を保存しないプログラムが書いたブックでは空のセルになります）。ブックの読み込みは Web プロセスで行い、同じ表の CSV よりずっと時間がかかります。Parquet の文字列の列は、すべての値が数でも文字列のままです（ファイルがそう宣言しているためです）。`DELTA_BYTE_ARRAY` で保存した文字列のリストの列は、読むまで大きさが分からないため、小さいもの以外は受け付けません。大きな `DELTA_BYTE_ARRAY` の文字列の列が多いファイルは数行ずつ読むため、100 万行で 1 分ほどかかることがあります。
+- 文書の ZIP から取り出すのは各文書のテキストだけです。PDF はテキスト層のみ（OCR はしないので、スキャンしたページからは何も取れません）で、順序はファイルに保存されたとおりです。Word は `.docx` の本文のみ（ヘッダー・フッター・脚注・コメントは読まず、`.doc` は読めません）。画像は読みません。読まなかったファイルは理由ごとの件数だけを示し、名前は示しません。OS やエディターが加えるファイル（`__MACOSX`、`.` で始まる名前、`~$` のロックファイル、`Thumbs.db`、`desktop.ini`）は数えずに除きます。上限は、1 万ファイル、PDF と Word は 1 ファイル 100 MiB（Word 本文の XML は 20 MiB）、1 文書のテキストは 10 MiB、PDF は 1 ファイル 2,000 ページ・60 秒、ZIP 全体で 4 分、展開した文書とそのテキストはそれぞれアップロードの上限までです。展開するのは無圧縮と Deflate の項目だけです。開くのにパスワードが必要な PDF は読みません（印刷やコピーだけを制限したものは読みます）。PDF の行は他の文書の行の後に並びます。読み取りの間はアップロードのリクエストが開いたままなので、リバースプロキシが先に打ち切ることがあります（読み取りのタイムアウトを延ばしてください）。
+- PDF は別のプロセスで解析し、1 ファイルごとの時間の上限と、Linux では 2 GiB のアドレス空間の上限を設けます（macOS は上限を適用しないため、細工した PDF がそれ以上のメモリを使うことがあります）。ZIP の展開、テキストと Word の読み取りは Web プロセスで行います。文書の ZIP は同時に 2 つまで読み込み、3 つ目はどれかが終わるまで受け付けません。
 - データベースからの取り込みでは、接続に使うデータベースのアカウントが本当の境界です。クエリは 1 文だけで、読み取り専用トランザクションと制限時間のもとで実行しますが、副作用のある関数や、権限の強いアカウントによるファイルの読み書きは防げません。接続には読み取り専用のアカウントを使ってください。クエリの文面と、それに対するデータベースのメッセージは、プロジェクトを読める全員に見えます。取り込みはクエリの実行中（最長 `timeout_secs`）短いジョブの枠を 1 つ使うので、長いクエリが重なると予測や説明が待たされます。行はまとめて読みますが、1 行は丸ごと受け取ってから拒否するため、非常に大きな値（PostgreSQL で約 1 GB、MySQL では `max_allowed_packet` まで）が 1 つあると、実行中の取り込みごとにその分のメモリを使います。
 - 学習・バッチ予測・Python モジュールはデータセット全体をメモリに読み込みます。16 コアの Mac で、150 MB の CSV（20 万行 × 42 列）で最大約 1.9 GB、750 MB の CSV（100 万行 × 42 列）で約 2.5 GB でした（うち約 1.5〜1.7 GB はデータの大きさによらない分）。メモリは 4 GB 以上を目安にしてください。Linear と DeepLearning は文字列列を最大 15 列に展開したコピー（分割ごとにさらにコピー）を使うため、そのコピーが 1 億セルを超えるときは、通知を出してこの 2 種類を実行から外します。
 - CV のスコアはやや楽観的です（早期終了とアンサンブルの重みが同じ fold の予測で決まるため）。正直な数値は、学習に使わないテストデータで確かめてください。

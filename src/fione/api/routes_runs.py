@@ -26,7 +26,12 @@ from fione.auth.roles import can_access_project
 from fione.jobs import store
 from fione.projects import run_tokens
 from fione.projects import service as projects
-from fione.projects.ingest import IngestError, export_csv, ingest_error_message
+from fione.projects.ingest import (
+    IngestError,
+    export_csv,
+    ingest_error_message,
+    skipped_documents,
+)
 from fione.projects.service import DatasetType
 from fione.switches import mcp_switches
 from fione.tools.builtin import EMPTY_TEST_MIN_ROWS, SHIFT_ADVICE, _empty_columns
@@ -149,7 +154,7 @@ async def send_files(token: str, request: Request, conn: Conn) -> str:
     run, user = await run_in_threadpool(_access, request, conn, token)
     if not await run_in_threadpool(run_tokens.claim_start, conn, run.id):
         raise ApiError(409, "already_sent", "the files of this run were already sent")
-    made = []
+    made, not_read = [], ""
     try:
         async with request.form(max_files=2, max_fields=2) as form:
             files = [form.get("train"), form.get("predict")]
@@ -165,6 +170,10 @@ async def send_files(token: str, request: Request, conn: Conn) -> str:
                 except IngestError as e:
                     message = f"the file '{name}': {ingest_error_message(e)}"
                     raise ApiError(422, "invalid_csv", message) from None
+        for name, dataset in zip(("train", "predict"), made, strict=True):
+            skipped = await run_in_threadpool(skipped_documents, request.app.state.storage, dataset)
+            if skipped:  # a ZIP of documents
+                not_read += f"; the file '{name}': documents not read: {sum(skipped.values())}"
         try:
             await run_in_threadpool(_start, _context(request, conn, run, user), run, *made)
         except ToolError as e:
@@ -174,7 +183,7 @@ async def send_files(token: str, request: Request, conn: Conn) -> str:
             projects.delete_dataset(conn, request.app.state.storage, dataset.id)
         run_tokens.release_start(conn, run.id)
         raise
-    return "received; training\n"
+    return f"received; training{not_read}\n"
 
 
 def _failed(request: Request, run, job, what: str) -> tuple[int, str]:

@@ -34,7 +34,7 @@ from fione.modules import service as modules
 from fione.modules.registry import redact
 from fione.projects import databases
 from fione.projects import service as projects
-from fione.projects.ingest import read_dataset_rows
+from fione.projects.ingest import read_dataset_rows, skipped_documents
 from fione.projects.service import Dataset, DatasetNotFound, DatasetType, ProjectNotFound
 from fione.tools import ToolContext, ToolError, call_tool
 from fione.tools.builtin import class_count
@@ -521,6 +521,7 @@ def dataset_detail(request: Request, conn: Conn, pid: str, did: str) -> Response
         ctx,
         "datasets",
         dataset=dataset,
+        skipped=skipped_documents(request.app.state.storage, dataset),
         tab=tab,
         profile=profile,
         columns=columns,

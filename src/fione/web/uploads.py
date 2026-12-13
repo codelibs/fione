@@ -42,6 +42,11 @@ INGEST_ERRORS = (
     ("could not read the Excel file", "upload.error.excel"),
     ("the zip file is not an Excel workbook", "upload.error.zip"),
     ("could not read the Parquet file", "upload.error.parquet"),
+    ("the zip file holds no document", "upload.error.documents"),
+    ("the zip file holds more than", "upload.error.documents_limit"),
+    ("reading the documents took", "upload.error.documents_limit"),
+    ("other ZIP files of documents", "upload.error.documents_busy"),
+    ("could not read the zip file", "upload.error.damaged"),
 )
 
 
@@ -101,11 +106,11 @@ async def upload_context(request: Request, conn, pid: str) -> Ctx:
 
 def dataset_name(filename: str) -> str:
     """The dataset name for an uploaded file: its base name without the suffix of its format
-    (``.csv``, ``.json``, ``.xlsx``...), and without a ``.gz`` after it."""
+    (``.csv``, ``.json``, ``.xlsx``, ``.zip``...), and without a ``.gz`` after it."""
     base = PureWindowsPath(PurePosixPath(filename).name).name.strip()
     if base.lower().endswith(".gz"):
         base = base[: -len(".gz")].strip()
-    for suffix in (".csv", ".json", ".jsonl", ".ndjson", ".parquet", ".xlsx", ".xlsm"):
+    for suffix in (".csv", ".json", ".jsonl", ".ndjson", ".parquet", ".xlsx", ".xlsm", ".zip"):
         if base.lower().endswith(suffix):
             base = base[: -len(suffix)].strip()
             break
@@ -117,7 +122,12 @@ def _ingest_problem(error: IngestError) -> UploadProblem:
     for start, key in INGEST_ERRORS:
         if text.startswith(start):
             # a position, no data
-            shown = key in ("upload.error.parse", "upload.error.json_parse", "upload.error.excel")
+            shown = key in (
+                "upload.error.parse",
+                "upload.error.json_parse",
+                "upload.error.excel",
+                "upload.error.documents",  # counts by reason
+            )
             return UploadProblem(422, key, text if shown else None)
     if "not valid UTF-8" in text:
         return UploadProblem(422, "upload.error.encoding")
