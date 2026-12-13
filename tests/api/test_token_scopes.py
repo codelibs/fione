@@ -247,6 +247,7 @@ MCP_WRITE = {
     "create_project",
     "upload_dataset",
     "create_upload_url",
+    "import_from_database",
     "start_batch_predict",
     "run_module",
     "cancel_job",

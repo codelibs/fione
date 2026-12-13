@@ -103,6 +103,7 @@ def register(module: Module) -> Module:
 def _load_builtins() -> None:
     from fione.modules import (  # noqa: F401  (they register on import)
         fairness,
+        forecast_ops,
         frame_ops,
         text_ops,
         unsupervised,

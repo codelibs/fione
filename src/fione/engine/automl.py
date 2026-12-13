@@ -144,6 +144,7 @@ from fione.engine.ensemble import caruana
 from fione.engine.events import Event, EventSink, jsonable
 from fione.engine.families import FAMILIES, MAX_ROUNDS, FamilySpec
 from fione.engine.features import DateDifferences, repeated_blocks, select_groups
+from fione.engine.intervals import half_width
 from fione.engine.model import (
     AddedColumn,
     Member,
@@ -2227,6 +2228,11 @@ class AutoML:
         )
         if task == "regression" and not survival and c.quantile is None and not rating_cuts:
             self._notice_baseline(X, given, rows, delivered, sort_metric)
+            if c.time_column is None:  # (later rows are not like the validated ones: no range)
+                floor = -np.inf if model.target_floor is None else model.target_floor
+                # (with row weights a row is in ``rows`` more than once: still one row)
+                groups = rows if row_groups is None else row_groups[rows]
+                model.half_width = half_width(given, np.maximum(delivered, floor), groups)
         named = self._notice_frequency_encoded_values(prep, X_own, model.feature_importance)
         self._notice_group_column_input(X_own, model.feature_importance, named)
         median_ran = any(member.spec.median for member in members)

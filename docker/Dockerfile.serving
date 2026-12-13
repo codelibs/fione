@@ -23,7 +23,8 @@ ENV UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1 UV_NO_CACH
 # The dependencies first, so that a source change does not reinstall them. No dev group
 # (pytest, Playwright), and the project itself is used from src/ through PYTHONPATH.
 # No Japanese tokenizer either: it is for the text modules, which serving does not run.
-# Nor pypdf and cryptography (with its cffi and pycparser), which only read uploaded documents.
+# Nor pypdf, which reads uploaded documents, or cryptography (with its cffi and pycparser), which
+# reads encrypted PDFs and signs in to databases.
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project \
     --no-install-package sudachipy --no-install-package sudachidict-core \
