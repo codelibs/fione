@@ -21,6 +21,7 @@ NO_WRITE = {Scope.READ, Scope.TRAIN}
 COMPUTE_ONLY = {  # they store nothing
     ("POST", "/api/v1/auth/logout"),
     ("POST", "/api/v1/models/{model_id}/contributions"),
+    ("POST", "/api/v1/models/{model_id}/input-search"),
     ("POST", "/api/v1/models/{model_id}/partial-dependence"),
 }
 NO_API_TOKEN = {  # a password, the setup token or a one-time URL is the credential
@@ -233,6 +234,7 @@ MCP_READ = {t["function"]["name"] for t in list_tools()} | {
     "wait_for_job",
     "list_jobs",
     "predict",
+    "search_inputs",
     "get_predictions",
 }
 MCP_WRITE = {
