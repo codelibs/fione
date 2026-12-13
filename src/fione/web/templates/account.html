@@ -72,12 +72,28 @@
       <input type="hidden" name="csrf_token" value="{{ csrf }}">
       <div class="field">
         <label class="field__label" for="token-name">{{ t('account.token_name') }}</label>
-        <div class="cluster">
-          <input class="input input-md" type="text" id="token-name" name="name" value="{{ token_name }}" required maxlength="{{ max_token_name }}" autocomplete="off" aria-describedby="token-name-hint{% if errors.token %} token-name-error{% endif %}"{% if errors.token %} aria-invalid="true" autofocus{% endif %}>
-          <button type="submit" class="btn btn-secondary"><span class="spinner" aria-hidden="true"></span>{{ icon("plus", "icon icon-sm") }}{{ t('account.token_create') }}</button>
-        </div>
+        <input class="input input-md" type="text" id="token-name" name="name" value="{{ token_name }}" required maxlength="{{ max_token_name }}" autocomplete="off" aria-describedby="token-name-hint{% if errors.token %} token-name-error{% endif %}"{% if errors.token %} aria-invalid="true" autofocus{% endif %}>
         <p class="field__hint" id="token-name-hint">{{ t('account.token_name_hint') }}</p>
         {{ field_error(t, "token-name-error", errors.token, n=max_token_name) }}
+      </div>
+      <fieldset class="fieldset">
+        <legend class="field__label">{{ t('account.token_access') }}</legend>
+        {% for scope in all_scopes %}
+        <label class="check-field" for="scope-{{ scope }}">
+          <input class="checkbox" type="checkbox" id="scope-{{ scope }}" name="{{ scope }}" value="on"{% if scope in token_form.scopes %} checked{% endif %}{% if scope == 'read' %} disabled{% endif %}>
+          <span>{{ t('account.scope.' ~ scope) }}</span>
+        </label>
+        {% endfor %}
+        <p class="field__hint">{{ t('account.token_access_hint') }}</p>
+      </fieldset>
+      <div class="field">
+        <label class="field__label" for="token-expires">{{ t('account.token_expires') }}</label>
+        <input class="input input-md" type="date" id="token-expires" name="expires_on" value="{{ token_form.expires_on }}" min="{{ today }}" aria-describedby="token-expires-hint{% if errors.expires_on %} token-expires-error{% endif %}"{% if errors.expires_on %} aria-invalid="true" autofocus{% endif %}>
+        <p class="field__hint" id="token-expires-hint">{{ t('account.token_expires_hint') }}</p>
+        {{ field_error(t, "token-expires-error", errors.expires_on) }}
+      </div>
+      <div class="form-actions form-actions-start">
+        <button type="submit" class="btn btn-secondary"><span class="spinner" aria-hidden="true"></span>{{ icon("plus", "icon icon-sm") }}{{ t('account.token_create') }}</button>
       </div>
     </form>
     {% if tokens %}
@@ -86,7 +102,10 @@
         <thead>
           <tr>
             <th scope="col">{{ t('account.col.name') }}</th>
+            <th scope="col">{{ t('account.col.access') }}</th>
             <th scope="col">{{ t('account.col.created') }}</th>
+            <th scope="col">{{ t('account.col.expires') }}</th>
+            <th scope="col">{{ t('account.col.last_used') }}</th>
             <th scope="col">{{ t('account.col.state') }}</th>
             <th scope="col"><span class="visually-hidden">{{ t('datasets.col.actions') }}</span></th>
           </tr>
@@ -95,8 +114,11 @@
           {% for token in tokens %}
           <tr>
             <th scope="row" class="cell-value">{{ token.name }}</th>
+            <td>{% for scope in all_scopes if scope in token.scopes %}<span class="badge badge-neutral">{{ t('account.scope.' ~ scope) }}</span> {% endfor %}</td>
             <td><time datetime="{{ token.created_at|iso }}">{{ t('time.utc', time=token.created_at|utc) }}</time></td>
-            <td>{% if token.revoked %}<span class="badge badge-neutral">{{ t('account.token_revoked') }}</span>{% else %}<span class="badge badge-success">{{ t('account.token_active') }}</span>{% endif %}</td>
+            <td>{% if token.expires_at %}<time datetime="{{ token.expires_at|iso }}">{{ t('time.utc', time=token.expires_at|utc) }}</time>{% else %}{{ t('account.token_no_expiry') }}{% endif %}</td>
+            <td>{% if token.last_used_at %}<time datetime="{{ token.last_used_at|iso }}">{{ t('time.utc', time=token.last_used_at|utc) }}</time>{% else %}{{ t('account.token_unused') }}{% endif %}</td>
+            <td>{% if token.revoked %}<span class="badge badge-neutral">{{ t('account.token_revoked') }}</span>{% elif token.expired %}<span class="badge badge-neutral">{{ t('account.token_expired') }}</span>{% else %}<span class="badge badge-success">{{ t('account.token_active') }}</span>{% endif %}</td>
             <td>
               {% if not token.revoked %}
               <details class="confirm confirm-inline" data-confirm-panel>
@@ -122,7 +144,6 @@
     {% else %}
     <p class="empty-line text-muted">{{ t('account.tokens_empty') }}</p>
     {% endif %}
-    <p class="text-muted text-sm">{{ t('account.tokens_unrecorded') }}</p>
     <div class="copy-box">
       <p class="field__label" id="curl-label">{{ t('account.curl') }}</p>
       <pre class="code-block" aria-labelledby="curl-label">curl -H "Authorization: Bearer YOUR_TOKEN" {{ api_base }}/api/v1/auth/me</pre>

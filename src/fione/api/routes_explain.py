@@ -22,7 +22,7 @@ import pandas as pd
 import pyarrow as pa
 from fastapi import APIRouter, Request
 
-from fione.api.deps import Conn, CurrentUser
+from fione.api.deps import Conn, CurrentUser, token_scopes
 from fione.api.errors import ApiError, not_found
 from fione.api.routes_models import _model
 from fione.api.schemas import (
@@ -35,6 +35,7 @@ from fione.api.schemas import (
     explanation_out,
     partial_dependence_out,
 )
+from fione.auth.roles import Scope
 from fione.engine import explain
 from fione.engine.artifact import UntrustedArtifactError
 from fione.engine.model import TrainedModel
@@ -146,6 +147,7 @@ def _check_request(model: TrainedModel, rows: int, class_index: int | None) -> N
 
 
 @router.post("/models/{model_id}/contributions")
+@token_scopes(Scope.READ)  # computes and stores nothing
 def contributions(
     model_id: IdPath, body: ContributionsIn, user: CurrentUser, conn: Conn, request: Request
 ) -> dict:
@@ -185,6 +187,7 @@ def contributions(
 
 
 @router.post("/models/{model_id}/partial-dependence")
+@token_scopes(Scope.READ)  # computes and stores nothing
 def partial_dependence(
     model_id: IdPath, body: PartialDependenceIn, user: CurrentUser, conn: Conn, request: Request
 ) -> dict:

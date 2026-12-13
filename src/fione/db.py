@@ -250,6 +250,11 @@ MIGRATIONS: list[str] = [
         expires_at REAL NOT NULL
     );
     """,
+    """
+    ALTER TABLE api_tokens ADD COLUMN scopes TEXT NOT NULL DEFAULT 'read write train';
+    ALTER TABLE api_tokens ADD COLUMN expires_at TEXT;
+    ALTER TABLE api_tokens ADD COLUMN last_used_at TEXT;
+    """,
 ]
 
 

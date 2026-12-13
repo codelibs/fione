@@ -11,6 +11,7 @@ import math
 import threading
 import time
 from collections import OrderedDict
+from datetime import UTC, date, datetime
 
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
@@ -21,7 +22,7 @@ from fione.api.routes_auth import change_own_password, start_session
 from fione.api.schemas import MAX_PASSWORD_LENGTH
 from fione.auth import service as auth_service
 from fione.auth.passwords import MIN_PASSWORD_LENGTH
-from fione.auth.roles import Role
+from fione.auth.roles import Role, Scope
 from fione.web.access import SmallForm, field, form_auth, parse_id, signed_in
 from fione.web.views import UiError, render
 
@@ -89,6 +90,7 @@ def _view(
     errors: dict | None = None,
     created: dict | None = None,
     token_name: str = "",
+    token_form: dict | None = None,
     retry: str | None = None,
 ) -> Response:
     total = auth_service.count_tokens(conn, auth.user.id)
@@ -112,6 +114,10 @@ def _view(
         created=created,
         errors=errors or {},
         token_name=token_name,
+        # what the form last asked for, else every scope and no expiry
+        token_form=token_form or {"scopes": [s.value for s in Scope], "expires_on": ""},
+        all_scopes=[s.value for s in Scope],
+        today=datetime.now(UTC).date().isoformat(),
         done=done if done in DONE and status == 200 else None,
         min_password=MIN_PASSWORD_LENGTH,
         max_password=MAX_PASSWORD_LENGTH,
@@ -165,14 +171,43 @@ def change_password(request: Request, conn: Conn, form: SmallForm) -> Response:
     return response
 
 
+def _expiry(value: str) -> datetime | None:
+    """The end of the day ``value`` (UTC), None when empty; ``ValueError`` for a past day."""
+    if not value:
+        return None
+    end = datetime.combine(date.fromisoformat(value), datetime.max.time(), tzinfo=UTC)
+    if end < datetime.now(UTC):
+        raise ValueError("the day has passed")
+    return end
+
+
 @router.post("/account/tokens")
 def create_token(request: Request, conn: Conn, form: SmallForm) -> Response:
     auth = form_auth(request, conn, form)
     name = field(form, "name").strip()
+    scopes = [s for s in Scope if s == Scope.READ or field(form, s.value)]
+    expires_on = field(form, "expires_on").strip()
+    errors = {}
     if not 1 <= len(name) <= MAX_TOKEN_NAME:
-        errors = {"token": "account.error.token_name"}
-        return _view(request, conn, auth, status=422, errors=errors, token_name=name[:200])
-    record, secret = auth_service.create_token(conn, auth.user.id, name)
+        errors["token"] = "account.error.token_name"
+    try:
+        expires_at = _expiry(expires_on)
+    except ValueError:
+        errors["expires_on"] = "account.error.token_expiry"
+    if errors:
+        asked = {"scopes": [s.value for s in scopes], "expires_on": expires_on[:10]}
+        return _view(
+            request,
+            conn,
+            auth,
+            status=422,
+            errors=errors,
+            token_name=name[:200],
+            token_form=asked,
+        )
+    record, secret = auth_service.create_token(
+        conn, auth.user.id, name, scopes=scopes, expires_at=expires_at
+    )
     _handoff(request).put(_key(auth), {"id": record.id, "name": record.name, "secret": secret})
     return RedirectResponse("/account", 303)
 

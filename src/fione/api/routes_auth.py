@@ -8,7 +8,7 @@ import logging
 
 from fastapi import APIRouter, Depends, Request, Response
 
-from fione.api.deps import AuthDep, Conn, browser_safe_json, client_ip
+from fione.api.deps import AuthDep, Conn, browser_safe_json, client_ip, token_scopes
 from fione.api.errors import ApiError, service_errors
 from fione.api.schemas import FirstAdminIn, LoginIn, PasswordChangeIn, user_out
 from fione.api.security import (
@@ -20,7 +20,7 @@ from fione.api.security import (
     tokens_equal,
 )
 from fione.auth import service as auth_service
-from fione.auth.roles import User
+from fione.auth.roles import Scope, User
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 setup_log = logging.getLogger("fione.setup")
@@ -70,6 +70,7 @@ def login(body: LoginIn, request: Request, response: Response, conn: Conn) -> di
 
 
 @router.post("/logout", status_code=204)
+@token_scopes(Scope.READ)  # only drops the caller's cookie
 def logout(auth: AuthDep, response: Response) -> None:
     response.delete_cookie(SESSION_COOKIE, path="/")
 
