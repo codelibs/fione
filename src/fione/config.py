@@ -51,7 +51,8 @@ LLM_RESERVED_KEYS = ("model", "messages", "tools", "stream", "stream_options", "
 
 
 class DatabaseConnection(BaseModel):
-    """A database datasets can be imported from, defined by the server's operator."""
+    """A database datasets can be imported from: configured by the server's operator, or added
+    by an administrator."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -69,7 +70,8 @@ class DatabaseConnection(BaseModel):
     timeout_secs: int = Field(300, ge=1, le=3600)  # of one query
 
 
-_ConnectionName = Annotated[str, StringConstraints(min_length=1, max_length=64)]
+MAX_CONNECTION_NAME = 64
+_ConnectionName = Annotated[str, StringConstraints(min_length=1, max_length=MAX_CONNECTION_NAME)]
 
 
 class Settings(BaseSettings):

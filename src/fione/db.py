@@ -250,6 +250,14 @@ MIGRATIONS: list[str] = [
         expires_at REAL NOT NULL
     );
     """,
+    """
+    CREATE TABLE database_connections (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE,
+        settings_json TEXT NOT NULL,
+        password BLOB NOT NULL
+    );
+    """,
 ]
 
 
