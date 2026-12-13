@@ -123,7 +123,8 @@ FLAGS = (
     "keep_cv_models",
     "keep_cv_fold_assignment",
 )
-MULTI_FIELDS = ("inputs", "exclude_algorithms", "monotone_up", "monotone_down")
+MULTI_FIELDS = ("inputs", "exclude_algorithms", "monotone_up", "monotone_down", "also_targets")
+MAX_TARGETS = 10  # columns one submission of the form may train, a job for each
 _WHOLE = re.compile(r"[0-9]{1,18}")
 _DECIMAL = re.compile(r"[0-9]{1,12}(\.[0-9]{1,12})?")
 
@@ -675,6 +676,7 @@ def _train_view(
         decisions=DECISIONS,
         transforms=TRANSFORMS,
         algorithms=ALGORITHMS,
+        max_targets=MAX_TARGETS,
         metric_options=_metric_options(),
         errors=errors or {},
         detail=detail,
@@ -722,6 +724,13 @@ def _parse_train(form: FormData, names: list[str], inferred_task: str):
     elif not inputs:
         errors["inputs"] = "analysis.error.inputs_empty"
     config["ignored_columns"] = [n for n in names if n != target and n not in inputs]
+    also = set(form.getlist("also_targets"))
+    if not also <= set(names) - {target}:
+        errors["also_targets"] = "train.error.also_targets"
+    elif len(also) >= MAX_TARGETS:
+        errors["also_targets"] = "train.error.too_many_targets"
+    elif also and inputs and inputs <= also:
+        errors["inputs"] = "analysis.error.inputs_empty"
     if values["task"] not in TASKS:
         errors["task"] = "analysis.error.task"
     config["task"] = values["task"]
@@ -805,7 +814,27 @@ def _parse_train(form: FormData, names: list[str], inferred_task: str):
         config[name] = values[name]
     for flag in FLAGS:
         config[flag] = values[flag]
+    if also:  # settings that hold for one column to predict only
+        if config["base_column"]:
+            errors["base_column"] = "train.error.one_target"
+        if signs:
+            errors["monotone"] = "train.error.one_target"
+        if config["target_transform"] == "log1p":  # (a value of -1 or less fails in the job)
+            errors["target_transform"] = "train.error.log1p_targets"
     return config, inputs, values, errors
+
+
+def _target_configs(config: TrainConfig, names: list[str], targets: list[str]) -> list[TrainConfig]:
+    """``config`` once for each of ``targets``, every chosen target left out of the inputs."""
+    if len(targets) == 1:
+        return [config]
+    used = set(names) - set(config.ignored_columns) - set(targets)
+    return [
+        dataclasses.replace(
+            config, target=t, ignored_columns=[n for n in names if n != t and n not in used]
+        )
+        for t in targets
+    ]
 
 
 @router.post("/projects/{pid}/datasets/{did}/train")
@@ -844,15 +873,28 @@ def train(request: Request, conn: Conn, pid: str, did: str, form: Posted) -> Res
         config = TrainConfig.from_dict(config)  # the engine's own validation
     except ConfigError as e:
         return again({"form": "train.error.config"}, redact(str(e)))
-    try:
-        job = models.submit_training(
-            conn, request.app.state.storage, ctx.auth.user, pid, dataset.id, config
-        )
-    except TargetError:
-        return again({"target": "analysis.error.target_data"})
-    except (ValueError, PermissionError) as e:  # ConfigError is a ValueError
-        return again({"form": "train.error.config"}, redact(str(e)))
-    return RedirectResponse(f"/projects/{pid}/jobs/{job.id}", 303)
+    targets = [target, *(n for n in names if n in values["also_targets"])]
+    several = len(targets) > 1
+    payloads = []  # every job is checked before any is queued
+    for one in _target_configs(config, names, targets):
+        which = f"{one.target}: " if several else ""
+        try:
+            payloads.append(
+                models.prepare_training(
+                    conn, request.app.state.storage, ctx.auth.user, pid, dataset.id, one
+                )
+            )
+        except TargetError as e:
+            if not several:
+                return again({"target": "analysis.error.target_data"})
+            why = i18n.t(f"analysis.target_error.{e.code}", language(request), **e.details)
+            return again({"also_targets": "train.error.target_refused"}, which + why)
+        except (ValueError, PermissionError) as e:  # ConfigError is a ValueError
+            return again({"form": "train.error.config"}, which + redact(str(e)))
+    jobs = models.queue_trainings(conn, ctx.auth.user, pid, payloads)
+    if several:
+        return RedirectResponse(f"/projects/{pid}/jobs?kind=automl", 303)
+    return RedirectResponse(f"/projects/{pid}/jobs/{jobs[0].id}", 303)
 
 
 # --- jobs ---------------------------------------------------------------------------------
@@ -875,6 +917,7 @@ def _job_row(ctx: Ctx, job: Job, now: float) -> dict:
     info = job_out(job, admin=ctx.admin)  # the message as the API shows it to this user
     return {
         "job": job,
+        "target": job.payload.get("config", {}).get("target") if job.kind == "automl" else None,
         "link": link if job.kind in JOB_KINDS else None,
         "duration": _clock(duration),
         "started": started,

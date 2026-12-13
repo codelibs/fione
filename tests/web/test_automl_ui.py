@@ -943,3 +943,82 @@ def test_the_form_takes_algorithms_weights_and_constraints(world):
     none_left = {**chosen, "exclude_algorithms": list(ALGORITHMS)}
     r = world.client.post(url, data=none_left)
     assert r.status_code == 422 and i18n.t("train.error.exclude_algorithms", "en") in r.text
+
+
+# --- several columns to predict ---------------------------------------------------------------
+
+
+def several_form(csrf: str, **changes) -> dict:
+    base = {
+        "task": "auto",
+        "inputs": ["sepal length (cm)", "sepal width (cm)", "petal width (cm)"],
+        "also_targets": ["petal width (cm)"],
+        "time_column": "",
+        "time_window": "",
+        "stopping_metric": "auto",
+        "sort_metric": "auto",
+    }
+    return form_for(csrf, **{**base, **changes})
+
+
+def test_each_column_to_predict_gets_a_job_without_the_others_as_inputs(world):
+    csrf = world.login("ed")
+    url = world.path("/projects/{p}/datasets/{train}/train")
+    page = world.client.get(url).text
+    assert 'name="also_targets" multiple' in page
+    assert '<option value="species">' not in page.split('name="also_targets"')[1].split("</sel")[0]
+    before = count(world.client, "jobs")
+    r = world.client.post(url, data=several_form(csrf), follow_redirects=False)
+    assert location(r) == world.path("/projects/{p}/jobs?kind=automl")
+    assert count(world.client, "jobs") == before + 2
+    with closing(connect(world.client)) as conn:
+        jobs = store.page_jobs(conn, world.p, kind="automl", limit=2)
+    first, second = sorted(
+        (j.payload["config"] for j in jobs), key=lambda c: c["target"], reverse=True
+    )
+    assert first["target"] == "species" and second["target"] == "petal width (cm)"
+    assert set(first["ignored_columns"]) == {"petal length (cm)", "petal width (cm)"}
+    assert set(second["ignored_columns"]) == {"petal length (cm)", "species"}
+    rest = {k for k in first if k not in ("target", "ignored_columns")}
+    assert all(first[k] == second[k] for k in rest)
+    listed = world.client.get(location(r)).text
+    assert "Predicts species" in listed and "Predicts petal width (cm)" in listed
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        # accuracy fits the species, not the number
+        ({"sort_metric": "accuracy"}, "petal width (cm): sort_metric"),
+        ({"task": "regression"}, "species: Regression predicts numbers"),
+        ({"weight_column": "petal width (cm)"}, "petal width (cm): weight_column cannot"),
+        ({"cv_group_column": "petal width (cm)"}, "cannot also be the group column"),
+        ({"time_column": "petal width (cm)"}, "the time column cannot be the target"),
+        ({"base_column": "sepal length (cm)"}, "train.error.one_target"),
+        ({"monotone_up": ["sepal length (cm)"]}, "train.error.one_target"),
+        ({"target_transform": "log1p"}, "train.error.log1p_targets"),
+        ({"also_targets": ["no such column"]}, "train.error.also_targets"),
+        ({"also_targets": ["species"]}, "train.error.also_targets"),
+        ({"inputs": ["petal width (cm)"]}, "analysis.error.inputs_empty"),
+    ],
+)
+def test_a_fault_for_one_column_to_predict_queues_no_job(world, changes, message):
+    csrf = world.login("ed")
+    before = count(world.client, "jobs")
+    url = world.path("/projects/{p}/datasets/{train}/train")
+    r = world.client.post(url, data=several_form(csrf, **changes))
+    if message.startswith(("train.error.", "analysis.error.")):
+        message = i18n.t(message, "en")
+    assert r.status_code == 422 and escape(message) in r.text, r.text
+    assert count(world.client, "jobs") == before
+
+
+def test_the_number_of_columns_to_predict_is_limited(world):
+    frame = pd.DataFrame({f"c{i}": np.arange(40) % (i + 2) for i in range(12)})
+    did = add_dataset(world, frame, name="wide")
+    csrf = world.login("ed")
+    url = world.path("/projects/{p}/datasets/") + f"{did}/train"
+    also = [f"c{i}" for i in range(1, automl.MAX_TARGETS + 1)]
+    data = several_form(csrf, target="c0", inputs=["c11"], also_targets=also)
+    r = world.client.post(url, data=data)
+    assert r.status_code == 422 and i18n.t("train.error.too_many_targets", "en") in r.text
