@@ -104,6 +104,7 @@ SINGLE_FIELDS = (
     "cv_group_column",
     "weight_column",
     "feature_engineering",
+    "additive",
     "stopping_rounds",
     "stopping_metric",
     "stopping_tolerance",
@@ -115,6 +116,7 @@ SINGLE_FIELDS = (
 FLAGS = (
     "balance_classes",
     "feature_engineering",
+    "additive",
     "keep_cv_predictions",
     "keep_cv_models",
     "keep_cv_fold_assignment",
