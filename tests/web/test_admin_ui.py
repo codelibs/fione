@@ -62,7 +62,7 @@ def test_the_users_page_lists_everyone_but_offers_no_change_of_oneself(client):
     me = user_id(client, "admin")
     assert f"/admin/users/{me}/" not in page and 'href="/account"' in page
     assert f"/admin/users/{user_id(client, 'ed')}/delete" in page
-    assert "does not record sign-ins" in page
+    assert "sign-ins are in the operation history" in page
 
 
 def test_creating_a_user(client):

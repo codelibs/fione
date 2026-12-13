@@ -109,6 +109,8 @@ class Settings(BaseSettings):
     # Fione's origin as browsers reach it (behind a TLS proxy Fione cannot know its scheme):
     # the MCP endpoint accepts browser requests from it.
     public_url: str | None = None
+    # The operation history (who changed what, MCP tool calls) is kept this long.
+    history_retention_days: int = Field(365, ge=1)
     # The databases datasets can be imported from, a JSON object of connections by name.
     database_connections: Annotated[dict[_ConnectionName, DatabaseConnection], NoDecode] = Field(
         default_factory=dict

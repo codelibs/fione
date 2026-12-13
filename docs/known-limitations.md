@@ -35,6 +35,11 @@ What this release does not do, or does with a catch. Japanese summary at the end
   allows, in every project they can reach, and a token cannot be limited to one project. The
   time a token was last used is kept to within a minute.
   Revoke tokens you no longer need on the Account page.
+- **The operation history does not cover everything.** It lists the changes of signed-in
+  users and the tool calls of MCP clients. Reads and downloads through the web UI, the REST API
+  or a one-time URL are not listed, nor are refused sign-ins and other requests without a
+  valid sign-in or token, predictions of Fione Serving, or what a job does after it is queued.
+  Administrators can read it, not edit it; anyone with access to the database file can.
 - **Fione Serving asks for no key unless you set `FIONE_SERVING_API_KEY`** (one shared key, no
   per-caller keys or expiry). It has no rate or concurrency limit for predictions
   (only the request size limits). Requests for contributions are capped (2 at once by default,
@@ -68,6 +73,16 @@ What this release does not do, or does with a catch. Japanese summary at the end
   still read them by id.
 - **Deleting a project or a dataset removes its record first and its files second.** If the
   storage fails in between, files can be left behind in the bucket.
+- **A model's export carries neither its description nor the names (such as `production`)
+  that point at it**; set them again after an import.
+- **The MLflow export of a model** (`GET /api/v1/models/{id}/export/mlflow`, **Export (MLflow)**
+  on the model page) holds the code, the model files and the Python and library versions of the
+  server, for the `python_function` flavour: install its `requirements.txt` with that Python
+  version (LightGBM also needs the system's OpenMP library). It takes a table with the model's
+  input columns and returns `predict` and, for classification, `p_<class>`; it has no signature.
+  The server verifies the model's signature and hash before writing it. Loading it runs code from the directory and only checks the model file against its hash, not
+  who made it, so load only exports you made or trust. It cannot be imported back into Fione.
+  A model trained with a text embedding backend is not exported this way.
 - **Only the latest export of all models is kept** per project; a new export replaces it.
   Anyone who can read the project can start an export.
 - **Excel uploads read the first sheet only**, and a formula as the value saved with it (a
@@ -151,6 +166,12 @@ What this release does not do, or does with a catch. Japanese summary at the end
 
 ## Explanations and leak warnings
 
+- **Contributions of a calibrated model** are those of the probabilities before the
+  temperature, with what the temperature changes shared among the columns in proportion to the
+  size of their contributions. They still add up to the prediction.
+- **A calibrated model needs this version.** An older installation refuses to import it (it does
+  not know the setting), and an older serving image loads it without a warning and gives the
+  probabilities without the temperature.
 - **Contributions are approximations.** Each row's contributions (on the result page, through
   the API, in batch predictions and from Fione Serving) add up to the prediction (before it is
   rounded, for a model that predicts whole numbers), to rounding,
@@ -425,6 +446,8 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - エンジンは実際には最大実行時間の約 3 分の 2 を使います。文章の列があるデータでは、後発候補（TextLinearWide、TextLinearChar、TextLinearPlain）を、他のファミリーの後に、探索時間の 15%（TextLinear 以外のファミリーから取り分けます）と他のファミリーが使い残した分でだけ試します（最終リフィット用の時間には入り込みませんが、探索時間の終わりに実行中の分割の学習は中断されません）。TextLinearChar は文章が約 500 万文字を超えるときと、空白のない文章の列があるときは試さず、TextLinearPlain は派生特徴量が採用されなかったときは試さず、モデルがサイズ上限を超える候補も試しません。目的変数が 0 以上で 0 が多い回帰では、ブースティング系の Tweedie 版（LightGBM_Tweedie、XGBoost_Tweedie、CatBoost_Tweedie）も後発候補として同じ時間を使うため、短い実行では一部の後発候補が試されないことがあります。MAE、MEDAE、SMAPE で順位を付ける回帰では、ブースティング系の中央値版（LightGBM_L1、XGBoost_L1、CatBoost_L1）も後発候補として同じ時間を使うため、短い実行では LinearWide が試されないことがあります。LinearBoost（線形モデルの予測から小さな木をブーストする候補）はどの表でも後発候補なので、文章がない表でも探索時間の 15% がその分取り分けられます。文章用の候補と LinearWide の後、中央値版の前に実行され、それらが残した時間を使います。LinearOpen（数値を切り詰めない LinearBoost。他の線形モデルは各数値を 5 標準偏差で切り詰めるため、外れ値を持つ数値に目的変数が追従する場合は直線が頭打ちになります）は、その範囲を超える数値がある表の回帰の後発候補で、LinearBoost の直後に実行されます。LinearValues（線形モデルが、カテゴリの列と値が繰り返される数値の値ごとの 0/1 列も持つ LinearBoost）は、値が 3〜20,000 種類で 1 つの値あたり平均 20 行以上ある数値を持つ表の後発候補です（もともと値ごとに読まれる 30 種類以下の整数の列やコードとして読む列、数値で書かれた日付、時間の列とそれに連動する列は数えません）。この 2 つの後に実行されます。取り分は LinearBoost と同じくらいなので、当てはまる表では LinearBoost の時間がかなり減ります。LinearSpline（値の種類が多い数値ごとに折れ線の曲線を持つ線形モデル）は、そうした数値がある表の後発候補で、これらの後に実行され、残った時間を使います（MAE、MEDAE、SMAPE で順位を付ける回帰では中央値版が後に続くため、取り分はごくわずかです）。その後に追加候補の LightGBM_Extra（木の分割点をランダムに選ぶ LightGBM）が、探索時間が残っているときだけ、その残りの時間で実行されます（取り分は設けないので、探索時間を使い切った実行では試されません）。学習やエンジンのメッセージは日本語画面でも英語です。
 - 追加の学習データは、すべての fold の学習に使うため時間がかかります。大きいと試行の数が減り、後発候補（文字 n-gram など）は最初の試行に届かないことがあります。提案の実行時間は追加データの行を数えません。主データの行とほぼ同じ内容の行は、完全に一致するものしか見つけられません。モデルの記録には、使った追加データセットが残りません（ジョブの入力には残ります）。
 - TextEmbedding は、学習と予測をする場所にテキストのベクトルが必要です。`torch_lm` バックエンドは torch、transformers、モデルがある場所（Fione のコンテナの中ではありません）で動き、それ以外ではキャッシュにすべてのテキストのベクトルがなければ、学習は最初に止まり、キャッシュにないテキストの予測は失敗します。学習中はすべての行のベクトルがメモリに載り（幅 2,560 の層で 1 行あたりディスクで約 5 KB、学習中は 32 ビットで約 10 KB）、行が多いと試行が遅くなります。`embedding_extra` のモデルを増やすと、その分のベクトルが学習中のメモリに載ります。メモリに置くモデルは一度に 1 つなので、キャッシュにないテキストの予測では、予測のたびに各モデルを順に読み込みます。設定はエンジン（`TrainConfig`。REST API はそのまま渡します）にあり、学習フォームとアシスタントにはまだありません。
+- 確率を較正したモデルの寄与度は、較正前の確率の寄与度に、較正で変わる分を各列の寄与度の大きさに比例して配分したものです。合計は予測値に一致します。
+- 確率を較正したモデルは、古いインストールではインポートできません（設定を認識できないため）。古いサービングイメージは警告なしに読み込みますが、較正前の確率を返します。
 - 寄与度は近似です。各行の寄与度は予測値（整数を予測するモデルでは丸める前の値。分類では確率、回帰では目的変数の単位。log-odds ではありません）に丸め誤差の範囲で一致しますが、各ライブラリの TreeSHAP（RandomForest と ExtraTrees は Saabas、Linear と LinearSpline と TextLinear（と LinearBoost、LinearOpen、LinearValues の線形部分。木の部分は TreeSHAP。値ごとの列は元の列にまとめます）は係数×平均からの差、DeepLearning は平均からの積分勾配）を確率に変換してアンサンブルで合成したもので、厳密な Shapley 値ではありません。説明するのは 1 行につき 1 つの出力です（2 クラスでは 2 番目のクラス、それ以上では予測したクラス、回帰では値）。
 - 交差検証のスコアは、数百行のデータではかなり高く出ることがあります。同じ学習を繰り返しても同程度ずれることがあり、その場合は通知でお知らせします。
 - 派生特徴量（文字列の語と話題、件数、和・比、グループ平均など）は、元の列にまとめて寄与度・重要度を数えます。複数の列から作る特徴量は、それらの列に等分します。このバージョンで学習したモデルは、派生特徴量の有無にかかわらず、それより前のインストールで使わないでください（警告なしに読み込めますが、予測や説明が正しくなくなります）。派生特徴量を採用するかの判定は、交差検証と同じ行を（別の分割と厳しい基準で）使うため、学習のスコアはやや楽観的です。小さいデータでは損失の 1% 程度の本物の改善でも基準を満たさず、採用されないことがあります。
@@ -443,6 +466,7 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - 学習は、同じチェックで疑われた列を、探索の前の通知で挙げます（最大 5 列、理由つき）。学習は止めません。チェックは、モデルが読む列の最大 10,000 行を、時間の 5%（最大 3 秒）以内で調べます。数千列の表では、後ろの列を警告なしに調べないことがあります。ここで挙げた列は、ほぼ満点のスコアの通知では重ねて挙げません。
 - 負荷の高いマシンでは、同じ時間予算で学習できるブースティングの回数が減ります。いちばん影響を受けるのは CatBoost です。
 - API トークンは、有効期限を指定しない限り期限切れにならず、スコープを外さない限りすべてのスコープを持ちます。最後に使われた日時は 1 分単位の精度で記録します。不要なトークンは無効にしてください。スコープは大まかで、`write` はユーザーのロールで行えるすべての変更を対象にします。トークンを 1 つのプロジェクトに限定することはできません。
+- 操作履歴に残るのは、サインインしたユーザーの変更操作と、MCP クライアントのツール呼び出しです。画面・REST API・一度だけの URL での閲覧とダウンロード、失敗したサインインなど認証のない要求、Fione Serving の予測、ジョブを積んだ後の処理は残りません。データベースのファイルを扱える人は書き換えられます。
 - Fione Serving は `FIONE_SERVING_API_KEY` を設定しない限りキーを求めません（キーは共有の 1 つだけで、呼び出し元ごとのキーや期限はありません）。予測のリクエスト数・同時実行数の制限はありません。寄与度を求めるリクエストだけは同時に 2 件まで（それ以上は 503）ですが、計算中はモデルを占有するので、通常の予測はその間待たされます。最大のリクエストでは約 100 MiB のメモリを使います。画面に出る `-p 8081:8080` はすべてのネットワークインターフェースで公開するので、このマシンだけで使うなら `-p 127.0.0.1:8081:8080` にしてください。サーバーは平文の HTTP なので、他のマシンに提供するときは TLS のリバースプロキシを前に置いてください。
 - Excel のアップロードは先頭のシートだけを読み、数式は保存されている値として読みます（値を保存しないプログラムが書いたブックでは空のセルになります）。ブックの読み込みは Web プロセスで行い、同じ表の CSV よりずっと時間がかかります。Parquet の文字列の列は、すべての値が数でも文字列のままです（ファイルがそう宣言しているためです）。`DELTA_BYTE_ARRAY` で保存した文字列のリストの列は、読むまで大きさが分からないため、小さいもの以外は受け付けません。大きな `DELTA_BYTE_ARRAY` の文字列の列が多いファイルは数行ずつ読むため、100 万行で 1 分ほどかかることがあります。
 - データベースからの取り込みでは、接続に使うデータベースのアカウントが本当の境界です。クエリは 1 文だけで、読み取り専用トランザクションと制限時間のもとで実行しますが、副作用のある関数や、権限の強いアカウントによるファイルの読み書きは防げません。接続には読み取り専用のアカウントを使ってください。クエリの文面と、それに対するデータベースのメッセージは、プロジェクトを読める全員に見えます。取り込みはクエリの実行中（最長 `timeout_secs`）短いジョブの枠を 1 つ使うので、長いクエリが重なると予測や説明が待たされます。行はまとめて読みますが、1 行は丸ごと受け取ってから拒否するため、非常に大きな値（PostgreSQL で約 1 GB、MySQL では `max_allowed_packet` まで）が 1 つあると、実行中の取り込みごとにその分のメモリを使います。
