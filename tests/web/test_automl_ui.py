@@ -443,6 +443,7 @@ def test_every_training_parameter_round_trips_into_the_job(world):
         "time_window": 0.5,
         "seed": 2**32 - 1,
         "balance_classes": True,
+        "calibrate_probabilities": False,  # on by default; the form leaves it unchecked
         "decision": "argmax",
         "target_transform": "none",
         "feature_engineering": False,  # on by default; the form leaves it unchecked

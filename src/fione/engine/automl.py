@@ -130,6 +130,7 @@ import pandas as pd
 from fione.data.frames import is_time_counter, parse_datetimes
 from fione.data.profile import training_leak_suspects
 from fione.engine import embedding, metrics
+from fione.engine.calibration import apply_temperature, calibrate
 from fione.engine.config import (
     ALGORITHMS,
     ConfigError,
@@ -2084,9 +2085,23 @@ class AutoML:
             results, members, oof, X, prep, first_run, rows, y_valid, task, blend_metric, deadline
         )
         final = {member.key: member.weight for member in members}
-        blended = original(_blend(oof, final))
         # the folds' rows, counted among the validated rows only
         at = [(None, np.flatnonzero(np.isin(rows, valid))) for _, valid in first_run]
+        mixed, temperature = _blend(oof, final), 1.0
+        # Not with a time column: the temperature of a fold would be fitted on later rows. Nor
+        # with decision "balanced", whose labels rest on the probabilities as the members give
+        # them and which no log loss judges.
+        calibrated = c.time_column is None and c.decision != "balanced"
+        if c.calibrate_probabilities and calibrated and task == "classification":
+            temperature = calibrate(y_seen[rows], mixed, at, shift)
+            if temperature != 1.0:
+                self._notice(
+                    f"the probabilities are calibrated with a temperature of {temperature:.3g}, "
+                    "which lowers the log loss in cross-validation",
+                    kind="calibrated",
+                    temperature=temperature,
+                )
+        blended = original(apply_temperature(mixed, temperature))
         factor = None
         if (
             original is np.expm1
@@ -2132,7 +2147,7 @@ class AutoML:
             )
 
         def as_delivered(p):  # a held-out prediction in the form the model gives it
-            p = original(p)
+            p = original(apply_temperature(p, temperature))
             if factor is not None:
                 p = p * factor
             return np.round(np.maximum(p, low)) if whole else p
@@ -2199,6 +2214,7 @@ class AutoML:
             features=tried,
             class_prior=prior,
             proba_shift=shift,
+            temperature=temperature,
             target_scale=factor,
             whole=whole,
             added=None if level is None else AddedColumn(float(level.mean())),

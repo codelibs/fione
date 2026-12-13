@@ -98,6 +98,7 @@ SINGLE_FIELDS = (
     "time_window",
     "seed",
     "balance_classes",
+    "calibrate_probabilities",
     "decision",
     "target_transform",
     "base_column",
@@ -115,6 +116,7 @@ SINGLE_FIELDS = (
 )
 FLAGS = (
     "balance_classes",
+    "calibrate_probabilities",
     "feature_engineering",
     "additive",
     "keep_cv_predictions",

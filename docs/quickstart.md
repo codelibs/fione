@@ -287,6 +287,21 @@ notice of the training says so. The scores of the model are those of the rounded
 explanation of a row shows the prediction before rounding. A quantile model and one that learns the
 difference from a column are not rounded.
 
+## Calibrated probabilities
+
+A model's probabilities can be more, or less, certain than the data supports. After the search,
+a classification tries one temperature on the ensemble's validation predictions: above 1 it pulls
+every probability towards equal, below 1 towards certainty. It is kept only where it lowers the
+log loss by at least 1 % on rows it was not fitted on (each fold at the temperature of the other
+folds), with at least 200 validation rows, and a notice gives its value. It is not tried with a
+`time_column` or with `decision: "balanced"`. The most probable class of a row does not change
+(with `balanced_logloss`, whose probabilities are shifted to equal class priors afterwards, it
+can). The scores, the diagnostics, the thresholds below, batch prediction, Fione Serving and the
+explanation use the calibrated probabilities, and the rows of the single models on the leaderboard
+are scored at the same temperature. It is chosen on the same validation predictions the scores
+are reported on, so they are very slightly optimistic. Set `calibrate_probabilities` to `false`
+(in the training form or the API) to have the probabilities as the models give them.
+
 ## Choosing the predicted class
 
 A classification model predicts the class with the largest probability. When one class is much

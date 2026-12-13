@@ -158,6 +158,12 @@ What this release does not do, or does with a catch. Japanese summary at the end
 
 ## Explanations and leak warnings
 
+- **Contributions of a calibrated model** are those of the probabilities before the
+  temperature, with what the temperature changes shared among the columns in proportion to the
+  size of their contributions. They still add up to the prediction.
+- **A calibrated model needs this version.** An older installation refuses to import it (it does
+  not know the setting), and an older serving image loads it without a warning and gives the
+  probabilities without the temperature.
 - **Contributions are approximations.** Each row's contributions (on the result page, through
   the API, in batch predictions and from Fione Serving) add up to the prediction (before it is
   rounded, for a model that predicts whole numbers), to rounding,
@@ -432,6 +438,8 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - エンジンは実際には最大実行時間の約 3 分の 2 を使います。文章の列があるデータでは、後発候補（TextLinearWide、TextLinearChar、TextLinearPlain）を、他のファミリーの後に、探索時間の 15%（TextLinear 以外のファミリーから取り分けます）と他のファミリーが使い残した分でだけ試します（最終リフィット用の時間には入り込みませんが、探索時間の終わりに実行中の分割の学習は中断されません）。TextLinearChar は文章が約 500 万文字を超えるときと、空白のない文章の列があるときは試さず、TextLinearPlain は派生特徴量が採用されなかったときは試さず、モデルがサイズ上限を超える候補も試しません。目的変数が 0 以上で 0 が多い回帰では、ブースティング系の Tweedie 版（LightGBM_Tweedie、XGBoost_Tweedie、CatBoost_Tweedie）も後発候補として同じ時間を使うため、短い実行では一部の後発候補が試されないことがあります。MAE、MEDAE、SMAPE で順位を付ける回帰では、ブースティング系の中央値版（LightGBM_L1、XGBoost_L1、CatBoost_L1）も後発候補として同じ時間を使うため、短い実行では LinearWide が試されないことがあります。LinearBoost（線形モデルの予測から小さな木をブーストする候補）はどの表でも後発候補なので、文章がない表でも探索時間の 15% がその分取り分けられます。文章用の候補と LinearWide の後、中央値版の前に実行され、それらが残した時間を使います。LinearOpen（数値を切り詰めない LinearBoost。他の線形モデルは各数値を 5 標準偏差で切り詰めるため、外れ値を持つ数値に目的変数が追従する場合は直線が頭打ちになります）は、その範囲を超える数値がある表の回帰の後発候補で、LinearBoost の直後に実行されます。LinearValues（線形モデルが、カテゴリの列と値が繰り返される数値の値ごとの 0/1 列も持つ LinearBoost）は、値が 3〜20,000 種類で 1 つの値あたり平均 20 行以上ある数値を持つ表の後発候補です（もともと値ごとに読まれる 30 種類以下の整数の列やコードとして読む列、数値で書かれた日付、時間の列とそれに連動する列は数えません）。この 2 つの後に実行されます。取り分は LinearBoost と同じくらいなので、当てはまる表では LinearBoost の時間がかなり減ります。LinearSpline（値の種類が多い数値ごとに折れ線の曲線を持つ線形モデル）は、そうした数値がある表の後発候補で、これらの後に実行され、残った時間を使います（MAE、MEDAE、SMAPE で順位を付ける回帰では中央値版が後に続くため、取り分はごくわずかです）。その後に追加候補の LightGBM_Extra（木の分割点をランダムに選ぶ LightGBM）が、探索時間が残っているときだけ、その残りの時間で実行されます（取り分は設けないので、探索時間を使い切った実行では試されません）。学習やエンジンのメッセージは日本語画面でも英語です。
 - 追加の学習データは、すべての fold の学習に使うため時間がかかります。大きいと試行の数が減り、後発候補（文字 n-gram など）は最初の試行に届かないことがあります。提案の実行時間は追加データの行を数えません。主データの行とほぼ同じ内容の行は、完全に一致するものしか見つけられません。モデルの記録には、使った追加データセットが残りません（ジョブの入力には残ります）。
 - TextEmbedding は、学習と予測をする場所にテキストのベクトルが必要です。`torch_lm` バックエンドは torch、transformers、モデルがある場所（Fione のコンテナの中ではありません）で動き、それ以外ではキャッシュにすべてのテキストのベクトルがなければ、学習は最初に止まり、キャッシュにないテキストの予測は失敗します。学習中はすべての行のベクトルがメモリに載り（幅 2,560 の層で 1 行あたりディスクで約 5 KB、学習中は 32 ビットで約 10 KB）、行が多いと試行が遅くなります。`embedding_extra` のモデルを増やすと、その分のベクトルが学習中のメモリに載ります。メモリに置くモデルは一度に 1 つなので、キャッシュにないテキストの予測では、予測のたびに各モデルを順に読み込みます。設定はエンジン（`TrainConfig`。REST API はそのまま渡します）にあり、学習フォームとアシスタントにはまだありません。
+- 確率を較正したモデルの寄与度は、較正前の確率の寄与度に、較正で変わる分を各列の寄与度の大きさに比例して配分したものです。合計は予測値に一致します。
+- 確率を較正したモデルは、古いインストールではインポートできません（設定を認識できないため）。古いサービングイメージは警告なしに読み込みますが、較正前の確率を返します。
 - 寄与度は近似です。各行の寄与度は予測値（整数を予測するモデルでは丸める前の値。分類では確率、回帰では目的変数の単位。log-odds ではありません）に丸め誤差の範囲で一致しますが、各ライブラリの TreeSHAP（RandomForest と ExtraTrees は Saabas、Linear と LinearSpline と TextLinear（と LinearBoost、LinearOpen、LinearValues の線形部分。木の部分は TreeSHAP。値ごとの列は元の列にまとめます）は係数×平均からの差、DeepLearning は平均からの積分勾配）を確率に変換してアンサンブルで合成したもので、厳密な Shapley 値ではありません。説明するのは 1 行につき 1 つの出力です（2 クラスでは 2 番目のクラス、それ以上では予測したクラス、回帰では値）。
 - 交差検証のスコアは、数百行のデータではかなり高く出ることがあります。同じ学習を繰り返しても同程度ずれることがあり、その場合は通知でお知らせします。
 - 派生特徴量（文字列の語と話題、件数、和・比、グループ平均など）は、元の列にまとめて寄与度・重要度を数えます。複数の列から作る特徴量は、それらの列に等分します。このバージョンで学習したモデルは、派生特徴量の有無にかかわらず、それより前のインストールで使わないでください（警告なしに読み込めますが、予測や説明が正しくなくなります）。派生特徴量を採用するかの判定は、交差検証と同じ行を（別の分割と厳しい基準で）使うため、学習のスコアはやや楽観的です。小さいデータでは損失の 1% 程度の本物の改善でも基準を満たさず、採用されないことがあります。
