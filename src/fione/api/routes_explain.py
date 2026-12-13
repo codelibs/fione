@@ -249,6 +249,7 @@ def _searching() -> Iterator[None]:
 
 
 @router.post("/models/{model_id}/input-search")
+@token_scopes(Scope.READ)  # computes and stores nothing
 def input_search(
     model_id: IdPath, body: SearchInputsIn, user: CurrentUser, conn: Conn, request: Request
 ) -> dict:

@@ -662,6 +662,7 @@ for _tool in (
         ),
         False,
         _search_inputs,
+        frozenset({Scope.READ}),  # nothing is stored
     ),
     Tool(
         "get_predictions",
