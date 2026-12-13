@@ -484,6 +484,7 @@
   "result.scores.here": "On this data",
   "result.scores.cv": "In cross-validation",
   "result.scores.not_comparable": "A cross-validation value measured in another way than here is left out.",
+  "result.scores.withheld": "No scores are shown: the model learned from this data, so they would say nothing about new data.",
   "analysis.target_error.few_rows": "Training needs at least {min} rows, and this data has {n}. Add more rows.",
   "analysis.target_error.missing": "The column to predict is empty in {n} rows. Training refuses it: fill in or remove those rows, or choose another column. To remove them, run the Slice rows module on this dataset with the condition “{column} is not empty”. The rows with an empty value are usually the ones to predict: the condition “{column} is empty” gives them as a dataset to predict on with the trained model.",
   "analysis.target_error.single_value": "The column to predict has the same value in every row, so there is nothing to predict. Choose another column.",

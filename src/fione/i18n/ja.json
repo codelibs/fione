@@ -484,6 +484,7 @@
   "result.scores.here": "このデータ",
   "result.scores.cv": "交差検証",
   "result.scores.not_comparable": "交差検証の値がここと違う測り方の指標は、交差検証の欄を空けています。",
+  "result.scores.withheld": "モデルがこのデータから学習しているので、新しいデータでの良さは分からず、スコアは表示していません。",
   "analysis.target_error.few_rows": "学習には {min} 行以上が必要ですが、このデータは {n} 行です。行を増やしてください。",
   "analysis.target_error.missing": "予測する列が {n} 行で空です。このままでは学習できません。空の行を埋めるか削除するか、別の列を選んでください。削除するには、このデータセットに Slice rows モジュールを「{column} is not empty」という条件で実行します。空の行はたいてい予測したい行です。「{column} is empty」という条件で実行すると、学習したモデルで予測するデータセットとして取り出せます。",
   "analysis.target_error.single_value": "予測する列がすべての行で同じ値なので、予測するものがありません。別の列を選んでください。",
