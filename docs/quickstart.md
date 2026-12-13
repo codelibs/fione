@@ -51,9 +51,15 @@ twice). Press **Create administrator**; you are signed in.
 Do this soon after the first start: until an administrator exists, anyone who can read the
 log can do it.
 
-## 4. Get a CSV to try
+## 4. Get a file to try
 
-Any CSV with a header row works, in UTF-8, Shift_JIS, EUC-JP or Windows-1252 (a file that none of
+An Excel workbook (`.xlsx` or `.xlsm`), a Parquet file, a CSV or JSON file works. Of a workbook
+the first sheet is read: its first row that holds anything is the header (a title row above it, with text
+in the first cell only, is skipped, and so are up to three with an empty row among or under them), empty rows are skipped, a
+formula is read as the value saved with it, and a value to the right of the last column name is
+refused. `.xls` files and workbooks with a password are refused. A Parquet file keeps its column
+types; lists and objects become their JSON text. For both, the upload limit applies to the
+unpacked size. Any CSV with a header row works, in UTF-8, Shift_JIS, EUC-JP or Windows-1252 (a file that none of
 the first three reads, such as one saved by Excel in a Western language), and a quoted cell may hold
 line breaks, as a text of several paragraphs does. A row with fewer fields than the header gets
 empty cells at its end, as a spreadsheet reads it (and empty names at the header's end are
@@ -151,6 +157,11 @@ before the `docker run` (see [API key](serving.md#api-key)), and `-p 8081:8080` 
 network interface of this machine; to keep it on this machine only, use
 `-p 127.0.0.1:8081:8080`. See [Fione Serving](serving.md) for the API.
 
+**Keep a report.** **Download a report** at the foot of the summary saves one HTML file about the
+model: the columns of the training data and how each was used, the metrics and how they were
+measured, the training settings, the leaderboard, the importance of the inputs and the warnings of
+the training. It opens in a browser without the server.
+
 ## Beyond the wizard
 
 Choose **View: Detailed** in the account menu (your name, top right) for the AutoML screens: every
@@ -207,6 +218,14 @@ LightGBM_L1, XGBoost_L1 and CatBoost_L1, the boosting models trained to predict 
 instead of the mean, which suits a target with large outliers. They run after the other
 models, in the search time left for them, and the blend gives them weight only where they
 improve it on the ranking metric.
+
+With a regression target of 0 or more that is exactly 0 in at least 30 % of the rows (claim
+amounts, spend, usage), ranked by anything but `mae`, `medae` or `smape`, the search also tries
+LightGBM_Tweedie, XGBoost_Tweedie and CatBoost_Tweedie: the boosting models with a Tweedie
+objective, which suits many zeros and a long tail above them. Their predictions are never
+negative. They are not tried with a quantile, an event column, a base column,
+`monotone_constraints` or `target_transform` `log1p`. Their contributions are shared out in the target's own units in
+proportion to their log-scale values, an approximation, and still add up to the prediction.
 
 - Classification: log loss, AUC, accuracy, average precision (`aucpr`), Gini, lift of the top 10%
   (`lift_top_group`), balanced accuracy, error rate (`misclassification`), mean error per class
@@ -675,6 +694,13 @@ other rows, with `error` too.
 `method` `nmf` (columns of 0 or more) learns parts that add up instead of directions; its error is
 read the same way. When some rows are labelled as unusual, a classification learned from them is
 usually far better.
+
+**Isolation forest (train)** (`isolation_train`) finds unusual rows without assuming that most rows
+follow a few directions: it splits the number columns (`columns`) at random and adds
+`anomaly_score`, from 0 to 1, higher for a row that fewer splits single out. Most ordinary rows are
+near 0.5 or below; what score is unusual enough is yours to choose. `n_estimators` is the number of
+random trees and `sample_size` the rows each is built on (at most all of them). **Isolation forest (score)**
+(`isolation_predict`) scores other rows with the same trees; a gap counts as the column's mean.
 
 ## Mining a text column
 
@@ -1145,6 +1171,25 @@ to an event) does not tell its rows' labels; the model's own cross-validation sc
 counts of all the training rows, and a notice says so when such a group is kept.
 
 A group column and a time column can be used together (see "Data that follows time").
+
+## Choosing the algorithms, weighting rows, constraining the model
+
+The training form, `start_training` and the REST API take these settings.
+
+- **Algorithms to leave out** (`exclude_algorithms`), or only those to search (`algorithms`, not on
+  the form; one of the two at most): `Linear`, `LightGBM`, `XGBoost`, `CatBoost`, `RandomForest`,
+  `ExtraTrees`, `DeepLearning`, `TextEmbedding`.
+- **Row weight column** (`weight_column`): numbers of 0 or more that say how much each row counts
+  (2: as two rows; 0: not at all). It is not an input. Rows are weighted in training, and a
+  validation row counts in the scores about as often as its weight over the mean weight (a row
+  of far less than the mean may count in none, and then has no kept prediction). It cannot be
+  used with extra training data.
+- **Monotone constraints** (`monotone_constraints`, such as `{"price": -1, "quality": 1}`): with 1
+  the prediction never falls when the column rises, with -1 it never rises. For number columns, in
+  a regression or with two classes; with two classes it is the probability of the class that
+  comes second when the two names are sorted (of `stay` for `churn` and `stay`, of `yes` for
+  `no` and `yes`). Only the boosting models that hold to them are searched, and no derived
+  feature is added, so the score can be lower.
 
 ## Extra training data
 
