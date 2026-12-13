@@ -157,6 +157,11 @@ before the `docker run` (see [API key](serving.md#api-key)), and `-p 8081:8080` 
 network interface of this machine; to keep it on this machine only, use
 `-p 127.0.0.1:8081:8080`. See [Fione Serving](serving.md) for the API.
 
+**Keep a report.** **Download a report** at the foot of the summary saves one HTML file about the
+model: the columns of the training data and how each was used, the metrics and how they were
+measured, the training settings, the leaderboard, the importance of the inputs and the warnings of
+the training. It opens in a browser without the server.
+
 ## Beyond the wizard
 
 Choose **View: Detailed** in the account menu (your name, top right) for the AutoML screens: every
@@ -684,6 +689,13 @@ other rows, with `error` too.
 read the same way. When some rows are labelled as unusual, a classification learned from them is
 usually far better.
 
+**Isolation forest (train)** (`isolation_train`) finds unusual rows without assuming that most rows
+follow a few directions: it splits the number columns (`columns`) at random and adds
+`anomaly_score`, from 0 to 1, higher for a row that fewer splits single out. Most ordinary rows are
+near 0.5 or below; what score is unusual enough is yours to choose. `n_estimators` is the number of
+random trees and `sample_size` the rows each is built on (at most all of them). **Isolation forest (score)**
+(`isolation_predict`) scores other rows with the same trees; a gap counts as the column's mean.
+
 ## Mining a text column
 
 Four built-in modules read the words of a text column (`target_column`):
@@ -1153,6 +1165,25 @@ to an event) does not tell its rows' labels; the model's own cross-validation sc
 counts of all the training rows, and a notice says so when such a group is kept.
 
 A group column and a time column can be used together (see "Data that follows time").
+
+## Choosing the algorithms, weighting rows, constraining the model
+
+The training form, `start_training` and the REST API take these settings.
+
+- **Algorithms to leave out** (`exclude_algorithms`), or only those to search (`algorithms`, not on
+  the form; one of the two at most): `Linear`, `LightGBM`, `XGBoost`, `CatBoost`, `RandomForest`,
+  `ExtraTrees`, `DeepLearning`, `TextEmbedding`.
+- **Row weight column** (`weight_column`): numbers of 0 or more that say how much each row counts
+  (2: as two rows; 0: not at all). It is not an input. Rows are weighted in training, and a
+  validation row counts in the scores about as often as its weight over the mean weight (a row
+  of far less than the mean may count in none, and then has no kept prediction). It cannot be
+  used with extra training data.
+- **Monotone constraints** (`monotone_constraints`, such as `{"price": -1, "quality": 1}`): with 1
+  the prediction never falls when the column rises, with -1 it never rises. For number columns, in
+  a regression or with two classes; with two classes it is the probability of the class that
+  comes second when the two names are sorted (of `stay` for `churn` and `stay`, of `yes` for
+  `no` and `yes`). Only the boosting models that hold to them are searched, and no derived
+  feature is added, so the score can be lower.
 
 ## Extra training data
 
