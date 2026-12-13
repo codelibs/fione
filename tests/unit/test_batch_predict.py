@@ -200,12 +200,30 @@ def test_japanese_names_and_labels_survive(cls):
     assert "幅" in out.columns and out["predict"].isin(LABELS).all()
 
 
-def test_a_regression_model_gives_only_predict(reg):
+def test_a_regression_model_gives_the_prediction_and_its_range(reg):
     df = features()
     out = batch_predict(reg, df)
-    assert list(out.columns) == ["predict", *df.columns]
+    assert list(out.columns) == ["predict", "predict_lower", "predict_upper", *df.columns]
     assert out["predict"].dtype == float
     assert np.allclose(out["predict"], reg.predict(df))
+    assert np.allclose(out["predict_upper"] - out["predict"], reg.half_width)
+    assert np.allclose(out["predict"] - out["predict_lower"], reg.half_width)
+
+
+def test_a_regression_model_without_a_range_gives_only_predict(reg):
+    old = copy.copy(reg)
+    del old.__dict__["half_width"]  # as unpickled from before the field
+    df = features().assign(predict_lower=1.0)
+    out = batch_predict(old, df)
+    assert list(out.columns) == ["predict", *df.columns]  # its input column keeps its name
+    pd.testing.assert_series_equal(out["predict"], batch_predict(reg, df)["predict"])
+
+
+def test_an_input_column_named_like_a_range_column_is_renamed(reg):
+    df = features().assign(predict_upper=1.0)
+    out = batch_predict(reg, df)
+    assert list(out.columns)[:3] == ["predict", "predict_lower", "predict_upper"]
+    assert (out["input_predict_upper"] == 1.0).all()
 
 
 def test_chunk_rows_must_be_positive(cls):
@@ -330,7 +348,8 @@ def test_contribution_columns_come_after_the_predictions_and_before_the_inputs(c
     out = batch_predict(cls, df, contributions=True)
     assert list(out.columns) == ["predict", *PROBA, *added_columns(cls), *df.columns]
     out = batch_predict(reg, df, ["color"], contributions=True)
-    assert list(out.columns) == ["predict", *added_columns(reg), "color"]
+    ranged = ["predict", "predict_lower", "predict_upper"]
+    assert list(out.columns) == [*ranged, *added_columns(reg), "color"]
     assert all(out[c].dtype == float for c in batch.contribution_columns(reg))
     pd.testing.assert_frame_equal(
         out.drop(columns=added_columns(reg)), batch_predict(reg, df, ["color"])

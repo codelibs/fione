@@ -246,14 +246,16 @@ def test_text_in_a_numeric_column_fails_the_job_in_plain_words(
     assert "Error" not in done.message and predict_datasets(conn, project) == []
 
 
-def test_a_regression_model_gives_only_a_predict_column(
+def test_a_regression_model_gives_a_predict_column_and_its_range(
     conn, runner, owner, project, storage, settings, dataset
 ):
     record = add_model(conn, storage, settings, project, regressor())
     done = wait_done(conn, submit(conn, owner, project, record, dataset, include_columns=[]).id)
     assert done.status is JobStatus.DONE, done.message
     out = read_dataset(storage, projects.get_dataset(conn, done.result["dataset_id"]))
-    assert list(out.columns) == ["predict"] and len(out) == 40
+    assert list(out.columns) == ["predict", "predict_lower", "predict_upper"] and len(out) == 40
+    assert (out["predict_lower"] < out["predict"]).all()
+    assert (out["predict"] < out["predict_upper"]).all()
 
 
 def test_deleting_the_project_removes_the_predictions(
@@ -726,7 +728,8 @@ def test_contributions_are_stored_and_add_up(
     out = stored(storage, conn, done)
     contrib = batch.contribution_columns(model)
     assert list(fallbacks[0]) == ["x", "幅", "color", "input_contrib_x"]
-    predictions = ["predict"] + ([] if kind == "regression" else ["p_悪", "p_普通", "p_良"])
+    rest = ["p_悪", "p_普通", "p_良"] if kind == "multiclass" else batch.RANGE_COLUMNS
+    predictions = ["predict", *rest]
     reasons = batch.reason_columns(model)
     inputs = ["x", "幅", "color", "input_contrib_x"]
     assert list(out.columns) == [*predictions, *contrib, *reasons, *inputs]

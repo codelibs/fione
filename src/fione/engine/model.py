@@ -65,6 +65,9 @@ class TrainedModel:
     added: "AddedColumn | None" = None
     # 0.0 when no training target is below 0: a regression prediction is not delivered below it.
     target_floor: float | None = None
+    # How far from a regression prediction the true value is likely to be, in the target's units
+    # (``fione.engine.intervals``). None: no range.
+    half_width: float | None = None
     # With target_transform="log1p" and a squared error as the sort_metric: the factor on expm1,
     # which on the logarithm is the typical value and below the mean. None: no factor.
     target_scale: float | None = None
@@ -104,6 +107,14 @@ class TrainedModel:
     def base_values(self, df: pd.DataFrame) -> np.ndarray:
         """The numbers of the base_column that the predictions of ``df``'s rows add back."""
         return base_values(df, self.config.base_column)
+
+    def bounds(self, predicted: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """The lower and upper ends of the range of ``predict``'s numbers ``predicted``, for a
+        model with a ``half_width``; the lower end is not below ``target_floor``."""
+        lower = predicted - self.half_width
+        if self.target_floor is not None:
+            lower = np.maximum(lower, self.target_floor)
+        return lower, predicted + self.half_width
 
     def predict(self, df: pd.DataFrame) -> pd.Series:
         """Predicted labels (the target's values and dtype) or floats, on ``df``'s index."""

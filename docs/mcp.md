@@ -169,7 +169,7 @@ access:
 | `cancel_job` | Cancels a queued or running job. |
 | `retrain_model` | Trains on another training dataset with the settings a model was trained with and returns its `job_id`; names stay where they are. |
 | `set_model_alias` | Points a name such as `production` at a model; the model it left is kept to go back to. `list_models` shows each model's names, and `predict` and `start_batch_predict` take `model_alias` instead of `model_id`. |
-| `predict` | Predicts 1 to 1000 rows now, given as objects. |
+| `predict` | Predicts 1 to 1000 rows now, given as objects; a number can come with its range, `predict_lower` to `predict_upper`: on rows like the training ones, about 9 in 10 true values fall inside it. |
 | `search_inputs` | Searches for input values that make a model's prediction as high or as low as possible, or close to a value. |
 | `get_predictions` | Reads the predictions of a finished batch prediction, in pages. |
 
@@ -182,9 +182,9 @@ scope; for one that must not change anything, a token with only `read`.
 with the answers and one to predict, needs only `train_and_predict`: it takes the `target`
 column, the file names and, optionally, `sort_metric`, `positive_class`, `time_column`, `ignored_columns`,
 `id_columns`, `project_id` and `max_runtime_secs` (the training time, 120 seconds by default,
-30 to 3600; a command that runs over 5 minutes makes a client with a 5-minute prompt cache pay for its context again), and returns a `command` for a POSIX shell with `curl`. The predictions file has the columns `predict`, then `p_<class>` of each class (a classification), then the id columns (`id_columns`, or the ids Fione finds; every column of the file to predict when there are none); the summary names them. The files go as they are: a date column gives its weekday and month (and its hour, when it has a time of day) and, when the rows to predict are later, the time order; ids, empty and constant columns are left out. One run is enough; its warnings say how far the scores hold (the summary leaves out the advice of the warning that the test rows differ from the training rows, to leave a column out). A `time_column` that cannot order the rows, and names in `ignored_columns` or `id_columns` that the files lack, do not stop the run: it goes on without them (with the ids Fione finds, when none of the `id_columns` is in the file) and the summary has a `note:` line for each. With a time order, the summary says that later rows were validated after earlier ones. A target of several values goes as it is: the predictions have `p_<class>` for each class, and the summary gives the AUC of each class against the others (for up to 20 classes). `positive_class` names the value the goal asks for: the summary then says its AUC and its column first. The command sends both
+30 to 3600; a command that runs over 5 minutes makes a client with a 5-minute prompt cache pay for its context again), and returns a `command` for a POSIX shell with `curl`. The predictions file has the columns `predict`, then `p_<class>` of each class (a classification) or `predict_lower` and `predict_upper` (a number with a range), then the id columns (`id_columns`, or the ids Fione finds; every column of the file to predict when there are none); the summary names them. The files go as they are: a date column gives its weekday and month (and its hour, when it has a time of day) and, when the rows to predict are later, the time order; ids, empty and constant columns are left out. One run is enough; its warnings say how far the scores hold (the summary leaves out the advice of the warning that the test rows differ from the training rows, to leave a column out). A `time_column` that cannot order the rows, and names in `ignored_columns` or `id_columns` that the files lack, do not stop the run: it goes on without them (with the ids Fione finds, when none of the `id_columns` is in the file) and the summary has a `note:` line for each. With a time order, the summary says that later rows were validated after earlier ones. A target of several values goes as it is: the predictions have `p_<class>` for each class, and the summary gives the AUC of each class against the others (for up to 20 classes). `positive_class` names the value the goal asks for: the summary then says its AUC and its column first. The command sends both
 files to a one-time URL, waits, saves the predictions as CSV (`predict`, `p_<class>` for
-classification, and the id columns) and prints the validation scores, the columns used and left
+classification or the range of a number, and the id columns) and prints the validation scores, the columns used and left
 out, and any warnings. It fails when the run does; running it again waits for the same run.
 The tool is listed with `_meta` `anthropic/alwaysLoad`, so a client that defers tool schemas, such as Claude Code, has it without a search first.
 The server's `instructions` give the steps as commands: call `train_and_predict` before opening any file; run the command and, in the same shell call, create the files the request asks for, only when its output has the line `validation on the training data:` (the scores are taken from it); finish with that one shell call.
@@ -228,8 +228,8 @@ column whose values repeat) or `outside_range` (a number below the least or abov
 training value). No value is named. The rows are not stored. The result must fit in
 32 KiB; a larger request is refused with about how many rows fit, and for more rows you
 upload a `predict` dataset, run `start_batch_predict` and read the result with
-`get_predictions`. `get_predictions` returns the prediction columns only, never the input
-values, `limit` rows at a time from `offset`; when the page is cut to fit 32 KiB, `truncated` is true
+`get_predictions`. `get_predictions` returns `predict` and `p_<class>` only (not the range of a
+number, and never the input values), `limit` rows at a time from `offset`; when the page is cut to fit 32 KiB, `truncated` is true
 and the next page starts at `offset` plus the rows returned.
 
 **Searching inputs.** `search_inputs` takes `vary`, the columns to search, each with a range

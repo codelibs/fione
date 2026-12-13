@@ -593,6 +593,19 @@ def test_predict_warns_about_rows_unlike_the_training_rows(writes):  # noqa: F81
     assert "purple" not in shown and "99" not in json.dumps(unfamiliar["warnings"])
 
 
+def test_predict_gives_a_number_its_range(writes):  # noqa: F811
+    client, user = writes
+    project, _ = iris_dataset(client, user)
+    config = TrainConfig(**{**FAST_CONFIG, "target": FEATURES[3]})
+    model = AutoML(config, lambda event: None).fit(iris_frame().drop(columns=["species"]))
+    model_id = add_model(client, project.id, model=model)
+    out = predict(client, bearer(client, user), project.id, model_id, iris_rows([0, 149]))
+    assert out["isError"] is False, out
+    for row in out["structuredContent"]["predictions"]:
+        assert list(row) == ["predict", "predict_lower", "predict_upper"]
+        assert 0 <= row["predict_lower"] <= row["predict"] < row["predict_upper"]
+
+
 def test_predict_ignores_keys_the_model_does_not_read(writes):  # noqa: F811
     client, user = writes
     project, _ = iris_dataset(client, user)
