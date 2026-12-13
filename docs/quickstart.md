@@ -125,6 +125,17 @@ whose later rows lie beyond by design, is not checked. It also warns when a text
 5% of the rows or more, values that the training rows never held (checked in columns whose values
 repeat, not in names or free text).
 
+When the data to predict holds the column to predict too, the prediction is also scored: the
+result page shows each metric on these rows next to the one of the cross-validation (in the API,
+`scores` of the job's result: the rows compared, the rows left out for having no usable value, and
+the metrics). Use rows the model did not learn from; scores on training rows are far too good. No scores are
+given for a dataset the model was trained on.
+A model trained with a weight column weights the scores by that column when the data holds it
+with a number of 0 or more on every row.
+Where the cross-validation measured a metric in another way (weighted rows and data without the
+weight column, or a rating given by cut points), its value is not shown next to it
+(`not_comparable` in `scores`).
+
 ## 7. Serve the model
 
 The summary's card *Serve it from your own system* offers **Download the serving bundle** and
@@ -218,6 +229,14 @@ LightGBM_L1, XGBoost_L1 and CatBoost_L1, the boosting models trained to predict 
 instead of the mean, which suits a target with large outliers. They run after the other
 models, in the search time left for them, and the blend gives them weight only where they
 improve it on the ranking metric.
+
+With a regression target of 0 or more that is exactly 0 in at least 30 % of the rows (claim
+amounts, spend, usage), ranked by anything but `mae`, `medae` or `smape`, the search also tries
+LightGBM_Tweedie, XGBoost_Tweedie and CatBoost_Tweedie: the boosting models with a Tweedie
+objective, which suits many zeros and a long tail above them. Their predictions are never
+negative. They are not tried with a quantile, an event column, a base column,
+`monotone_constraints` or `target_transform` `log1p`. Their contributions are shared out in the target's own units in
+proportion to their log-scale values, an approximation, and still add up to the prediction.
 
 - Classification: log loss, AUC, accuracy, average precision (`aucpr`), Gini, lift of the top 10%
   (`lift_top_group`), balanced accuracy, error rate (`misclassification`), mean error per class
