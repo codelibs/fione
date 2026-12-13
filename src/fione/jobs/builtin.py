@@ -3,6 +3,7 @@
 from fione.jobs import (  # noqa: F401
     automl_handler,
     batch_predict_handler,
+    database_import_handler,
     explain_handler,
     export_handler,
     module_handler,
