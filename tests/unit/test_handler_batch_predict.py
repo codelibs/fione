@@ -1050,3 +1050,15 @@ def test_data_the_model_learned_from_gets_no_score(
     done = run_job(submit(conn, owner, project, record, dataset))
     assert done.status is JobStatus.DONE, done.message
     assert "scores" not in done.result
+
+
+def test_the_predictions_keep_the_model_and_the_data_they_were_made_from(
+    conn, run_job, owner, project, record, dataset
+):
+    done = run_job(submit(conn, owner, project, record, dataset))
+
+    assert projects.get_dataset(conn, done.result["dataset_id"]).source == {
+        "kind": "batch_predict",
+        "model_id": record.id,
+        "dataset_ids": [dataset.id],
+    }

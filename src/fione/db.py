@@ -326,6 +326,11 @@ MIGRATIONS: list[str] = [
         password BLOB NOT NULL
     );
     """,
+    """
+    ALTER TABLE datasets ADD COLUMN digest TEXT;
+    ALTER TABLE datasets ADD COLUMN source_json TEXT;
+    ALTER TABLE models ADD COLUMN dataset_digest TEXT;
+    """,
 ]
 
 

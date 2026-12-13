@@ -468,3 +468,12 @@ def test_the_largest_seed_and_task_metrics_are_accepted(conn, storage, owner, pr
     config = {**CONFIG, "seed": 2**32 - 1, "sort_metric": "AUC", "stopping_metric": "accuracy"}
     job = models.submit_training(conn, storage, owner, project.id, dataset.id, config)
     assert job.payload["config"]["seed"] == 2**32 - 1
+
+
+def test_a_model_keeps_the_fingerprint_of_its_training_data(conn, storage, stored, dataset):
+    assert stored.dataset_digest == dataset.digest is not None
+
+    projects.delete_dataset(conn, storage, dataset.id)
+
+    kept = models.get_model(conn, stored.id)
+    assert (kept.dataset_id, kept.dataset_digest) == (None, dataset.digest)

@@ -65,6 +65,7 @@ from fione.web.easyml import (
     join_targets,
     recommended_runtime,
 )
+from fione.web.lineage import dataset_lineage
 from fione.web.uploads import UploadProblem, receive_csv, upload_context
 from fione.web.views import UiError, language, render, size_text, warning_texts
 
@@ -536,6 +537,7 @@ def dataset_detail(request: Request, conn: Conn, pid: str, did: str) -> Response
         missing_pct=_pct(sum(missing) / len(missing)) if missing else "0",
         sample_rows=profile.n_rows,
         size=size_text(size) if size is not None else None,
+        lineage=dataset_lineage(conn, dataset),
         data=_data_page(request, dataset),
         pairs=pairs,
         chart_spec=chart,

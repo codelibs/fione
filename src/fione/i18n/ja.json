@@ -1780,5 +1780,17 @@
   "connections.error.password_again": "パスワードをもう一度入力してください。データベースの種類、ホスト、ポート、ユーザーが変わるか、TLS モードが下がります。",
   "connections.error.tls": "TLS モードを選んでください。",
   "connections.error.timeout_secs": "制限時間は 1〜3600 秒で入力してください。",
-  "connections.error.projects": "一覧にあるプロジェクトを選んでください。"
+  "connections.error.projects": "一覧にあるプロジェクトを選んでください。",
+  "lineage.title": "来歴",
+  "lineage.fingerprint": "指紋",
+  "lineage.model_fingerprint": "学習データの指紋",
+  "lineage.made_by": "作成方法",
+  "lineage.by_module": "モジュール {module}",
+  "lineage.by_prediction": "バッチ予測",
+  "lineage.by_database": "データベース接続 {connection}",
+  "lineage.made_from": "元のデータ",
+  "lineage.made_into": "このデータから作ったデータ",
+  "lineage.models": "このデータで学習したモデル",
+  "lineage.same_data": "同じ内容の別のデータ",
+  "lineage.deleted": "削除済み (#{id})"
 }
