@@ -85,6 +85,14 @@ so it is left unchecked then; with the REST API or the SDK, put it in `ignored_c
 the root has no `folder`, and training needs one on every row: the training screen says how to set
 those rows aside and predict them.
 
+A ZIP of images (`.jpg`, `.jpeg`, `.png`, with no document beside them) gives one row per image:
+`path`, `folder` and 384 numbers (`image_000` to `image_383`) that a pretrained network reads from
+the picture. To teach image classes, put each class in a folder of its own and predict `folder`.
+The images are read by a job: the screen shows its progress and goes on to the dataset when it
+ends, the REST API answers `202` with a `job_id` (the finished job's result has `dataset_id`) and
+the SDK's `upload` waits for it. Predict on a second ZIP of images; Fione Serving takes the
+`image_` columns, not pictures.
+
 To try with the classic iris flowers, export the copy that
 ships with scikit-learn from the running container:
 

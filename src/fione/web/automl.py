@@ -86,6 +86,7 @@ JOB_KINDS = (
     "export_models",
     "explain",
     databases.JOB_KIND,
+    "images",
 )
 TASKS = ("auto", "classification", "regression")
 DECISIONS = ("argmax", "balanced", "tuned")
@@ -238,10 +239,12 @@ def datasets(request: Request, conn: Conn, pid: str) -> Response:
 async def upload_dataset(request: Request, conn: Conn, pid: str) -> Response:
     ctx = await upload_context(request, conn, pid)
     try:
-        dataset = await receive_csv(request, conn, ctx, None)  # the kind comes with the form
+        made = await receive_csv(request, conn, ctx, None)  # the kind comes with the form
     except UploadProblem as problem:
         return _datasets_view(request, conn, ctx, status=problem.status, problem=problem)
-    return RedirectResponse(f"/projects/{pid}/datasets/{dataset.id}", 303)
+    if isinstance(made, Job):  # a ZIP of images
+        return RedirectResponse(f"/projects/{pid}/jobs/{made.id}", 303)
+    return RedirectResponse(f"/projects/{pid}/datasets/{made.id}", 303)
 
 
 @router.post("/projects/{pid}/datasets/database")

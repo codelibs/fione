@@ -6,5 +6,6 @@ from fione.jobs import (  # noqa: F401
     database_import_handler,
     explain_handler,
     export_handler,
+    images_handler,
     module_handler,
 )

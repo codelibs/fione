@@ -332,3 +332,26 @@ def test_events_fail_fast_on_a_page_that_cannot_make_progress(page):
     with pytest.raises(FioneError, match="unexpected response"):
         list(Job(client, job_json()).events(after=5, follow=True))
     assert len(seen) == 1
+
+
+def test_an_upload_read_by_a_job_is_waited_for(clock, tmp_path):
+    states = iter(["running", "done"])
+    archive = tmp_path / "pets.zip"
+    archive.write_bytes(b"PK")
+
+    def handler(request):
+        if request.method == "POST":
+            return httpx.Response(202, json={"job_id": 3})
+        if request.url.path.endswith("/jobs/3"):
+            status = next(states, "done")
+            result = {"dataset_id": 9, "n_rows": 2, "skipped": {"unsupported": 1}}
+            return httpx.Response(200, json=job_json(status, result=result))
+        return httpx.Response(200, json={"id": 9, "name": "pets"})
+
+    client, seen = scripted(handler)
+    assert client.upload("p", archive, "pets") == {
+        "id": 9,
+        "name": "pets",
+        "skipped": {"unsupported": 1},
+    }
+    assert seen[-1].url.path == "/api/v1/projects/p/datasets/9"

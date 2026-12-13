@@ -19,6 +19,7 @@ from fione.api.downloads import tmp_dir
 from fione.api.errors import ApiError
 from fione.api.routes_datasets import ingest_upload
 from fione.api.security import origin_matches, tokens_equal
+from fione.jobs.store import Job
 from fione.modules.registry import redact
 from fione.projects.ingest import IngestError
 from fione.projects.service import Dataset, DatasetType
@@ -33,6 +34,7 @@ INGEST_ERRORS = (
     ("the gzip file is damaged", "upload.error.gzip"),
     ("the gzip file holds a tar archive", "upload.error.archive"),
     ("no data rows", "upload.error.no_rows"),
+    ("image files are not read here", "upload.error.no_image_model"),
     ("could not parse the CSV", "upload.error.parse"),
     ("could not parse the JSON", "upload.error.json_parse"),
     ("the JSON is not valid UTF-8", "upload.error.json_parse"),
@@ -134,9 +136,12 @@ def _ingest_problem(error: IngestError) -> UploadProblem:
     return UploadProblem(422, "upload.error.invalid", text)
 
 
-async def receive_csv(request: Request, conn, ctx: Ctx, type_: DatasetType | None) -> Dataset:
+async def receive_csv(
+    request: Request, conn, ctx: Ctx, type_: DatasetType | None, after: dict | None = None
+) -> Dataset | Job:
     """Read the posted form (``csrf_token``, one ``file`` and, when ``type_`` is None, the
-    dataset ``kind``) and ingest the CSV."""
+    dataset ``kind``) and ingest the CSV. A ZIP of images gives the job that reads it, with
+    ``after`` (where its page leads once done) in the job's payload."""
     settings = request.app.state.settings
     try:
         form = await read_form(request, tmp_dir(settings), max_fields=1 if type_ else 2)
@@ -156,7 +161,14 @@ async def receive_csv(request: Request, conn, ctx: Ctx, type_: DatasetType | Non
             raise UploadProblem(422, "upload.error.missing")
         try:
             return await ingest_upload(
-                request, conn, ctx.project.id, dataset_name(upload.filename), type_, upload
+                request,
+                conn,
+                ctx.project.id,
+                dataset_name(upload.filename),
+                type_,
+                upload,
+                images_owner=ctx.auth.user.id,
+                after=after,
             )
         except ApiError as e:  # 413: over max_upload_bytes
             raise UploadProblem(e.status, "upload.error.too_large") from e

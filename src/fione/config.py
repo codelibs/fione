@@ -106,6 +106,9 @@ class Settings(BaseSettings):
     # a reverse proxy that sets them; otherwise clients could choose their own address.
     trust_proxy: bool = False
     max_upload_bytes: int = 2**30
+    # The network that turns an uploaded ZIP of images into features (the DINOv2 ONNX file the
+    # images are built with); without it such a file is refused.
+    image_model_path: Path | None = None
     # First-admin setup token; when unset, one is generated into <data_dir>/setup-token.
     setup_token: str | None = None
     # Fione's origin as browsers reach it (behind a TLS proxy Fione cannot know its scheme):

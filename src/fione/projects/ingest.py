@@ -11,7 +11,7 @@ import sqlite3
 import tempfile
 import zipfile
 import zlib
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import BinaryIO
 
@@ -29,7 +29,7 @@ from fione.data.numbers import MAX_EXACT_FLOAT_INT as _MAX_EXACT_FLOAT_INT
 from fione.data.numbers import NULL_TEXTS as _NULL_TEXTS
 from fione.data.numbers import PLAIN_NUMBER as _PLAIN_NUMBER
 from fione.data.numbers import THOUSANDS_NUMBER, marked_numbers  # noqa: F401
-from fione.projects import documents, service
+from fione.projects import documents, images, service
 from fione.projects.service import Dataset, DatasetType
 from fione.schema import clean_text
 from fione.storage import Storage
@@ -739,6 +739,8 @@ def _binary_form(path: Path) -> str | None:
         documents.check_directory(path)
         with zipfile.ZipFile(path) as archive:
             names = archive.namelist()
+            office = "xl/workbook.xml" in names or "[Content_Types].xml" in names
+            pictures = not office and images.is_images([n for n, _ in documents._entries(archive)])
     except documents.DocumentsError as e:
         raise IngestError(str(e)) from None
     except Exception as e:  # BadZipFile, or a name that is not the UTF-8 it says it is
@@ -749,7 +751,7 @@ def _binary_form(path: Path) -> str | None:
         return "excel"
     if "[Content_Types].xml" in names:  # one Word or PowerPoint file, not an archive of them
         raise IngestError("the zip file is not an Excel workbook (.xlsx or .xlsm)")
-    return "documents"
+    return "images" if pictures else "documents"
 
 
 def _plain_type(dtype: pa.DataType) -> pa.DataType:
@@ -1152,7 +1154,7 @@ def skipped_documents(storage: Storage, dataset: Dataset) -> dict[str, int]:
         return documents.skipped(f)
 
 
-def ingest_csv(
+def ingest_csv[T](
     storage: Storage,
     conn: sqlite3.Connection,
     project_id: str,
@@ -1163,7 +1165,8 @@ def ingest_csv(
     max_bytes: int = 2**30,
     tmp_dir: Path | None = None,
     block_size: int = _BLOCK_SIZE,
-) -> Dataset:
+    on_images: Callable[[Path], T] | None = None,
+) -> Dataset | T:
     """Convert an uploaded CSV, JSON array of objects, JSON Lines, Parquet or Excel file, or a
     ZIP of documents, as it is or compressed with gzip, to Parquet in storage and record it as a
     dataset (see ``_binary_form`` and ``_json_form`` for how they are told apart).
@@ -1174,6 +1177,9 @@ def ingest_csv(
     file, a Parquet file, a workbook or a ZIP that only what it holds takes past it) and
     ``IngestError`` for an unreadable file.
     Nothing is left in storage or the database unless the dataset is fully recorded.
+
+    A ZIP of images takes too long to be read here: it is handed to ``on_images``, whose answer
+    is returned, and refused without it.
     """
     service.require_project(conn, project_id)
     with tempfile.TemporaryDirectory(dir=tmp_dir) as work:
@@ -1181,6 +1187,12 @@ def ingest_csv(
         _spool(stream, raw, max_bytes)
         _gunzip(raw, max_bytes)
         kind = _binary_form(raw)
+        if kind == "images":
+            if on_images is None:
+                raise IngestError(
+                    "a zip file of images is uploaded on the datasets screen or with the REST API"
+                )
+            return on_images(raw)
         if kind == "documents":
             n_rows, schema = _convert_documents(raw, parquet, Path(work), max_bytes)
             return _register(storage, conn, project_id, name, type, parquet, n_rows, schema)
@@ -1258,6 +1270,20 @@ def _register(
             # Never mask the original error (a JobAbort must stay a JobAbort).
             log.exception("could not remove the object %s", key)
         raise
+
+
+def register_table(
+    storage: Storage,
+    conn: sqlite3.Connection,
+    project_id: str,
+    name: str,
+    type: DatasetType,
+    parquet: Path,
+) -> Dataset:
+    """Store a Parquet file made by a job as a dataset (all or nothing, as an upload)."""
+    meta = pq.read_metadata(parquet)
+    schema = meta.schema.to_arrow_schema()
+    return _register(storage, conn, project_id, name, type, parquet, meta.num_rows, schema)
 
 
 def _frame_schema(frame: pd.DataFrame, fallback_types: dict[str, pa.DataType]) -> pa.Schema:

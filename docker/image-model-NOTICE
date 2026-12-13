@@ -1,0 +1,8 @@
+dinov2-small.onnx is the DINOv2 ViT-S/14 network of Meta AI, Copyright (c) Meta Platforms, Inc.
+and affiliates, released under the Apache License 2.0 (the LICENSE file beside this one):
+https://github.com/facebookresearch/dinov2
+
+The file is the ONNX form of https://huggingface.co/facebook/dinov2-small (license: apache-2.0),
+taken unmodified from https://huggingface.co/onnx-community/dinov2-small
+revision 8b1f705a3a7f6f062f6bdd21986c1583d3ef105d, file onnx/model.onnx,
+SHA-256 f22797eabf810a75e41de68d378541ebea372122b25c4ce3ef25ff618250c20a.

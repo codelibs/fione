@@ -112,6 +112,16 @@ What this release does not do, or does with a catch. Japanese summary at the end
   one that only restricts printing or copying is. The rows of PDFs
   come after those of the other documents. The upload request stays open while the documents are
   read, so a reverse proxy may give up first (raise its read timeout).
+- **A ZIP of images** gives 384 features of each picture (DINOv2 ViT-S/14, its class token) and
+  nothing else: no captions, file dates or text in the picture. Only the centre square of a
+  picture is looked at (shortest edge to 256 pixels, centre 224 by 224), so what is near the ends of
+  a wide or tall one is not seen. JPEG and PNG only (30 MiB and 50 megapixels a picture, 10,000
+  files a ZIP); a ZIP with any document in it is read as documents instead, and its pictures are
+  left out. The job reads a few pictures a second to a few dozen, on two threads of the CPU. A
+  one-time upload URL, a run URL (`train_and_predict`) and `upload_dataset` do not take images.
+  Images are not read on an Intel Mac, which ONNX Runtime has no build for.
+  Fione Serving has no image model: it takes the feature columns. The `image_` columns say
+  nothing by themselves in explanations.
 - **PDFs are parsed in a separate process**, with a time limit for each file and, on Linux only,
   a limit of 2 GiB of address space (macOS does not enforce one, so there a crafted PDF can take
   more memory). The ZIP itself, text files and Word files are read in the web process. Each of the
@@ -536,6 +546,7 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - Excel のアップロードは先頭のシートだけを読み、数式は保存されている値として読みます（値を保存しないプログラムが書いたブックでは空のセルになります）。ブックの読み込みは Web プロセスで行い、同じ表の CSV よりずっと時間がかかります。Parquet の文字列の列は、すべての値が数でも文字列のままです（ファイルがそう宣言しているためです）。`DELTA_BYTE_ARRAY` で保存した文字列のリストの列は、読むまで大きさが分からないため、小さいもの以外は受け付けません。大きな `DELTA_BYTE_ARRAY` の文字列の列が多いファイルは数行ずつ読むため、100 万行で 1 分ほどかかることがあります。
 - 文書の ZIP から取り出すのは各文書のテキストだけです。PDF はテキスト層のみ（OCR はしないので、スキャンしたページからは何も取れません）で、順序はファイルに保存されたとおりです。Word は `.docx` の本文のみ（ヘッダー・フッター・脚注・コメントは読まず、`.doc` は読めません）。画像は読みません。読まなかったファイルは理由ごとの件数だけを示し、名前は示しません。OS やエディターが加えるファイル（`__MACOSX`、`.` で始まる名前、`~$` のロックファイル、`Thumbs.db`、`desktop.ini`）は数えずに除きます。上限は、1 万ファイル、PDF と Word は 1 ファイル 100 MiB（Word 本文の XML は 20 MiB）、1 文書のテキストは 10 MiB、PDF は 1 ファイル 2,000 ページ・60 秒、ZIP 全体で 4 分、展開した文書とそのテキストはそれぞれアップロードの上限までです。展開するのは無圧縮と Deflate の項目だけです。開くのにパスワードが必要な PDF は読みません（印刷やコピーだけを制限したものは読みます）。PDF の行は他の文書の行の後に並びます。読み取りの間はアップロードのリクエストが開いたままなので、リバースプロキシが先に打ち切ることがあります（読み取りのタイムアウトを延ばしてください）。
 - PDF は別のプロセスで解析し、1 ファイルごとの時間の上限と、Linux では 2 GiB のアドレス空間の上限を設けます（macOS は上限を適用しないため、細工した PDF がそれ以上のメモリを使うことがあります）。ZIP の展開、テキストと Word の読み取りは Web プロセスで行います。文書の ZIP は同時に 2 つまで読み込み、3 つ目はどれかが終わるまで受け付けません。
+- 画像の ZIP（`.jpg`・`.jpeg`・`.png`。文書が 1 つでもあれば文書の ZIP として読み、画像は除きます）は、1 枚を 1 行にし、学習済みのネットワーク（DINOv2 ViT-S/14）が読み取る 384 個の数値だけを列にします。画像は中央の正方形だけを見るため（短辺を 256 ピクセルにして中央の 224×224）、横長や縦長の画像の端は見ません。上限は 1 枚 30 MiB と 5,000 万画素、ZIP あたり 1 万ファイルです。読み込みは CPU の 2 スレッドで行うジョブです。一度きりのアップロード URL、実行用 URL（`train_and_predict`）、`upload_dataset` は画像を受け付けません。Fione Serving は画像を読まず、特徴量の列を受け取ります。Intel Mac では ONNX Runtime がないため画像を読めません。
 - データベースからの取り込みでは、接続に使うデータベースのアカウントが本当の境界です。クエリは 1 文だけで、読み取り専用トランザクションと制限時間のもとで実行しますが、副作用のある関数や、権限の強いアカウントによるファイルの読み書きは防げません。接続には読み取り専用のアカウントを使ってください。クエリの文面と、それに対するデータベースのメッセージは、プロジェクトを読める全員に見えます。取り込みはクエリの実行中（最長 `timeout_secs`）短いジョブの枠を 1 つ使うので、長いクエリが重なると予測や説明が待たされます。行はまとめて読みますが、1 行は丸ごと受け取ってから拒否するため、非常に大きな値（PostgreSQL で約 1 GB、MySQL では `max_allowed_packet` まで）が 1 つあると、実行中の取り込みごとにその分のメモリを使います。
 - 学習・バッチ予測・Python モジュールはデータセット全体をメモリに読み込みます。16 コアの Mac で、150 MB の CSV（20 万行 × 42 列）で最大約 1.9 GB、750 MB の CSV（100 万行 × 42 列）で約 2.5 GB でした（うち約 1.5〜1.7 GB はデータの大きさによらない分）。メモリは 4 GB 以上を目安にしてください。Linear と DeepLearning は文字列列を最大 15 列に展開したコピー（分割ごとにさらにコピー）を使うため、そのコピーが 1 億セルを超えるときは、通知を出してこの 2 種類を実行から外します。
 - CV のスコアはやや楽観的です（早期終了とアンサンブルの重みが同じ fold の予測で決まるため）。正直な数値は、学習に使わないテストデータで確かめてください。

@@ -257,7 +257,7 @@ def job_out(job: Job, *, admin: bool) -> dict:
         "project_id": job.project_id,
         "owner_id": job.owner_id,
         "status": job.status.value,
-        "payload": job.payload,
+        "payload": {k: v for k, v in job.payload.items() if k != "key"},
         "result": result,
         "message": job.message if admin else _first_line(job.message),
         "stop_reason": (result or {}).get("stop_reason"),
