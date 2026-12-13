@@ -605,7 +605,11 @@ months, say), use the built-in **Rows to forecast several periods ahead** module
 (`forecast_rows`). It reads a table with one row per date of each series: name the column of
 dates (`time`, a date column or text such as `2015-07-01`), the number to forecast (`target`),
 the columns that identify a series (`by`, such as the shop; none for a single series) and the
-number of periods to forecast (`horizon`). Other columns are left out.
+number of periods to forecast (`horizon`). Name in `known` the columns whose value for a date is
+settled before that date, such as a price, a planned promotion or a holiday: each row then holds
+the value at the date forecast, not at the date it is forecast from. An attribute of a series that
+never changes (the region of a shop) can be named in `by` with the series columns, and is then on
+every row. Other columns are left out.
 
 1. Run it with `mode` `train`. Each row of the result is what was known of a series at one date,
    a number of periods ahead (`steps_ahead`), the date so reached (under the name of the date
@@ -622,6 +626,9 @@ number of periods to forecast (`horizon`). Other columns are left out.
    earlier values, and the screen leaves it checked.
 3. Run the module on the same history again, with `mode` `forecast` and every other setting as
    before. The result has one row for each period to forecast of each series, without the target.
+   With `known` columns, first add to the history one row for each period to forecast of each
+   series, with those values and an empty target; a period without such a row is forecast with the
+   values empty, and the job says how many.
 4. Press **Make predictions** on the model, choose that dataset (**Use this dataset**), keep the
    series and date columns, and press **Predict**.
 
