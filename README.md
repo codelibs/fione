@@ -20,7 +20,8 @@ Documentation: [fione.codelibs.org](https://fione.codelibs.org/) (English) and
   predictions as a CSV; the result page also shows the reasons for the first rows.
 - **AutoML screens** for experts (the detailed view): column statistics and charts,
   correlations, leak warnings, every training setting, the job list, leaderboards, variable
-  importance, score history, CV metrics, model export and import.
+  importance, score history, CV metrics, model export and import, and export as an MLflow model
+  directory.
 - **Model explanations**: diagnostics from the cross-validation predictions (confusion matrix,
   per-class metrics, ROC and precision-recall curves, calibration, residuals, and for two classes
   the counts and profit at each decision threshold), importance from
