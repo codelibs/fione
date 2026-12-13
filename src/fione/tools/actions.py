@@ -6,7 +6,7 @@ write access to the project, the same job. The chat assistant never lists or cal
 
 import pyarrow as pa
 
-from fione.auth.roles import can_access_project
+from fione.auth.roles import Scope, can_access_project
 from fione.engine.config import ALGORITHMS, TargetError
 from fione.jobs.store import Job
 from fione.models import service as models
@@ -157,7 +157,8 @@ for _tool in (
         "propose_training_config suggests one. It also takes `algorithms` or "
         "`exclude_algorithms` (names among " + ", ".join(ALGORITHMS) + "), `weight_column` "
         "(how much each row counts) and `monotone_constraints` ({column: 1 or -1}: the "
-        "prediction never falls, or never rises, with the column; regression or two classes). "
+        "prediction never falls, or never rises, with the column; regression or two classes, "
+        "there the probability of the class that sorts second). "
         "`extra_dataset_ids` lists other train datasets "
         "of the project (with the target and the same columns) whose rows are only learned "
         "from, never validated.",
@@ -177,6 +178,7 @@ for _tool in (
         ),
         False,
         _start_training,
+        frozenset({Scope.TRAIN}),
     ),
     Tool(
         "start_batch_predict",

@@ -6,9 +6,18 @@ from contextlib import closing
 
 import pytest
 
-from api_helpers import PW, add_user, connect, iris_csv, login, make_settings
+from api_helpers import (
+    PW,
+    add_user,
+    connect,
+    connected_client,
+    iris_csv,
+    login,
+    make_settings,
+)
 from fione.api.app import create_app
 from fione.assistant import store as assistant_store
+from fione.auth import oauth
 from fione.auth import service as auth_service
 from fione.auth.roles import Role
 from fione.jobs import store as jobs_store
@@ -23,9 +32,12 @@ from fione.web import (
     automl,
     easyml,
     models_ui,
+    module_run,
     modules_ui,
     sharing_ui,
+    surrogate_ui,
     views,
+    whatif,
 )
 from web_helpers import iris_test_csv, make_proposal, make_world
 
@@ -69,6 +81,9 @@ EASYML_ROUTES = {
     ("GET", P + "/models/{model}/predict"): (303, 200, 200, 403, 404),
     ("POST", P + "/models/{model}/predict"): (401, 303, 303, 403, 404),
     ("POST", P + "/models/{model}/predict/run"): (401, 303, 303, 403, 404),
+    ("GET", P + "/models/{model}/what-if"): (303, 200, 200, 200, 404),
+    ("POST", P + "/models/{model}/what-if"): (401, 200, 200, 200, 404),
+    ("GET", P + "/models/{model}/rules"): (303, 422, 422, 422, 404),  # the test model has no data
 }
 PERSONAS = {"anonymous": None, "owner": "ed", "editor": "co", "viewer": "vi", "stranger": "st"}
 ROUTE_PATHS = {  # the router's path -> the table's template
@@ -84,6 +99,8 @@ ROUTE_PATHS = {  # the router's path -> the table's template
     "/projects/{pid}/models/{mid}/summary": P + "/models/{model}/summary",
     "/projects/{pid}/models/{mid}/predict": P + "/models/{model}/predict",
     "/projects/{pid}/models/{mid}/predict/run": P + "/models/{model}/predict/run",
+    "/projects/{pid}/models/{mid}/what-if": P + "/models/{model}/what-if",
+    "/projects/{pid}/models/{mid}/rules": P + "/models/{model}/rules",
 }
 
 
@@ -105,6 +122,7 @@ def easyml_request(world, method, template, csrf, project=None, objects=None):
         "/run": {"target": "species", "inputs": ["petal width (cm)"], "task": "classification"}
         | {"runtime": "1"},
         "/cancel": {},
+        "/what-if": {"row": "1"},
     }
     form = next(f for suffix, f in forms.items() if path.endswith(suffix))
     return client.post(path, data=token | form, follow_redirects=False)
@@ -193,6 +211,7 @@ ADMIN_PAGE = (303, 403, 403, 403, 403, 200)
 ADMIN_POST = (401, 403, 403, 403, 403, 303)
 MODEL_ROUTES = {
     ("GET", P + "/models"): READ,
+    ("GET", P + "/models/compare"): READ,
     ("POST", P + "/models/export"): (401, 303, 303, 303, 404, 303),  # readers may export
     ("GET", P + "/models/import"): ADMIN_PAGE,
     ("POST", P + "/models/import"): ADMIN_POST,
@@ -204,6 +223,7 @@ MODEL_ROUTES = {
 }
 MODEL_PATHS = {
     "/projects/{pid}/models": P + "/models",
+    "/projects/{pid}/models/compare": P + "/models/compare",
     "/projects/{pid}/models/export": P + "/models/export",
     "/projects/{pid}/models/import": P + "/models/import",
     "/projects/{pid}/models/{mid}": P + "/models/{model}",
@@ -217,8 +237,21 @@ MODULE_PERSONAS = {"anonymous": None, "viewer": "gv", "editor": "ed", "admin": "
 MODULE_ROUTES = {
     ("GET", "/modules"): (303, 200, 200, 200),
     ("GET", "/modules/upload"): (303, 403, 403, 200),
+    ("GET", "/modules/{module_id}/run"): (303, 200, 200, 200),
     ("POST", "/modules/upload"): (401, 403, 403, 303),
     ("POST", "/modules/{module_id}/delete"): (401, 403, 403, 303),
+}
+# Running a module on a dataset x the AutoML personas; the posted form is valid.
+RUN = P + "/datasets/{train}/modules"
+MODULE_RUN_ROUTES = {
+    ("GET", RUN): WRITE_PAGE,
+    ("GET", RUN + "/cslice"): WRITE_PAGE,
+    ("POST", RUN + "/cslice"): WRITE_POST,
+}
+MODULE_RUN_PATHS = {
+    ("GET", "/projects/{pid}/datasets/{did}/modules"): ("GET", RUN),
+    ("GET", "/projects/{pid}/datasets/{did}/modules/{module_id}"): ("GET", RUN + "/cslice"),
+    ("POST", "/projects/{pid}/datasets/{did}/modules/{module_id}"): ("POST", RUN + "/cslice"),
 }
 MODULE_SOURCE = b"""
 MODULE = {"name": "Add", "kind": "frame", "params": {"type": "object", "properties": {}}}
@@ -238,6 +271,7 @@ ACCOUNT_ROUTES = {
     ("POST", "/account/password"): (401, 303, 303, 303),
     ("POST", "/account/tokens"): (401, 303, 303, 303),
     ("POST", "/account/tokens/{tid}/revoke"): (401, 303, 303, 303),
+    ("POST", "/account/clients/{gid}/revoke"): (401, 303, 303, 303),
 }
 ADMIN_ROUTES = {
     ("GET", "/admin/users"): (303, 403, 403, 200),
@@ -328,7 +362,11 @@ def global_request(world, method, template, csrf, username):
     with closing(connect(client)) as conn:
         ids = dict(conn.execute("SELECT username, id FROM users").fetchall())
         token, _ = auth_service.create_token(conn, ids[username or "st"], "mine")
+        owner = auth_service.get_user(conn, ids[username or "st"])
+        connected_client(conn, owner, "http://localhost")
+        (grant,) = oauth.list_grants(conn, owner.id)
     path = template.replace("{uid}", str(ids["st"])).replace("{tid}", str(token.id))
+    path = path.replace("{gid}", str(grant.id))
     if method == "GET":
         return client.get(path, follow_redirects=False)
     form = next((f for suffix, f in GLOBAL_FORMS.items() if path.endswith(suffix)), {})
@@ -370,7 +408,11 @@ def test_table_covers_every_ui_route():
     """Adding a UI route without a row fails here."""
     routes = {(m, r.path) for r in views.router.routes for m in r.methods - {"HEAD"}}
     assert routes == set(UI_ROUTES)
-    routes = {(m, ROUTE_PATHS[r.path]) for r in easyml.router.routes for m in r.methods - {"HEAD"}}
+    routes = {
+        (m, ROUTE_PATHS[r.path])
+        for r in (*easyml.router.routes, *whatif.router.routes, *surrogate_ui.router.routes)
+        for m in r.methods - {"HEAD"}
+    }
     assert routes == set(EASYML_ROUTES)
     routes = {(m, AUTOML_PATHS[r.path]) for r in automl.router.routes for m in r.methods - {"HEAD"}}
     assert routes == set(AUTOML_ROUTES)
@@ -380,6 +422,10 @@ def test_table_covers_every_ui_route():
     assert routes == set(MODEL_ROUTES)
     routes = {(m, r.path) for r in modules_ui.router.routes for m in r.methods - {"HEAD"}}
     assert routes == set(MODULE_ROUTES)
+    routes = {
+        MODULE_RUN_PATHS[m, r.path] for r in module_run.router.routes for m in r.methods - {"HEAD"}
+    }
+    assert routes == set(MODULE_RUN_ROUTES)
     routes = {(m, r.path) for r in account_ui.router.routes for m in r.methods - {"HEAD"}}
     assert routes == set(ACCOUNT_ROUTES)
     routes = {(m, r.path) for r in admin_ui.router.routes for m in r.methods - {"HEAD"}}
@@ -516,6 +562,36 @@ def test_module_route(make_client, route, persona):
     assert r.status_code == expected, r.text
     if expected in (403, 404):
         assert "text/html" in r.headers["content-type"]
+
+
+def module_run_request(world, method, template, csrf, objects=None):
+    path = world.path(template, None, objects)
+    if method == "GET":
+        return world.client.get(path, follow_redirects=False)
+    data = {"csrf_token": csrf or "", "p.columns": "species"}
+    return world.client.post(path, data=data, follow_redirects=False)
+
+
+@pytest.mark.parametrize("persona", list(AUTOML_PERSONAS))
+@pytest.mark.parametrize("route", sorted(MODULE_RUN_ROUTES))
+def test_module_run_route(make_client, route, persona):
+    world = make_world(make_client())
+    csrf = world.login(AUTOML_PERSONAS[persona])
+    expected = MODULE_RUN_ROUTES[route][list(AUTOML_PERSONAS).index(persona)]
+    r = module_run_request(world, *route, csrf)
+    assert r.status_code == expected, r.text
+    if expected == 303 and persona == "anonymous":
+        assert r.headers["location"].startswith("/login?next=")
+    if expected in (403, 404):
+        assert "text/html" in r.headers["content-type"]
+
+
+@pytest.mark.parametrize("route", sorted(MODULE_RUN_ROUTES))
+def test_module_run_ids_of_another_project_are_404(make_client, route):
+    world = make_world(make_client())
+    csrf = world.login("ed")
+    r = module_run_request(world, *route, csrf, objects=world.q)
+    assert r.status_code == 404, r.text
 
 
 @pytest.mark.parametrize("persona", list(AUTOML_PERSONAS))

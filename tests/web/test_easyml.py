@@ -1793,8 +1793,9 @@ def test_the_result_keeps_contribution_columns_apart(make_client):
 
     world = make_world(make_client())
     names = [f"contrib_c{i}" for i in range(easyml.RESULT_CONTRIB_COLUMNS + 5)]
-    header = ["predict", "p_a", *names, "contrib_bias", "x", "input_contrib_c0"]
-    line = ["a", "0.5", *["0.1"] * len(names), "0.2", "1", "2"]
+    reasons = ["reason_1", "reason_1_effect"]
+    header = ["predict", "p_a", *names, "contrib_bias", *reasons, "x", "input_contrib_c0"]
+    line = ["a", "0.5", *["0.1"] * len(names), "0.2", "c0", "0.1", "1", "2"]
     data = io.BytesIO(("\n".join([",".join(header), ",".join(line)]) + "\n").encode())
     with closing(connect(world.client)) as conn:
         storage = world.client.app.state.storage
@@ -1812,7 +1813,8 @@ def test_the_result_keeps_contribution_columns_apart(make_client):
     page = world.client.get(world.path("/projects/{p}/jobs/") + f"{job.id}/result").text
     main, details = page.split('<details class="details', 1)
     heads = re.findall(r'<th scope="col"[^>]*>([^<]+)</th>', main)
-    assert heads == ["predict", "p_a", "x", "input_contrib_c0"]
+    assert heads == ["predict", "p_a", *reasons, "x", "input_contrib_c0"]
+    assert i18n.t("en", "result.reasons_explain")[:20] in main
     shown = re.findall(r'<th scope="col"[^>]*>([^<]+)</th>', details)
     assert shown == names[: easyml.RESULT_CONTRIB_COLUMNS]
     assert f"and {len(names) + 1 - easyml.RESULT_CONTRIB_COLUMNS} more" in details

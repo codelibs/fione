@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}{{ t('modules.run') }} · {{ module.name }}{% endblock %}
+{% block content %}
+<div class="container page page-narrow">
+  <p><a href="/modules">{{ icon("back", "icon icon-sm") }} {{ t('modules.title') }}</a></p>
+  <header class="page-header">
+    <h1 class="page-header__title">{{ module.name }}</h1>
+    <p class="page-header__lead text-muted">{{ t('modules.choose_dataset') }}</p>
+  </header>
+  {% for project, datasets in groups %}
+  <section class="card card-padded stack-tight" aria-labelledby="project-{{ loop.index }}">
+    <h2 class="section-header__title" id="project-{{ loop.index }}">{{ project.name }}</h2>
+    <ul role="list" class="stack-tight">
+      {% for d in datasets %}
+      <li><a href="/projects/{{ project.id }}/datasets/{{ d.id }}/modules/{{ module.id }}">{{ d.name }}</a> <span class="text-muted text-sm">{{ t('project.dataset_size', rows="{:,}".format(d.n_rows), cols="{:,}".format(d.n_cols)) }}</span></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% else %}
+  <p class="empty-line text-muted">{{ t('modules.no_datasets') }}</p>
+  {% endfor %}
+</div>
+{% endblock %}

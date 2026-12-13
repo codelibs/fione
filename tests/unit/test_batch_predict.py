@@ -277,6 +277,11 @@ def bin_():
     return binary()
 
 
+def added_columns(model) -> list[str]:
+    """Every column that asking for contributions adds."""
+    return [*batch.contribution_columns(model), *batch.reason_columns(model)]
+
+
 def contributions_of(out: pd.DataFrame, model) -> pd.DataFrame:
     return out[batch.contribution_columns(model)]
 
@@ -323,12 +328,12 @@ def test_contributions_sum_to_the_prediction(kind, cls, bin_, reg):
 def test_contribution_columns_come_after_the_predictions_and_before_the_inputs(cls, reg):
     df = features(10)
     out = batch_predict(cls, df, contributions=True)
-    assert list(out.columns) == ["predict", *PROBA, *batch.contribution_columns(cls), *df.columns]
+    assert list(out.columns) == ["predict", *PROBA, *added_columns(cls), *df.columns]
     out = batch_predict(reg, df, ["color"], contributions=True)
-    assert list(out.columns) == ["predict", *batch.contribution_columns(reg), "color"]
+    assert list(out.columns) == ["predict", *added_columns(reg), "color"]
     assert all(out[c].dtype == float for c in batch.contribution_columns(reg))
     pd.testing.assert_frame_equal(
-        out.drop(columns=batch.contribution_columns(reg)), batch_predict(reg, df, ["color"])
+        out.drop(columns=added_columns(reg)), batch_predict(reg, df, ["color"])
     )
 
 
@@ -338,7 +343,7 @@ def test_colliding_input_columns_are_renamed(cls):
     assert list(out.columns) == [
         "predict",
         *PROBA,
-        *batch.contribution_columns(cls),
+        *added_columns(cls),
         "x",
         "幅",
         "color",
@@ -401,7 +406,7 @@ def test_an_empty_frame_with_contributions_has_the_columns(cls):
     df = features().iloc[:0]
     out = batch_predict(cls, df, contributions=True)
     assert len(out) == 0
-    assert list(out.columns) == ["predict", *PROBA, *batch.contribution_columns(cls), *df.columns]
+    assert list(out.columns) == ["predict", *PROBA, *added_columns(cls), *df.columns]
 
 
 def test_columns_the_rows_to_predict_mostly_lack_are_reported(reg):
@@ -441,6 +446,29 @@ def test_number_inputs_outside_the_training_range_are_reported(reg):
     assert batch.outside_notice(old, df) is None
 
 
+def test_unseen_categories_in_a_batch_are_reported(reg):
+    df = features(40)
+    df.loc[:9, "color"] = "purple"
+    notice = batch.unseen_notice(reg, df)
+    assert notice["kind"] == "categories_unseen"
+    assert notice["columns"] == [{"column": "color", "share": 0.25}]
+    assert "color (25% of the rows)" in notice["message"]
+    assert "purple" not in notice["message"]
+    assert batch.unseen_notice(reg, features(40)) is None
+    assert batch.unseen_notice(reg, df.head(5)) is None  # too few rows to speak of a share
+
+
+def test_row_warnings_name_the_columns_and_the_problem(reg):
+    df = features(3)
+    df.loc[1, "color"] = "purple"
+    df.loc[2, "x"] = 50.0
+    assert batch.row_warnings(reg, df) == [
+        [],
+        [{"column": "color", "problem": "unseen_value"}],
+        [{"column": "x", "problem": "outside_range"}],
+    ]
+
+
 def test_a_column_learned_as_thousands_separated_text_but_read_as_numbers_is_refused():
     model = thousands_text_regressor()
     text = features(10).assign(color=["1,200", "2,500", "13,000", *["2,500"] * 7])
@@ -449,7 +477,7 @@ def test_a_column_learned_as_thousands_separated_text_but_read_as_numbers_is_ref
     with pytest.raises(PredictInputError) as e:
         batch_predict(model, numbers)
     assert str(e.value) == (
-        "column 'color' was learned as text with thousands separators (such as '1,200'), but "
+        "column 'color' was learned as text with thousands separators, but "
         "the file now reads it as numbers: train the model again on the current upload"
     )
 
@@ -462,7 +490,7 @@ def test_a_column_learned_as_text_with_blanks_around_numbers_but_read_as_numbers
     with pytest.raises(PredictInputError) as e:
         batch_predict(model, numbers)
     assert str(e.value) == (
-        "column 'color' was learned as text with blanks around its numbers (such as ' 12'), but "
+        "column 'color' was learned as text with blanks around its numbers, but "
         "the file now reads it as numbers: train the model again on the current upload"
     )
 
@@ -503,3 +531,32 @@ def test_a_numeric_column_given_thousands_separated_text_is_refused(reg):
     assert str(e.value) == (
         "column 'x' must hold numbers, but has values such as ['1,500', '2,500']"
     )
+
+
+def test_the_reasons_are_the_largest_contributions_of_each_row(cls):
+    df = features(30)
+    out = batch_predict(cls, df, [], contributions=True)
+
+    assert (
+        list(out.columns)[-6:]
+        == batch.reason_columns(cls)
+        == [
+            "reason_1",
+            "reason_1_effect",
+            "reason_2",
+            "reason_2_effect",
+            "reason_3",
+            "reason_3_effect",
+        ]
+    )
+    effects = contributions_of(out, cls).drop(columns="contrib_bias")
+    for i in range(len(out)):
+        largest = effects.iloc[i].abs().sort_values(ascending=False, kind="stable")[:3]
+        assert [out[f"reason_{n}"][i] for n in (1, 2, 3)] == [
+            name.removeprefix("contrib_") for name in largest.index
+        ]
+        for n in (1, 2, 3):
+            assert out[f"reason_{n}_effect"][i] == effects[f"contrib_{out[f'reason_{n}'][i]}"][i]
+
+    taken = batch.included_columns(cls, ["reason_1", "x"], contributions=True)
+    assert taken == {"input_reason_1": "reason_1", "x": "x"}
