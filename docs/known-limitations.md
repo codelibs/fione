@@ -86,6 +86,12 @@ What this release does not do, or does with a catch. Japanese summary at the end
   A model trained with a text embedding backend is not exported this way.
 - **Only the latest export of all models is kept** per project; a new export replaces it.
   Anyone who can read the project can start an export.
+- **A batch prediction compares its rows with the training rows only while the training dataset
+  exists** (not for fewer than 100 rows, imported models, Fione Serving or `predict`). The check reads a sample
+  of both, over the model's number and category columns that no other notice of the job named,
+  and says which columns tell the two apart. It does not stop the prediction, and a notice does not mean the predictions are wrong: it
+  is expected, for example, when later rows of a time series are predicted. When the check itself
+  fails, it is only logged.
 - **Excel uploads read the first sheet only**, and a formula as the value saved with it (a
   workbook written by a program that saves no values gives empty cells). A workbook is read in
   the web process and takes far longer than a CSV of the same table. A Parquet text column
@@ -467,6 +473,7 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - 予測する数値が、2 つの数値の列の積や比（の一定倍）に見える場合（面積あたりの価格に面積を掛けた価格など）は、提案と分析画面が注意を出します（値が 21 種類以上あり、中央値の 5% 以内の行が半分以下の目的変数で、3 つとも 0 より大きい行の 90% 以上が 5% 以内に収まり、その 3 つの値の組み合わせが 1,000 通り以上ある場合。単位は問いません）。目的変数と対数で相関の高い数値列から 15 列を組にし、最大 3 組を挙げます。最大 5 万行を 1 秒まで探します。どちらかの列だけで目的変数の一定倍に見える組（その行の半分以上）は挙げません。和や 3 列の積、ノイズが 5% 以上のものは見つけません。列は自動では除外されず、予測時にも分かる組（数量と単価から求めた金額など）も挙げます。分析画面では、組の両方の列がチェックされている間だけ注意を出します。学習の実行中は調べません。
 - 予測する数値が、2 つの数値の列の和や差（に一定の値を足したもの）に見える場合も、提案と分析画面が注意を出します（値が 21 種類以上ある目的変数で、3 つとも値のある行の 99% 以上が「目的変数の標準偏差の 0.1% に、記録された値の丸めの刻みの 1.5 倍を足した幅」以内に収まり、2 つの列の値の組み合わせが 1,000 通り以上ある場合。先頭 60 列の数値の列を、最大 20,000 行、1 秒まで調べます）。`ignored_columns` には何も加えず、予測の時点で分かる組も挙げます。学習の実行では調べません。
 - 学習は、同じチェックで疑われた列を、探索の前の通知で挙げます（最大 5 列、理由つき）。学習は止めません。チェックは、モデルが読む列の最大 10,000 行を、時間の 5%（最大 3 秒）以内で調べます。数千列の表では、後ろの列を警告なしに調べないことがあります。ここで挙げた列は、ほぼ満点のスコアの通知では重ねて挙げません。
+- バッチ予測は、学習データセットが残っている場合に限り、予測する行を学習の行と比べます（100 行未満の予測、インポートしたモデル、Fione Serving、`predict` は対象外）。両方のサンプルを、モデルが読む数値とカテゴリの列（同じジョブの他の通知が挙げた列を除く）で調べ、見分けるのに使った列を挙げます。予測は止めません。注意が出ても予測が誤りとは限りません（時系列の後の期間を予測する場合などは出ます）。確認そのものが失敗した場合は、ログに残すだけです。
 - 負荷の高いマシンでは、同じ時間予算で学習できるブースティングの回数が減ります。いちばん影響を受けるのは CatBoost です。
 - API トークンは、有効期限を指定しない限り期限切れにならず、スコープを外さない限りすべてのスコープを持ちます。最後に使われた日時は 1 分単位の精度で記録します。不要なトークンは無効にしてください。スコープは大まかで、`write` はユーザーのロールで行えるすべての変更を対象にします。トークンを 1 つのプロジェクトに限定することはできません。
 - 操作履歴に残るのは、サインインしたユーザーの変更操作と、MCP クライアントのツール呼び出しです。画面・REST API・一度だけの URL での閲覧とダウンロード、失敗したサインインなど認証のない要求、Fione Serving の予測、ジョブを積んだ後の処理は残りません。データベースのファイルを扱える人は書き換えられます。
