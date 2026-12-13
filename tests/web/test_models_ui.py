@@ -1522,6 +1522,13 @@ def test_the_settings_list_names_the_decision_rule_by_its_label():
 
 
 def test_the_settings_list_leaves_out_costs_that_are_not_set_and_every_setting_has_a_label():
+    chosen = TrainConfig(
+        target="y", exclude_algorithms=["Linear"], monotone_constraints={"a": 1, "b": -1}
+    )
+    shown = dict(models_ui._config(SimpleNamespace(config=chosen.to_dict())))
+    assert shown["exclude_algorithms"] == ("Linear", None)
+    assert shown["monotone_constraints"] == ("a ↑, b ↓", None)
+    assert "weight_column" not in shown and "algorithms" not in shown
     unset = TrainConfig(target="y").to_dict()
     shown = dict(models_ui._config(SimpleNamespace(config=unset)))
     assert "cost_miss" not in shown and "cost_false_alarm" not in shown
