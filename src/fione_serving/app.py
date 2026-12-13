@@ -6,11 +6,15 @@ are checked in bulk (missing columns, text in numeric columns) and the valid one
 in a single batch; only if that batch call itself raises is each row predicted separately, to
 find the one that fails.
 
+With ``FIONE_SERVING_API_KEY`` set, ``/invocations`` and ``/model`` answer only requests that
+send it as ``Authorization: Bearer <key>``; ``/ping`` stays open for health checks.
+
 With ``"contributions": true`` each predicted row also gets its contributions, computed in the
 same call as its prediction. Such requests have their own instance cap and a cap on how many
 run at once (503 beyond it); without the key, or with ``false``, nothing changes.
 """
 
+import hmac
 import json
 import logging
 import os
@@ -60,6 +64,31 @@ def _env_int(name: str, default: int) -> int:
     if value < 1:
         raise ValueError(f"{name} must be a whole number of at least 1, got {raw!r}")
     return value
+
+
+def _env_api_key() -> str | None:
+    """``FIONE_SERVING_API_KEY``, or ``None`` when it is unset or empty. ``ValueError`` (which
+    never quotes it) for a key that a request's header could not carry as it is."""
+    key = os.environ.get("FIONE_SERVING_API_KEY", "")
+    if not key:
+        return None
+    if not (key.isascii() and key.isprintable() and key == key.strip()):
+        raise ValueError("FIONE_SERVING_API_KEY must be printable ASCII with no spaces around it")
+    return key
+
+
+def _check_api_key(request: Request, key: str | None) -> None:
+    if key is None:
+        return
+    scheme, _, sent = request.headers.get("authorization", "").partition(" ")
+    # Compared as bytes, in constant time: compare_digest takes no non-ASCII text.
+    matches = hmac.compare_digest(sent.encode("utf-8", "replace"), key.encode())
+    if scheme.lower() != "bearer" or not matches:
+        raise Rejected(
+            401,
+            "send the API key as Authorization: Bearer <key>",
+            {"WWW-Authenticate": "Bearer"},
+        )
 
 
 def _refuse_constant(name: str):
@@ -298,7 +327,7 @@ def create_app(model_dir: Path | None = None, *, image_tag: str | None = None) -
     Raises ``ModelLoadError`` if the model cannot be served. Limits come from
     ``FIONE_SERVING_MAX_BODY`` (bytes), ``FIONE_SERVING_MAX_INSTANCES``,
     ``FIONE_SERVING_MAX_CONTRIBUTION_INSTANCES`` and ``FIONE_SERVING_MAX_CONTRIBUTION_REQUESTS``
-    (in flight), read here.
+    (in flight), read here, as is ``FIONE_SERVING_API_KEY``.
     """
     model_dir = Path(model_dir or os.environ.get("FIONE_MODEL_DIR") or "/model")
     image_tag = image_tag or os.environ.get("FIONE_IMAGE_TAG") or "dev"
@@ -310,7 +339,10 @@ def create_app(model_dir: Path | None = None, *, image_tag: str | None = None) -
     max_contribution_requests = _env_int(
         "FIONE_SERVING_MAX_CONTRIBUTION_REQUESTS", DEFAULT_MAX_CONTRIBUTION_REQUESTS
     )
+    api_key = _env_api_key()
     loaded = load(model_dir, image_tag)
+    if api_key is None:  # after the load: a model that cannot be served is the only line
+        log.warning("FIONE_SERVING_API_KEY is not set: anyone who can reach this port can predict")
     predictor = Predictor(loaded)
 
     app = FastAPI(title="Fione Serving", docs_url=None, redoc_url=None, openapi_url=None)
@@ -327,11 +359,13 @@ def create_app(model_dir: Path | None = None, *, image_tag: str | None = None) -
         return Response()
 
     @app.get("/model")
-    async def model() -> JSONResponse:
+    async def model(request: Request) -> JSONResponse:
+        _check_api_key(request, api_key)
         return JSONResponse(predictor.description)
 
     @app.post("/invocations")
     async def invocations(request: Request) -> JSONResponse:
+        _check_api_key(request, api_key)  # before the body is read
         body = await _read_body(request, max_body)
         instances, contributions = _request(body, max_instances, max_contribution_instances)
         if not contributions:

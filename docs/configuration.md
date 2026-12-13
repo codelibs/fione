@@ -62,6 +62,7 @@ Used by `docker/compose.yaml` (see `docker/.env.example`).
 | `FIONE_PORT` | no | The host port of the web UI (default `8080`, on 127.0.0.1). |
 | `FIONE_PUBLIC_URL` | no | Fione's origin as browsers reach it, passed to Fione (see above). |
 | `FIONE_SERVING_PORT` | no | The host port of the optional `fione-serving` service (default `8081`). |
+| `FIONE_SERVING_API_KEY` | no | The [API key](serving.md#api-key) of the optional `fione-serving` service (default: none, so requests need no key). |
 | `FIONE_MODEL_DIR` | no | The model directory the `fione-serving` service mounts (default `./model`). |
 | `FIONE_LLM_BASE_URL` | no | Passed to Fione (see above). Empty: the provider's default, with `ollama` the Ollama on the host, `http://host.docker.internal:11434/v1`. With the `ollama` profile: `http://ollama:11434/v1`. |
 | `FIONE_LLM_PROVIDER` | no | Passed to Fione (default `none`, the assistant off; `ollama`, or `claude` with the key below). |
@@ -82,6 +83,7 @@ The serving image reads these (see [Fione Serving](serving.md)):
 |---|---|---|
 | `FIONE_MODEL_DIR` | `/model` | The model directory (`manifest.json` and `model.joblib`). |
 | `FIONE_IMAGE_TAG` | the image's tag | Must equal the tag recorded in the model. |
+| `FIONE_SERVING_API_KEY` | unset | The key that `/invocations` and `/model` require as `Authorization: Bearer <key>`; unset or empty, none. See [serving.md](serving.md#api-key). |
 | `FIONE_SERVING_MAX_BODY` | `10485760` (10 MiB) | The largest `/invocations` request body. |
 | `FIONE_SERVING_MAX_INSTANCES` | `10000` | The most instances in one request. |
 | `FIONE_SERVING_MAX_CONTRIBUTION_INSTANCES` | `100` | The most instances in one request that asks for contributions (`"contributions": true`). Plain predictions wait while such a request computes; a lower value shortens the wait. |

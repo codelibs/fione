@@ -10,6 +10,7 @@
           <p class="field__label" id="run-command-label">{{ t('summary.serving_run') }}</p>
           <pre class="code-block" id="run-command" aria-labelledby="run-command-label">{{ bundle.run_command }}</pre>
           <button type="button" class="btn btn-ghost btn-sm" data-copy="run-command" data-copied="{{ t('summary.copied') }}" hidden>{{ icon("copy", "icon icon-sm") }}{{ t('summary.copy') }}</button>
+          <p class="text-muted text-sm">{{ t('summary.serving_key') }}</p>
         </div>
         {% else %}
         <p class="alert alert-warning" role="note">{{ icon("alert") }}<span>{{ t('summary.serving_unavailable') }}</span></p>
