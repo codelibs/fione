@@ -436,12 +436,11 @@ def submit_retrain(
     """Queue a training on ``dataset_id`` with the settings ``model_id`` was trained with; the
     model it makes records that one as its parent.
 
-    The settings are those of the request that trained the model, extra training datasets
-    included (those still there), while its job is kept; else (the job was deleted, or the
-    model was imported) the ones the model records, without extra data. Checked as any
-    training is."""
+    The settings are those of the request that trained the model while its job is kept; else
+    (the job was deleted, or the model was imported) the ones the model records. Its extra
+    training datasets are used too, those still there. Checked as any training is."""
     record = get_model(conn, model_id)
-    config, extra_ids = record.config, None
+    config, extra_ids = record.config, list(record.extra_dataset_ids)
     if record.job_id is not None:
         try:
             payload = store.get_job(conn, record.job_id).payload
