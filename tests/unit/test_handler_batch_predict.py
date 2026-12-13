@@ -724,7 +724,9 @@ def test_contributions_are_stored_and_add_up(
     contrib = batch.contribution_columns(model)
     assert list(fallbacks[0]) == ["x", "幅", "color", "input_contrib_x"]
     predictions = ["predict"] + ([] if kind == "regression" else ["p_悪", "p_普通", "p_良"])
-    assert list(out.columns) == [*predictions, *contrib, "x", "幅", "color", "input_contrib_x"]
+    reasons = batch.reason_columns(model)
+    inputs = ["x", "幅", "color", "input_contrib_x"]
+    assert list(out.columns) == [*predictions, *contrib, *reasons, *inputs]
     total = out[contrib].sum(axis=1).to_numpy()
     if kind == "regression":
         explained = out["predict"].to_numpy()
