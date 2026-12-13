@@ -3,6 +3,7 @@ import io
 import os
 import secrets
 from collections.abc import Iterator
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
@@ -102,6 +103,29 @@ class Client:
         except ValueError:
             raise FioneError(response.status_code, "http", "response is not JSON") from None
 
+    def tokens(self) -> list[dict]:
+        """Your API tokens (never the token itself): ``scopes``, ``expires_at``,
+        ``last_used_at`` (UTC; None: not used, or no expiry), ``expired`` and ``revoked``."""
+        return self._json("GET", "/tokens")
+
+    def create_token(
+        self,
+        name: str,
+        *,
+        scopes: list[Literal["read", "write", "train"]] | None = None,
+        expires_at: datetime | None = None,
+    ) -> dict:
+        """Create an API token; ``token`` in the result is shown only here. It has ``read``
+        and ``scopes`` (``write``: change data, ``train``: start a training) and works until
+        ``expires_at``, a datetime with a time zone. A token made with a token gets at most its
+        scopes and expiry, which are the default."""
+        body: dict[str, Any] = {"name": name}
+        if scopes is not None:
+            body["scopes"] = list(scopes)
+        if expires_at is not None:
+            body["expires_at"] = expires_at.isoformat()
+        return self._json("POST", "/tokens", json=body)
+
     def projects(self) -> list[dict]:
         return self._json("GET", "/projects")
 
@@ -120,7 +144,7 @@ class Client:
     def upload(
         self,
         project_id: str,
-        data: pd.DataFrame | str | os.PathLike,
+        df: pd.DataFrame | str | os.PathLike,
         name: str,
         type: Literal["train", "test", "predict"] = "train",
     ) -> dict:
@@ -128,11 +152,11 @@ class Client:
         Excel or Parquet, or any of them compressed with gzip)."""
         fields = {"name": name, "type": type}
         path = f"/projects/{project_id}/datasets"
-        if isinstance(data, pd.DataFrame):
-            sent = (f"{name}.csv", data.to_csv(index=False).encode(), "text/csv")
+        if isinstance(df, pd.DataFrame):
+            sent = (f"{name}.csv", df.to_csv(index=False).encode(), "text/csv")
             return self._json("POST", path, data=fields, files={"file": sent})
-        with open(data, "rb") as f:
-            sent = (Path(data).name, f, "application/octet-stream")
+        with open(df, "rb") as f:
+            sent = (Path(df).name, f, "application/octet-stream")
             return self._json("POST", path, data=fields, files={"file": sent})
 
     def read(self, project_id: str, dataset_id: int) -> pd.DataFrame:

@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pytest
+from sklearn.ensemble import IsolationForest
 
 from fione import db
 from fione.auth import service as auth
@@ -64,23 +65,31 @@ def test_the_built_in_ids_and_kinds():
     frame_ops = (
         "calc cbind concat cor cslice fillna floor group join lag pivot rank rbind rename replace"
         " rolling rslice"
-        " sort split tokenize unpivot"
+        " sort split tokenize unpivot cooccurrence term_frequency"
     )
     assert ids == sorted(frame_ops.split()) + [
         "gmm_predict",
         "gmm_train",
+        "isolation_predict",
+        "isolation_train",
         "kmeans_predict",
         "kmeans_train",
         "lowrank_predict",
         "lowrank_train",
+        "topics_predict",
+        "topics_train",
     ]
     assert {m.id: m.kind for m in modules if m.id.endswith(("_train", "_predict"))} == {
         "gmm_train": "train",
         "gmm_predict": "predict",
+        "isolation_train": "train",
+        "isolation_predict": "predict",
         "kmeans_train": "train",
         "kmeans_predict": "predict",
         "lowrank_train": "train",
         "lowrank_predict": "predict",
+        "topics_train": "train",
+        "topics_predict": "predict",
     }
     assert all(m.kind == "frame" for m in modules if "_" not in m.id)
     for m in modules:
@@ -975,7 +984,7 @@ def test_kmeans_fills_gaps_with_the_column_mean_and_handles_constant_columns():
     json.dumps(state, allow_nan=False)
 
 
-@pytest.mark.parametrize("op", ["kmeans_train", "gmm_train", "lowrank_train"])
+@pytest.mark.parametrize("op", ["kmeans_train", "gmm_train", "lowrank_train", "isolation_train"])
 def test_without_columns_an_id_and_a_column_of_one_value_are_left_out_and_named(op):
     df = blobs().drop(columns="label").assign(id=range(60), one=5.0, step=lambda d: d["id"] % 3)
     module = get_builtin(op)
@@ -998,7 +1007,7 @@ def test_kmeans_needs_numbers_and_says_which_columns_are_not():
     assert len(out) == len(df)
 
 
-@pytest.mark.parametrize("op", ["kmeans_train", "gmm_train", "lowrank_train"])
+@pytest.mark.parametrize("op", ["kmeans_train", "gmm_train", "lowrank_train", "isolation_train"])
 def test_without_columns_only_the_number_columns_are_used_beside_text_flags_and_dates(op):
     names = [f"n{i}" for i in range(60)]
     df = blobs().assign(flag=True, when=pd.Timestamp("2024-01-01"), name=names)
@@ -1145,6 +1154,66 @@ def low_rank(n=40, seed=0):
     w = rng.random((n, 2))
     h = rng.random((2, 6))
     return pd.DataFrame(w @ h, columns=list("abcdef"))
+
+
+def test_an_isolation_forest_too_large_to_keep_is_refused():
+    df = pd.DataFrame(np.random.default_rng(0).uniform(size=(20_000, 2)), columns=["a", "b"])
+    with pytest.raises(ModuleError, match="lower n_estimators or sample_size"):
+        run_op("isolation_train", df, {"n_estimators": 500, "sample_size": 10_000})
+
+
+def test_isolation_forest_scores_are_those_of_the_library():
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame(rng.normal(size=(600, 3)), columns=["a", "b", "c"])
+    df.loc[0, ["a", "b"]] = [9.0, -9.0]
+    df["name"] = "x"
+    params = {"n_estimators": 30, "sample_size": 128, "seed": 7, "output_columns": ["a"]}
+    out, state = run_op("isolation_train", df, params)
+    assert list(out.columns) == ["anomaly_score", "a"]
+    matrix = df[["a", "b", "c"]].to_numpy()
+    library = IsolationForest(n_estimators=30, max_samples=128, random_state=7).fit(matrix)
+    np.testing.assert_allclose(out["anomaly_score"], -library.score_samples(matrix), rtol=1e-9)
+    assert out["anomaly_score"].idxmax() == 0 and out["anomaly_score"][0] > 0.7
+
+    state = json.loads(json.dumps(state))
+    other = pd.DataFrame({"a": [0.0, 20.0, None], "b": [0.0, 20.0, 0.0], "c": [0.0, 20.0, 0.0]})
+    scores, _ = run_op("isolation_predict", other, {"module_model_id": 1}, state=state)
+    assert scores["anomaly_score"][1] > scores["anomaly_score"][0]
+    state["trees"][0]["left"][0] = 0  # a walk that would never end
+    with pytest.raises(ModuleError, match="damaged"):
+        run_op("isolation_predict", other, {"module_model_id": 1}, state=state)
+
+
+def test_a_stored_forest_beyond_the_limits_of_a_fit_is_refused():
+    df = pd.DataFrame({"a": [1.0, 2.0, 3.0]})
+    _, state = run_op("isolation_train", df, {"n_estimators": 1})
+
+    def refused(**changed):
+        with pytest.raises(ModuleError, match="damaged"):
+            run_op("isolation_predict", df, {"module_model_id": 1}, state=state | changed)
+
+    def chain(n):
+        down = [i + 1 for i in range(n - 1)] + [-1]
+        tree = {"feature": [0] * n, "threshold": [9.0] * n, "size": [1] * n}
+        return tree | {"left": down, "right": down}
+
+    def path(n):  # a chain whose other children are leaves, each with one parent
+        nodes = 2 * n + 1
+        left, right = [-1] * nodes, [-1] * nodes
+        for i in range(n):
+            left[2 * i], right[2 * i] = 2 * i + 2, 2 * i + 1
+        tree = {"feature": [0] * nodes, "threshold": [9.0] * nodes, "size": [1] * nodes}
+        return tree | {"left": left, "right": right}
+
+    refused(trees=[path(40)])  # deeper than any fit
+    refused(trees=state["trees"] * 501)
+    refused(trees=[chain(3) | {"left": [[-1]] * 3}])  # would broadcast
+    refused(trees=[chain(3) | {"threshold": [10**400] * 3}])
+    refused(sample_size=10**400)
+    shared = chain(3)  # both children of a node are the same node
+    refused(trees=[shared])
+    refused(means=[[[0.0]]] * 3)
+    refused(means=5.0)
 
 
 @pytest.mark.parametrize("method", ["svd", "nmf"])
@@ -1765,13 +1834,15 @@ def tokens(text, **params):
 
 def test_tokenize_modes():
     assert tokens("a  b\tc,d", mode="whitespace") == ["a", "b", "c,d", None]
-    assert tokens("a  b\tc,d") == ["a", "b", "c", "d", None]  # word is the default
+    assert tokens("a  b\tc,d") == ["a", "b", "c", "d", None]  # auto: word without kana
     assert tokens("a,b,,c", mode="delimiter", delimiter=",") == ["a", "b", "c", None]
     # the delimiter is literal text, not a pattern
     assert tokens("a.b.c", mode="delimiter", delimiter=".") == ["a", "b", "c", None]
     assert tokens("a(a+)+b", mode="delimiter", delimiter="(a+)+") == ["a", "b", None]
-    # Japanese: a run of letters is one token (no morphological analysis)
-    assert tokens("猫は可愛い。犬も、好き") == ["猫は可愛い", "犬も", "好き", None]
+    # word: a run of letters is one token (no morphological analysis); auto splits Japanese
+    text = "猫は可愛い。犬も、好き"
+    assert tokens(text, mode="word") == ["猫は可愛い", "犬も", "好き", None]
+    assert tokens(text) == tokens(text, mode="japanese")
     assert tokens("", mode="whitespace") == [None]
 
 
@@ -3573,3 +3644,102 @@ def test_group_leaves_the_counts_out_with_a_note_when_they_would_pass_the_cell_c
     out, notes = _group_with_notes(readings, {"key": "id", "stats": "mean,min,max,sum,counts"})
     assert "kind_a" not in out.columns and "kind_nunique" in out.columns
     assert [n["kind"] for n in notes] == ["join_counts_left_out"]
+
+
+# --- join: only the rows of the other dataset from before the row's time -------------------
+
+
+def _visits() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Customers asked about on a date, and their purchases (not in order of date)."""
+    base = pd.DataFrame(
+        {"id": [1, 1, 2, 3], "asked": ["2026-03-10", "2026-03-01", "2026-03-10", "2026-03-10"]}
+    )
+    other = pd.DataFrame(
+        {
+            "id": [1, 1, 1, 2],
+            "bought": ["2026-03-05", "2026-02-01", "2026-03-10", "2026-03-11"],
+            "amount": [20, 10, 40, 80],
+        }
+    )
+    return base, other
+
+
+def _join_before(base, other, **params):
+    params = {
+        "other_dataset_id": 1,
+        "key": "id",
+        "summarize": True,
+        "time": "asked",
+        "other_time": "bought",
+        **params,
+    }
+    module = get_builtin("join")
+    out = module.run(base.copy(), validate_args(module.params, params), ModuleContext(other, None))
+    return validate_output(out.df), list(out.notes)
+
+
+def test_join_with_a_time_summarizes_only_the_rows_from_before_it():
+    base, other = _visits()
+    out, notes = _join_before(base, other, stats="sum,last")
+    assert list(out.columns) == ["id", "asked", "rows", "amount_sum", "amount_last"]
+    # a row of the same day is not before; rows with no earlier row get empty values
+    assert list(out["rows"].fillna(-1)) == [2, 1, -1, -1]
+    assert list(out["amount_sum"].fillna(-1)) == [30, 10, -1, -1]
+    assert list(out["amount_last"].fillna(-1)) == [20, 10, -1, -1]  # the latest by time
+    by_kind = {n["kind"]: n for n in notes}
+    assert by_kind["join_no_earlier"]["rows"] == 1  # customer 2 bought only later
+    assert "1 of 4 rows" in by_kind["join_unmatched"]["message"]  # customer 3 is not there
+
+
+def test_join_with_a_span_leaves_out_rows_further_back():
+    base, other = _visits()
+    out, _ = _join_before(base, other, stats="sum", span=10)
+    assert list(out["amount_sum"].fillna(-1)) == [20, -1, -1, -1]
+    out, _ = _join_before(base, other, stats="sum", span=28)  # 2026-02-01 to 03-01
+    assert list(out["amount_sum"].fillna(-1)) == [20, 10, -1, -1]
+
+
+def test_join_with_a_time_reads_numbers_and_leaves_rows_without_one_empty():
+    base = pd.DataFrame({"id": [1, 1], "asked": [5.0, None]})
+    other = pd.DataFrame({"id": [1, 1], "bought": [4.0, None], "amount": [3, 9]})
+    out, _ = _join_before(base, other, stats="sum")
+    assert list(out["amount_sum"].fillna(-1)) == [3, -1]
+
+
+def test_join_with_a_time_makes_the_same_columns_whatever_the_rows_asked_about():
+    base, other = _visits()
+    other = other.assign(kind=["web", "shop", "web", "shop"])
+    early = pd.DataFrame({"id": [1], "asked": ["2026-01-01"]})  # nothing is earlier
+    columns = [list(_join_before(rows, other)[0].columns) for rows in (base, early)]
+    assert columns[0] == columns[1]
+    assert {"kind_web", "kind_shop"} <= set(columns[0])
+    assert _join_before(early, other)[0]["rows"].isna().all()
+
+
+def test_join_with_a_time_keeps_it_when_only_some_columns_are_added():
+    base, other = _visits()
+    out, _ = _join_before(base, other, stats="sum", columns=["amount"])
+    assert list(out.columns) == ["id", "asked", "rows", "amount_sum"]
+
+
+@pytest.mark.parametrize(
+    "params, message",
+    [
+        ({"summarize": False}, "summarize"),
+        ({"other_time": ""}, "other_time"),
+        ({"time": ""}, "time"),
+        ({"time": "", "other_time": "", "span": 3}, "time"),
+        ({"other_time": "amount"}, "both"),
+    ],
+)
+def test_join_with_a_time_refuses_what_it_cannot_do(params, message):
+    base, other = _visits()
+    with pytest.raises(ModuleError, match=message):
+        _join_before(base, other, **params)
+
+
+def test_join_with_a_time_refuses_too_many_earlier_rows(monkeypatch):
+    base, other = _visits()
+    monkeypatch.setattr(registry, "MAX_OUTPUT_CELLS", 4)
+    with pytest.raises(ModuleError, match="span"):
+        _join_before(base, other)

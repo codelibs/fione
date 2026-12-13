@@ -257,6 +257,9 @@ in the order of the rows of the other dataset, such as the latest statement of a
 it first when it is not in time order) and `counts` (the rows with each value; left out, with a
 note, when they would take the result over the cell limit); the assistant's join proposal does
 not set it.
+When the other dataset's rows are dated, the join can take only the rows from before each row's
+own time (`time`, `other_time` and `span`; see
+[Joining datasets](quickstart.md#joining-datasets)); the card says so.
 Name `columns` to add or summarize only those columns of the other dataset, for example
 to leave out a column whose mean or sum means nothing. When both repeat, summarize the one
 that is not the base first. The job says how many rows found no row with their key in the other
@@ -291,7 +294,8 @@ table with one row for each shop and item is looked up even though each column r
 `find_table_links` finds links of single columns only.
 
 The assistant proposes each join as a **Join proposal** card in the conversation: the base
-dataset, the dataset to add, the key, whether it is summarized and the columns, with what the
+dataset, the dataset to add, the key, whether it is summarized, the columns and the cutoff by
+time when there is one, with what the
 check found (a key that repeats, few matching keys, a result over the limit below). A person who
 can edit the project confirms it with **Create the joined dataset**, which starts a Join job;
 the result is a new dataset, and the base dataset stays as it is. Like a training proposal, it

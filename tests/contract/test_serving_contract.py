@@ -245,6 +245,18 @@ def test_an_unseen_category_predicts(jp):
     assert row["label"] in LABELS and len(row["class_probabilities"]) == 3
 
 
+def test_a_row_unlike_the_training_rows_is_predicted_with_warnings(jp):
+    rows = [JP_ROW, dict(JP_ROW, color="purple", x=99.0), {"x": 0.3}]
+    plain, unfamiliar, missing = strict(invoke(jp, rows).text)["predictions"]
+    assert "warnings" not in plain and "warnings" not in missing
+    assert unfamiliar["label"] in LABELS
+    assert unfamiliar["warnings"] == [
+        {"column": "color", "problem": "unseen_value"},
+        {"column": "x", "problem": "outside_range"},
+    ]
+    assert list(unfamiliar)[-1] == "warnings"
+
+
 def test_japanese_names_and_labels_round_trip(jp):
     r = invoke(jp, [JP_ROW])
     (row,) = strict(r.text)["predictions"]
