@@ -5583,6 +5583,22 @@ def test_propose_groups_by_new_persons_beside_a_code_that_repeats_in_the_test(en
     assert "group_column_new_values" in codes(result)
 
 
+def test_propose_finds_the_group_number_beside_many_categories(env):
+    # five categories with more values than the person number has places among the compared
+    # columns must not use up the comparisons before the number is looked at
+    frame = _visits(0.4)
+    rng = np.random.default_rng(1)
+    kinds = [f"code {i}" for i in range(40)]
+    extra = [f"kind{i}" for i in range(5)]
+    for name in extra:
+        frame[name] = rng.choice(kinds, len(frame))
+    test = pd.DataFrame({"x": 0.0, "z": 0.0, "c": "a", "person": 100_001 + 2 * np.arange(30)})
+    for name in extra:
+        test[name] = kinds[:30]
+    result = _propose_train_and_test(env, frame, test)
+    assert result["config"]["cv_group_column"] == "person"
+
+
 def test_propose_does_not_group_by_a_date_written_as_a_whole_number(env):
     # a day as 20240115 on 5 rows each, the test on the days between: values the training rows
     # lack, repeated over rows and inside their range, but a time and no person: no group
