@@ -96,6 +96,12 @@ values and press **Predict**: the page shows the prediction of the row as it is 
 your values, with the class probabilities. An empty field is a gap. It tells what the model does
 with those values, not what changing them in the world would cause.
 
+**See the model as rules.** **See roughly how the model decides** on the summary shows a small
+tree of at most three questions, fitted to what the model predicts for up to 2,000 rows of its
+training data. It says how often the tree agrees with the model (for a number, how much of the
+difference between predictions it explains), measured on rows the tree was not made from. Dates and
+columns of over 20 different values that are not numbers are left out and named.
+
 ## 6. Make predictions
 
 On the summary, press **Make predictions**, choose a CSV with the same input columns (the
