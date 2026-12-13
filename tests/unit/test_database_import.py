@@ -133,8 +133,8 @@ def test_the_payload_names_the_connection_and_holds_no_setting(conn, settings, o
 def test_a_connection_can_be_limited_to_projects(conn, owner, project, tmp_path):
     other = projects.create_project(conn, owner, "Q").id
     limited = Settings(data_dir=tmp_path, database_connections=connections(projects=[project]))
-    assert databases.names(limited, project) == ["sales", "shop"]
-    assert databases.names(limited, other) == []
+    assert databases.names(conn, limited, project) == ["sales", "shop"]
+    assert databases.names(conn, limited, other) == []
     with pytest.raises(databases.ImportRefused, match="unknown database connection"):
         submit(conn, limited, owner, other)
     assert store.list_jobs(conn, other) == []

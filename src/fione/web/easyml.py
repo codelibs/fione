@@ -189,21 +189,21 @@ def dashboard(request: Request, conn: Conn, pid: str) -> Response:
 # --- uploads ------------------------------------------------------------------------------
 
 
-def _upload_view(request: Request, ctx: Ctx, *, status: int = 200, problem=None) -> Response:
+def _upload_view(request: Request, conn, ctx: Ctx, *, status: int = 200, problem=None) -> Response:
     return _view(
         request,
         "upload.html",
         ctx,
         status=status,
         limit=_size(request.app.state.settings.max_upload_bytes),
-        connections=databases.names(request.app.state.settings, ctx.project.id),
+        connections=databases.names(conn, request.app.state.settings, ctx.project.id),
         problem=problem,
     )
 
 
 @router.get("/projects/{pid}/upload")
 def upload_page(request: Request, conn: Conn, pid: str) -> Response:
-    return _upload_view(request, _page(request, conn, pid, "write"))
+    return _upload_view(request, conn, _page(request, conn, pid, "write"))
 
 
 @router.post("/projects/{pid}/upload")
@@ -212,7 +212,7 @@ async def upload(request: Request, conn: Conn, pid: str) -> Response:
     try:
         dataset = await _receive_csv(request, conn, ctx, DatasetType.TRAIN)
     except _UploadProblem as problem:
-        return _upload_view(request, ctx, status=problem.status, problem=problem)
+        return _upload_view(request, conn, ctx, status=problem.status, problem=problem)
     return RedirectResponse(f"/projects/{pid}/datasets/{dataset.id}/analyze", 303)
 
 

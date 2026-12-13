@@ -12,7 +12,7 @@ Read by the `fione` container at start. Booleans accept `true` / `false`.
 |---|---|---|---|
 | `FIONE_DATA_DIR` | `/data` | The data directory: the SQLite database, the secret key, job logs, temp files, and the objects when the storage is local. | Only outside the container image. |
 | `FIONE_STORAGE_URL` | `file://<data dir>/objects` | Where datasets and models are stored: `file:///absolute/path` or `s3://bucket[/prefix]`. Compose sets `s3://fione` (SeaweedFS). | To use another S3-compatible storage. The bucket must exist, or be creatable by the S3 identity (the container creates it at start). |
-| `FIONE_SECRET_KEY_PATH` | `<data dir>/secret.key` | The install's secret key (32 random bytes, created on first start, mode 0600). It signs sessions and model files. | Rarely. See [The secret key](#the-secret-key). |
+| `FIONE_SECRET_KEY_PATH` | `<data dir>/secret.key` | The install's secret key (32 random bytes, created on first start, mode 0600). It signs sessions and model files, and the passwords of the database connections added on the web page are encrypted with a key derived from it. | Rarely. See [The secret key](#the-secret-key). |
 | `FIONE_S3_ENDPOINT` | unset | The S3 endpoint URL (path-style addressing). Compose: `http://seaweedfs:8333`. | With another S3 server. |
 | `FIONE_S3_ACCESS_KEY` | unset | The S3 access key. Compose takes it from `docker/.env`. | Always set your own. |
 | `FIONE_S3_SECRET_KEY` | unset | The S3 secret key. Compose takes it from `docker/.env`. | Always set your own. |
@@ -20,7 +20,7 @@ Read by the `fione` container at start. Booleans accept `true` / `false`.
 | `FIONE_MAX_CONCURRENT_TRAIN_JOBS` | `1` | How many training jobs run at once; others wait in the queue. Each training uses all CPU cores. | Only on large machines. |
 | `FIONE_MAX_CONCURRENT_SHORT_JOBS` | `4` | How many other jobs (predictions, explanations, exports, Python modules, database imports) run at once. | Rarely. |
 | `FIONE_IMAGE_TAG` | `dev` (baked into the image) | The image's version tag. Every trained model records it, and Fione Serving only loads models of its own tag. | Set at build time (`--build-arg FIONE_IMAGE_TAG=…`), not at run time. |
-| `FIONE_DATABASE_CONNECTIONS` | unset | The databases a dataset can be [imported](#importing-from-a-database) from: a JSON object of connections by name. It holds passwords: keep it as secret as `FIONE_S3_SECRET_KEY`. | To import query results from PostgreSQL, MySQL or MariaDB. |
+| `FIONE_DATABASE_CONNECTIONS` | unset | Databases a dataset can be [imported](#importing-from-a-database) from, beside those administrators add on the web page: a JSON object of connections by name. It holds passwords: keep it as secret as `FIONE_S3_SECRET_KEY`. | To keep connections in the server's configuration, or to give a CA file. |
 | `FIONE_SERVING_IMAGE` | `ghcr.io/codelibs/fione-serving` | The serving image named in the `docker run` command the UI shows. | If you publish the serving image elsewhere. |
 | `FIONE_EXPLAIN_AFTER_TRAINING` | `true` | Queues a short explain job after each training: the inputs' importance and the partial dependence curves of the 10 most important, computed on a sample of the training data. | Set `false` to explain models only when someone asks (saves CPU on busy installs). |
 | `FIONE_RUNNER_ENABLED` | `true` | Runs the job queue in the app. With `false`, jobs are queued but never run. | Not in normal use (tests). |
@@ -53,9 +53,17 @@ Python module up to 256 KiB.
 
 ## Importing from a database
 
-`FIONE_DATABASE_CONNECTIONS` defines the databases datasets can be made from. Connections are
-defined here only: none is created, edited or stored through the web UI, the REST API or MCP,
-and those show their names alone.
+Datasets can be made from a query on a PostgreSQL, MySQL or MariaDB database. The databases
+are those of the *connections*, which come from two places:
+
+- **The Database connections page** (in the user menu, administrators only): add, edit, delete
+  and test connections. They are stored in Fione's database.
+- **`FIONE_DATABASE_CONNECTIONS`**, the server's configuration. The page lists these read-only.
+  One wins over a connection of the same name added on the page, and the page adds none under
+  a name that is taken.
+
+The REST API and MCP create and change no connection; they and the import form show the names
+alone. The configuration is a JSON object of connections by name:
 
 ```json
 {
@@ -69,6 +77,9 @@ and those show their names alone.
   }
 }
 ```
+
+The page has the same settings as fields, except `ca_file`, which only the configuration can
+set. A connection's name has up to 64 characters.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -85,7 +96,20 @@ and those show their names alone.
 read, and only what its users may see.** A query is one statement and runs in a read-only
 transaction, but that does not stop functions with side effects (ending other sessions, calling
 another server), or file access by a privileged account. Without `projects`, everyone who can
-create a project can use the connection.
+create a project can use the connection. A connection restricted to projects stays restricted
+when they are deleted: once all of them are, no project can use it.
+
+About the connections added on the page:
+
+- The password is encrypted with a key derived from [the secret key](#the-secret-key), and is
+  never shown again. Leave the field empty when editing to keep it. Changing the database type,
+  host, port or user, or lowering `tls`, needs the password typed again, so that a stored
+  password is not sent to another server.
+- The name cannot be changed. To rename a connection, or to remove its password, delete it and
+  add it again.
+- **Test the connection** connects as an import does and runs a query that reads nothing, with
+  a time limit of at most 10 seconds. It tests the saved settings, so save first. The reason of
+  a failure to connect is in the server's log.
 
 People with write access to a project pick a connection, write one `SELECT` (or `WITH`,
 `VALUES`, `TABLE`) statement and name the dataset: on the **Datasets** page, over the REST API
@@ -250,7 +274,8 @@ administrator exists.
 models. Back it up with the volume. If it is lost or replaced, everyone has to sign in again
 and the models already trained can no longer be loaded by Fione (their signature no longer
 verifies); serving bundles you already downloaded keep working, because Fione Serving checks
-file hashes, not the signature.
+file hashes, not the signature. The passwords of the database connections added on the web page
+can no longer be read either: type them again there.
 
 ### Temporary space
 

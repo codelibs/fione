@@ -201,9 +201,10 @@ and train it again on new data with the same settings. Administrators also
 manage users, Python modules and the
 system status from that menu.
 
-Data that is in PostgreSQL, MySQL or MariaDB needs no file: once the server's operator has
-[defined the connection](configuration.md#importing-from-a-database), **Import from a database**
-on the **Datasets** page makes a dataset from the result of a query.
+Data that is in PostgreSQL, MySQL or MariaDB needs no file: once an administrator has
+[added the connection](configuration.md#importing-from-a-database) on the **Database
+connections** page (or the server's configuration has it), **Import from a database** on the
+**Datasets** page makes a dataset from the result of a query.
 
 To drive Fione from Python, use `fione-sdk` (see [sdk/README.md](../sdk/README.md)). To use it
 from AI tools such as Claude Code or Codex, create an API token on the **Account** page and give
