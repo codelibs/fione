@@ -2,6 +2,7 @@
 trained, once, by someone who may write; every change of mind in between ends without a job."""
 
 import json
+import re
 import threading
 from contextlib import closing
 
@@ -573,3 +574,17 @@ def test_a_join_card_names_a_deleted_dataset(setup):
     world.login("ed")
     html = world.client.get(f"/projects/{world.p}/assistant?c={proposal.conversation_id}").text
     assert "no longer available" in html
+
+
+def test_a_join_card_shows_the_cutoff_by_time_and_the_job_keeps_it(setup):
+    cutoff = {"time": "sepal length (cm)", "other_time": "sepal length (cm)", "span": 2}
+    world, proposal = join_proposal(setup, **cutoff)
+    world.login("ed")
+    html = world.client.get(f"/projects/{world.p}/assistant?c={proposal.conversation_id}").text
+    shown = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html))
+    assert "Only the rows with an earlier sepal length (cm) than sepal length (cm)" in shown
+    assert "no more than 2 earlier" in shown
+    assert post(world, "confirm", proposal).status_code == 303
+    with closing(connect(world.client)) as conn:
+        job = jobs.get_job(conn, stored(world, proposal)[1])
+    assert {k: job.payload["params"][k] for k in cutoff} == cutoff

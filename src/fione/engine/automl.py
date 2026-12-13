@@ -35,6 +35,11 @@ spec 5.1/5.7) and spends it in phases:
    randomly cut trees; more are added in the order of their priority), which take only the
    search time still left and nothing that is kept for another phase: a run that used its search
    time before them is as it was.
+   Then, while search time is left, up to ``SEARCH_PASSES`` more passes search again the families
+   that have a model (not Linear or the text models), each with other seeds; a pass's best trial
+   joins the candidates as the next ``Family#N``, and the blend takes what helps. A family stops by
+   itself after about 20 trials without gain, so without them a small table used a third of the
+   search time. With no time left, or with ``families`` named, nothing changes.
    The late families get what is left of the search time (that and what the base families
    leave), never the time of the later phases:
    each one the search time still left times its ``LATE_WEIGHTS`` share among the late families
@@ -241,6 +246,13 @@ LATE_WEIGHTS = {
 # is what it was without them. A first trial that would not fit its share is not started.
 EXTRA_ORDER = ("LightGBM_Extra",)
 EXTRA_WEIGHTS = {"LightGBM_Extra": 1.0}
+# After every family has run, the search time that is left buys up to ``SEARCH_PASSES`` more
+# passes over the families that have a model, each pass with other seeds (the sampler's and the
+# models'), so the search goes on until the time is used. Linear is left out
+# (its search is a few seconds and has run its course) and the text models, whose trials are
+# whole fits of the prose.
+SEARCH_PASSES = 3
+PASS_SEED_STEP = 1009
 LATE_SHARE = 0.15  # of the search time is kept for the late families, when any applies
 # The first trial of a base family may take up to this share of the search time left, if that is
 # more than the family's share. Two cases need it: a text model fits all its data in one unit and
@@ -486,6 +498,7 @@ class AutoML:
         if unknown or families == []:
             raise ConfigError(f"unknown families: {unknown}; choose from {known}")
         self.explicit = families is not None  # the caller named the families
+        self.passes = 0  # more passes over the families (``SEARCH_PASSES`` in a fit)
         self._learned_share = 0.5  # of the rows a time-ordered fold learns from, on average
         self._cut_shares: dict[str, float] = {}  # member -> share of its trees or rounds kept
         if config.quantile is not None:
@@ -1866,6 +1879,7 @@ class AutoML:
         reserve = max(MIN_RESERVE_SECS, RESERVE_SHARE * left)
         # (the search's own score is squared error of the learned score, not the concordance)
         default_stopping = not survival and stopping_metric == metrics.automatic(task, c.quantile)
+        self.passes = 0 if self.explicit or survival else SEARCH_PASSES
         results, logs, reasons, finished, errors = self._search(
             families,
             X,
@@ -2410,10 +2424,21 @@ class AutoML:
         return late
 
     def _search(
-        self, families, X, y, folds, task, prep, search: Deadline, stopping_score, weight, repeats=1
+        self,
+        families,
+        X,
+        y,
+        folds,
+        task,
+        prep,
+        search: Deadline,
+        stopping_score,
+        weight,
+        repeats=1,
     ):
-        """Run the families in order, the late ones last; returns (results with models, trial
-        rows, end reason per family, finished trial count, exception per failed family)."""
+        """Run the families in order, the late ones last, then up to ``self.passes`` more passes
+        over the families that have a model; returns (results with models, trial rows, end reason
+        per family, finished trial count, exception per failed family)."""
         c = self.config
         results: dict[str, FamilyResult] = {}
         logs: list[dict] = []
@@ -2548,6 +2573,20 @@ class AutoML:
                     results[f"{name}#{rank}"] = runner_up
             if result.reason == "cancelled":
                 break
+        if self.passes:
+            finished = self._more_passes(
+                self.passes,
+                families,
+                results,
+                logs,
+                reasons,
+                finished,
+                (X, y, folds, task, prep),
+                search,
+                stopping_score,
+                weight,
+                repeats,
+            )
         if skipped:
             self._notice(
                 f"{', '.join(skipped)}: not run, the search time left was too short for a first "
@@ -2567,6 +2606,89 @@ class AutoML:
                     f"'{self.config.cv_group_column}' to be in the training rows of every fold; "
                     "choose another group column or leave it empty"
                 )
+
+    def _more_passes(
+        self,
+        passes,
+        families,
+        results,
+        logs,
+        reasons,
+        finished,
+        data,
+        search,
+        stopping_score,
+        weight,
+        repeats,
+    ) -> int:
+        """Search the families again, with other seeds, while the search time lasts: a family
+        stops by itself after about 20 trials without gain, and the time left then bought
+        nothing. Each pass takes its families in the order of the first and gives each an equal
+        share of the time left; the best trial of a pass joins the candidates as the next
+        ``Family#N`` (the blend takes what helps), its trials numbered on from the family's
+        earlier ones. A family whose trials took longer than its share is not searched again."""
+        c = self.config
+        X, y, folds, task, prep = data
+        again = [f for f in families if f in results and f != "Linear" and not f.startswith("Text")]
+        numbered = {
+            f: sum(r.trials for k, r in results.items() if k.split("#")[0] == f) for f in again
+        }
+        for number in range(1, passes + 1):
+            for i, name in enumerate(again):
+                if self.should_stop() or search.remaining() <= 0:
+                    return finished
+                max_trials = None
+                if c.max_models is not None:
+                    if finished >= c.max_models:
+                        return finished
+                    max_trials = c.max_models - finished
+                first = results[name]
+                share = search.remaining() / (len(again) - i)
+                trial_secs = [row["elapsed"] for row in first.log]
+                if first.all_fits_cut or share < sum(trial_secs) / max(len(trial_secs), 1):
+                    continue
+                try:
+                    result = run_family(
+                        name,
+                        X,
+                        y,
+                        folds,
+                        task,
+                        prep,
+                        search.child(share),
+                        self.emit,
+                        self.should_stop,
+                        seed=(c.seed + number * PASS_SEED_STEP) % BAG_SEED_SPACE,
+                        max_trial_secs=c.max_runtime_secs_per_model,
+                        max_trials=max_trials,
+                        stopping_rounds=c.stopping_rounds,
+                        stopping_tolerance=c.stopping_tolerance,
+                        stopping_score=stopping_score,
+                        sample_weight=weight,
+                        repeats=repeats,
+                        quantile=c.quantile,
+                        embedding=c.embedding_for(name),
+                        trial_offset=numbered[name],
+                    )
+                except NoModelError:  # no time for a trial: a pass that finds none says nothing
+                    continue
+                except Exception as e:
+                    self.emit(error_notice("family_error", name, e))
+                    continue
+                finished += result.trials
+                numbered[name] += result.trials
+                logs += [
+                    {**{k: row[k] for k in TRIAL_COLUMNS[:-1]}, "params": json.dumps(row["params"])}
+                    for row in result.log
+                ]
+                if result.models:
+                    # (the best trial only: the runners-up of a pass are near copies of it, and
+                    # each candidate keeps its fold models until the fit ends)
+                    results[f"{name}#{1 + sum(k.split('#')[0] == name for k in results)}"] = result
+                if result.reason == "cancelled":  # (a pass is meant to use the time that is left)
+                    reasons[f"{name}@{number}"] = result.reason
+                    return finished
+        return finished
 
     def _stop_reason(self, reasons: dict[str, str], finished: int) -> str:
         ends = set(reasons.values())

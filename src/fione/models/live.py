@@ -59,6 +59,7 @@ class LiveModels:
         self.slot = threading.BoundedSemaphore(1)
         self._gate = threading.Lock()
         self._waiting = 0  # requests waiting for the slot (under _gate)
+        self._searching = threading.Lock()
         # (id, storage prefix) -> (model, artifact bytes); only changed while holding the slot
         self._models: OrderedDict[tuple[int, str], tuple[TrainedModel, int]] = OrderedDict()
 
@@ -87,6 +88,18 @@ class LiveModels:
             yield self._get(record)
         finally:
             self.slot.release()
+
+    @contextmanager
+    def search(self, record: ModelRecord) -> Iterator[TrainedModel]:
+        """``use`` for a search, which holds the slot for seconds: one search at a time, the
+        others ``Busy`` at once, so that searches cannot take the waiting places of the rest."""
+        if not self._searching.acquire(blocking=False):
+            raise Busy("another search is running")
+        try:
+            with self.use(record) as model:
+                yield model
+        finally:
+            self._searching.release()
 
     @staticmethod
     def check(record: ModelRecord) -> None:

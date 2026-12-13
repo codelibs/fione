@@ -18,6 +18,7 @@
         <tr>
           <th scope="col">{{ t('modules.col.id') }}</th>
           <th scope="col">{{ t('modules.col.name') }}</th>
+          {% if runs %}<th scope="col"><span class="visually-hidden">{{ t('modules.run') }}</span></th>{% endif %}
           <th scope="col">{{ t('modules.col.kind') }}</th>
           <th scope="col">{{ t('modules.col.params') }}</th>
           <th scope="col">{{ t('modules.col.source') }}</th>
@@ -32,6 +33,7 @@
         <tr>
           <th scope="row" class="cell-id"><code>{{ m.id }}</code></th>
           <td class="cell-value cell-wide">{{ m.name }}</td>
+          {% if runs %}<td><a class="btn btn-ghost btn-sm" href="/modules/{{ m.id }}/run">{{ icon("play", "icon icon-sm") }}{{ t('modules.run_short') }}<span class="visually-hidden">: {{ m.id }}</span></a></td>{% endif %}
           <td>{{ t('modules.kind.' ~ m.kind) if m.kind in ("frame", "train", "predict") else m.kind }}</td>
           <td class="cell-value cell-wide text-sm">{{ (m.params.get("properties") or {}).keys()|join(", ") or "—" }}</td>
           <td>{% if m.builtin %}<span class="badge badge-neutral">{{ t('modules.builtin') }}</span>{% else %}<span class="badge badge-warning">{{ t('modules.uploaded') }}</span>{% endif %}</td>

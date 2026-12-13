@@ -17,7 +17,9 @@ from e2e_helpers import sign_in
 
 pytestmark = pytest.mark.e2e
 
-COMMAND = re.compile(r'docker run --rm -p 8081:8080 -v "\$PWD/model:/model:ro" (\S+)')
+COMMAND = re.compile(
+    r'docker run --rm -p 8081:8080 -e FIONE_SERVING_API_KEY -v "\$PWD/model:/model:ro" (\S+)'
+)
 
 
 def free_port() -> int:
