@@ -48,6 +48,9 @@ LightGBM_L1, XGBoost_L1 and CatBoost_L1 are the boosting families with an L1 obj
 learn the median of the target, which a heavy-tailed target makes a better prediction for the
 absolute error than the mean. They are late candidates too, for a regression ranked by MAE,
 MEDAE or SMAPE.
+
+LightGBM_Tweedie, XGBoost_Tweedie and CatBoost_Tweedie are the same families with a Tweedie
+objective, late candidates for a target that is 0 or more and often exactly 0.
 """
 
 import copy
@@ -94,6 +97,7 @@ UNIT_SAFETY = 1.2
 # that fitted with time to spare. Once a fold has run, its measured time decides, as for any family.
 TEXT_PROBE_SLACK = 3.0
 MEDIAN = 0.5  # the level of the L1 variants
+TWEEDIE_POWER = 1.5  # the variance power of a first trial
 # The strength of the penalty that suits a linear model falls with the number of columns (on a
 # table of 5,000 columns the best ``C`` is near 1e-3, and the default 1 overfits badly): ``C`` is
 # scaled by this many columns over the width of the table, on a table wider than that.
@@ -132,6 +136,7 @@ class FamilySpec:
     quantile_objective: ClassVar[bool] = False  # True: can learn a quantile of the target
     seeded: ClassVar[bool] = True  # False: the same fit gives the same model, whatever the seed
     median: ClassVar[bool] = False  # True: learns the median (level 0.5) unless a level is given
+    log_link: ClassVar[bool] = False  # True: a regression whose margin is the log of the value
     # True: the first trees (a forest) or boosting rounds of a fitted model are a model too, made
     # by ``cut``; ``rounds`` counts them
     shrinkable: ClassVar[bool] = False
@@ -1581,6 +1586,62 @@ class CatBoostL1(_MedianVariant, CatBoost):
     reference = "CatBoost"
 
 
+class _TweedieVariant:
+    """A boosting family with a Tweedie objective, for a target that is 0 or more and often
+    exactly 0, with a long tail above (a claim amount, a spend). Its trees add up to the log of
+    the mean. The variance power runs from a count (1) to a positive amount (2) and is searched
+    with the other settings. A late candidate, after the family it varies, ``reference``."""
+
+    log_link = True
+    quantile_objective = False
+    cost = 1.0
+    keeps_share = False  # the family it varies runs in the base time, like the others
+
+    def space(self, trial):
+        return {
+            **super().space(trial),
+            "tweedie_variance_power": trial.suggest_float("tweedie_variance_power", 1.1, 1.9),
+        }
+
+    def _fit(self, params, X_tr, y_tr, X_va, y_va, deadline, sample_weight=None, rounds=None):
+        params = dict(params)
+        power = params.pop("tweedie_variance_power", TWEEDIE_POWER)
+        return super()._fit(
+            {**params, **self._tweedie(power)},
+            X_tr,
+            y_tr,
+            X_va,
+            y_va,
+            deadline,
+            sample_weight,
+            rounds,
+        )
+
+
+class LightGBMTweedie(_TweedieVariant, LightGBM):
+    name = "LightGBM_Tweedie"
+    reference = "LightGBM"
+
+    def _tweedie(self, power: float) -> dict:
+        return {"objective": "tweedie", "tweedie_variance_power": power}
+
+
+class XGBoostTweedie(_TweedieVariant, XGBoost):
+    name = "XGBoost_Tweedie"
+    reference = "XGBoost"
+
+    def _tweedie(self, power: float) -> dict:
+        return {"objective": "reg:tweedie", "tweedie_variance_power": power}
+
+
+class CatBoostTweedie(_TweedieVariant, CatBoost):
+    name = "CatBoost_Tweedie"
+    reference = "CatBoost"
+
+    def _tweedie(self, power: float) -> dict:
+        return {"loss_function": f"Tweedie:variance_power={power:g}"}
+
+
 FAMILIES: dict[str, type[FamilySpec]] = {
     spec.name: spec
     for spec in (
@@ -1608,6 +1669,9 @@ FAMILIES: dict[str, type[FamilySpec]] = {
         LightGBML1,
         XGBoostL1,
         CatBoostL1,
+        LightGBMTweedie,
+        XGBoostTweedie,
+        CatBoostTweedie,
         LightGBMExtra,
     )
 }

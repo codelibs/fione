@@ -221,6 +221,14 @@ instead of the mean, which suits a target with large outliers. They run after th
 models, in the search time left for them, and the blend gives them weight only where they
 improve it on the ranking metric.
 
+With a regression target of 0 or more that is exactly 0 in at least 30 % of the rows (claim
+amounts, spend, usage), ranked by anything but `mae`, `medae` or `smape`, the search also tries
+LightGBM_Tweedie, XGBoost_Tweedie and CatBoost_Tweedie: the boosting models with a Tweedie
+objective, which suits many zeros and a long tail above them. Their predictions are never
+negative. They are not tried with a quantile, an event column, a base column,
+`monotone_constraints` or `target_transform` `log1p`. Their contributions are shared out in the target's own units in
+proportion to their log-scale values, an approximation, and still add up to the prediction.
+
 - Classification: log loss, AUC, accuracy, average precision (`aucpr`), Gini, lift of the top 10%
   (`lift_top_group`), balanced accuracy, error rate (`misclassification`), mean error per class
   (`mean_per_class_error`), F1, macro F1 (`macro_f1`), precision, recall, MCC, kappa, quadratic weighted kappa (`qwk`),
