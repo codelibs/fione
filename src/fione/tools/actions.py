@@ -227,7 +227,9 @@ for _tool in (
     ),
     Tool(
         "start_batch_predict",
-        "Queue a prediction of a dataset by a trained model of the same project; returns the job.",
+        "Queue a prediction of a dataset by a trained model of the same project; returns the job. "
+        "When the dataset holds the target column too and the model did not learn from it, the "
+        "job's result has `scores`, its metrics on those rows.",
         _schema(
             {
                 "project_id": _PROJECT,
