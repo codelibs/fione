@@ -28,7 +28,9 @@ spec 5.1/5.7) and spends it in phases:
    curve for each number), and for a regression ranked by MAE,
    MEDAE or SMAPE with no ``quantile``, the L1 variants of the boosting families
    (``MEDIAN_ORDER``: LightGBM_L1, XGBoost_L1, CatBoost_L1, which learn the median; each after the
-   family it varies). When any applies, ``LATE_SHARE`` of the search
+   family it varies). For a regression with a target of 0 or more that is often exactly 0, the
+   Tweedie variants of the boosting families (``TWEEDIE_ORDER``) are late ones too, the first of
+   them. When any applies, ``LATE_SHARE`` of the search
    time is kept for them, taken from
    the base families' shares (scaled to 0.85) except TextLinear's, which is as without them.
    After the late families come the *extra* ones (``EXTRA_ORDER``, LightGBM_Extra: LightGBM with
@@ -42,11 +44,12 @@ spec 5.1/5.7) and spends it in phases:
    search time. With no time left, or with ``families`` named, nothing changes.
    The late families get what is left of the search time (that and what the base families
    leave), never the time of the later phases:
-   each one the search time still left times its ``LATE_WEIGHTS`` share among the late families
+   each one the search time still left times its ``LATE_WEIGHTS`` (or ``TWEEDIE_WEIGHTS``)
+   share among the late families
    not yet run, and only when its first trial is expected to fit in that share (``cost`` times
    the first trial of its reference family: TextLinear, Linear for LinearWide, LinearBoost,
    LinearOpen and LinearSpline, LinearBoost for LinearValues,
-   the boosting family itself for its L1 variant). A late
+   the boosting family itself for its L1 and Tweedie variants). A late
    family that does not apply to the data is not run and changes nothing; one that does not
    improve the ensemble gets weight 0 from ``caruana``.
    With few rows the folds are drawn again, with other seeds, ``repeats_for`` times (or
@@ -216,7 +219,13 @@ OPT_IN_WEIGHTS = {
 # the loss they are ranked by, and on a heavy-tailed target the median predicts better.
 MEDIAN_ORDER = ("LightGBM_L1", "XGBoost_L1", "CatBoost_L1")
 MEDIAN_METRICS = frozenset({"mae", "medae", "smape"})
+# The Tweedie variants are late candidates for a regression whose target is 0 or more and exactly
+# 0 in at least ``TWEEDIE_ZERO_SHARE`` of the rows, ranked by anything but an absolute error: the
+# squared error the others learn then fits the zeros and the long tail badly.
+TWEEDIE_ORDER = ("LightGBM_Tweedie", "XGBoost_Tweedie", "CatBoost_Tweedie")
+TWEEDIE_ZERO_SHARE = 0.3
 LATE_ORDER = (
+    *TWEEDIE_ORDER,
     "LinearWide",
     "TextLinearChar",
     "TextLinearPlain",
@@ -230,7 +239,9 @@ LATE_ORDER = (
 # sum 1; LinearBoost comes after the text ones and takes what they leave. LinearSpline has a
 # nominal weight: it takes what is left only where no median variant follows it, so LinearBoost
 # keeps nearly all the time it had. LinearOpen takes 1/16, and the others are scaled alike, so
-# that their shares are what they were wherever it does not apply; LinearValues likewise.
+# that their shares are what they were wherever it does not apply; LinearValues likewise. The
+# Tweedie variants come first, so that the others share what is left of the late time in the
+# same proportions as without them (LinearSpline still takes what is left).
 _OTHER_LATE_WEIGHTS = {
     "LinearWide": 5 / 64,
     "TextLinearChar": 25 / 128,
@@ -249,6 +260,13 @@ _WITHOUT_VALUES = {
 LATE_WEIGHTS = {
     "LinearValues": 1 / 16,
     **{name: weight * 15 / 16 for name, weight in _WITHOUT_VALUES.items()},
+}
+# Of the Tweedie variants, only where they apply: beside the LATE_WEIGHTS of the other late
+# families searched, these times the sum of those, so a quarter of the late time between them.
+TWEEDIE_WEIGHTS = {
+    "LightGBM_Tweedie": 1 / 6,
+    "XGBoost_Tweedie": 1 / 12,
+    "CatBoost_Tweedie": 1 / 12,
 }
 # The extra families come after the late ones, last of all: patterns beyond what the base and late
 # families cover, in the order of their priority. They are given no time of their own: each takes
@@ -543,13 +561,15 @@ class AutoML:
                     if name == "TextEmbedding"
                     else f"{name} needs a model in embedding_extra"
                 )
+        conditional = (*MEDIAN_ORDER, *TWEEDIE_ORDER)  # late only for some targets
         self.late = [
-            f for f in LATE_ORDER if f not in MEDIAN_ORDER and (families is None or f in families)
+            f for f in LATE_ORDER if f not in conditional and (families is None or f in families)
         ]
+        self.tweedie = [f for f in TWEEDIE_ORDER if families is None or f in families]
         self.median = [f for f in MEDIAN_ORDER if families is None or f in families]
         self.extra = [f for f in EXTRA_ORDER if families is None or f in families]
         if config.algorithms or config.exclude_algorithms or config.monotone_constraints:
-            for tier in (self.families, self.late, self.median, self.extra):
+            for tier in (self.families, self.late, self.median, self.tweedie, self.extra):
                 tier[:] = [f for f in tier if _allowed(f, config)]
             if not (self.families or self.late):
                 raise ConfigError(
@@ -1482,7 +1502,9 @@ class AutoML:
         as log(1 + value), each with half of the time, and the model with the clearly better
         score in the target's own units is kept."""
         c = self.config
-        ranked = self._auto_score(df) if c.target_transform == "auto" else None
+        # A Tweedie variant asked for learns the values themselves: no log1p to compare.
+        compare = c.target_transform == "auto" and not (self.explicit and self.tweedie)
+        ranked = self._auto_score(df) if compare else None
         if ranked is None:
             if c.target_transform == "auto":
                 self.config = dataclasses.replace(c, target_transform="none")
@@ -1927,6 +1949,18 @@ class AutoML:
             )
         if median and (self.explicit or sort_metric in MEDIAN_METRICS):
             late = [*late, *self.median]
+        # The Tweedie variants run when asked for, or for a target with many zeros.
+        tweedie = median and c.target_transform != "log1p" and level is None and y.min() >= 0
+        if self.tweedie and self.explicit and not tweedie:
+            raise ConfigError(
+                f"{', '.join(self.tweedie)} learn a regression of values of 0 or more, with no "
+                "quantile, event column, base column or log1p"
+            )
+        if tweedie and (
+            self.explicit
+            or (sort_metric not in MEDIAN_METRICS and float((y == 0).mean()) >= TWEEDIE_ZERO_SHARE)
+        ):
+            late = [*late, *self.tweedie]
         extra = [] if survival and not self.explicit else self.extra
         families = [*families, *late]
         if reading:
@@ -2525,6 +2559,8 @@ class AutoML:
         references = {
             FAMILIES[f].reference for f in families if f in LATE_ORDER and FAMILIES[f].keeps_share
         }
+        others = sum(LATE_WEIGHTS.get(f, 0.0) for f in families) or 1.0
+        late_weights = {**LATE_WEIGHTS, **{f: w * others for f, w in TWEEDIE_WEIGHTS.items()}}
         for i, name in enumerate(families):
             if self.should_stop():
                 reasons[name] = "cancelled"
@@ -2543,7 +2579,7 @@ class AutoML:
             weights = (
                 EXTRA_WEIGHTS
                 if extra
-                else LATE_WEIGHTS
+                else late_weights
                 if late
                 else {**FAMILY_WEIGHTS, **OPT_IN_WEIGHTS}
             )
