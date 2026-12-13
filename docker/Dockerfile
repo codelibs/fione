@@ -43,6 +43,8 @@ RUN useradd --uid 10001 --home-dir /data --no-create-home --shell /usr/sbin/nolo
 
 # The network that turns an uploaded ZIP of images into features (DINOv2 ViT-S/14, see
 # docker/image-model-NOTICE): fetched at one revision and checked, as the code runs no other file.
+# The folders are made first: one that ADD or COPY makes would take the mode of its file.
+RUN install -d -m 0755 /app /app/models
 ADD --chmod=0644 --checksum=sha256:f22797eabf810a75e41de68d378541ebea372122b25c4ce3ef25ff618250c20a \
     https://huggingface.co/onnx-community/dinov2-small/resolve/8b1f705a3a7f6f062f6bdd21986c1583d3ef105d/onnx/model.onnx \
     /app/models/dinov2-small.onnx
