@@ -5,9 +5,10 @@ from fastapi import APIRouter, Request
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
-from fione.api.deps import AdminUser, Conn, CurrentUser
+from fione.api.deps import AdminUser, Conn, CurrentUser, token_scopes
 from fione.api.errors import ApiError, not_found, service_errors
 from fione.api.schemas import module_out
+from fione.auth.roles import ALL_SCOPES
 from fione.modules import service
 from fione.modules.service import MAX_SOURCE_BYTES, ModuleNotFound
 
@@ -44,6 +45,7 @@ def list_modules(user: CurrentUser, conn: Conn) -> list[dict]:
 
 
 @router.post("", status_code=201, openapi_extra=_UPLOAD_SCHEMA)
+@token_scopes(*ALL_SCOPES)  # its code runs with the server's rights
 async def upload_module(admin: AdminUser, request: Request, conn: Conn) -> dict:
     """Upload a module (multipart ``id`` and ``file``, a UTF-8 ``.py`` of at most 256 KB that
     defines ``MODULE`` and ``run(df, params, ctx)``). Its metadata is read in a separate,

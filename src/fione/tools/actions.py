@@ -6,9 +6,10 @@ write access to the project, the same job. The chat assistant never lists or cal
 
 import pyarrow as pa
 
-from fione.auth.roles import can_access_project
-from fione.engine.config import TargetError
+from fione.auth.roles import Scope, can_access_project
+from fione.engine.config import ALGORITHMS, TargetError
 from fione.jobs.store import Job
+from fione.models import aliases
 from fione.models import service as models
 from fione.modules import service as modules
 from fione.projects import service as projects
@@ -117,6 +118,23 @@ def _start_batch_predict(ctx: ToolContext, args: dict) -> dict:
     )
 
 
+def _set_model_alias(ctx: ToolContext, args: dict) -> dict:
+    _writable(ctx, args["project_id"])
+    try:
+        alias = aliases.set_alias(
+            ctx.conn, ctx.user, args["project_id"], args["name"], args["model_id"]
+        )
+    except OverflowError:  # an id beyond SQLite's integers
+        raise ToolError("a parameter is out of range") from None
+    except ValueError as e:
+        raise ToolError(str(e)) from None
+    return {
+        "name": alias.name,
+        "model_id": alias.model_id,
+        "previous_model_id": alias.previous_model_id,
+    }
+
+
 def _run_module(ctx: ToolContext, args: dict) -> dict:
     return _submit(
         ctx,
@@ -154,7 +172,12 @@ for _tool in (
         "start_training",
         "Queue AutoML training on a train dataset of a project; returns the job to follow. "
         "`config` is the training configuration (`target` is required); "
-        "propose_training_config suggests one. `extra_dataset_ids` lists other train datasets "
+        "propose_training_config suggests one. It also takes `algorithms` or "
+        "`exclude_algorithms` (names among " + ", ".join(ALGORITHMS) + "), `weight_column` "
+        "(how much each row counts) and `monotone_constraints` ({column: 1 or -1}: the "
+        "prediction never falls, or never rises, with the column; regression or two classes, "
+        "there the probability of the class that sorts second). "
+        "`extra_dataset_ids` lists other train datasets "
         "of the project (with the target and the same columns) whose rows are only learned "
         "from, never validated.",
         _schema(
@@ -173,10 +196,13 @@ for _tool in (
         ),
         False,
         _start_training,
+        frozenset({Scope.TRAIN}),
     ),
     Tool(
         "start_batch_predict",
-        "Queue a prediction of a dataset by a trained model of the same project; returns the job.",
+        "Queue a prediction of a dataset by a trained model of the same project; returns the job. "
+        "When the dataset holds the target column too and the model did not learn from it, the "
+        "job's result has `scores`, its metrics on those rows.",
         _schema(
             {
                 "project_id": _PROJECT,
@@ -210,6 +236,22 @@ for _tool in (
         ),
         False,
         _run_module,
+    ),
+    Tool(
+        "set_model_alias",
+        "Point a name such as `production` at a trained model of the project; it moves from the "
+        "model that had it, which is kept to go back to. Returns the name, model_id and "
+        "previous_model_id.",
+        _schema(
+            {
+                "project_id": _PROJECT,
+                "name": {"type": "string", "maxLength": 32, "description": "a-z, 0-9, - and _"},
+                "model_id": _ID,
+            },
+            ["project_id", "name", "model_id"],
+        ),
+        False,
+        _set_model_alias,
     ),
 ):
     register_action(_tool)

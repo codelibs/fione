@@ -84,6 +84,12 @@ def run(df, params, ctx):
 """
 READ = e(401, 200, 200, 200, 200, 404, 200)
 IRIS_ROWS = iris_frame().drop(columns="species").head(2).to_dict("records")
+SEARCH = {
+    "vary": {"petal length (cm)": {"min": 1, "max": 7}},
+    "goal": "maximize",
+    "class_name": "virginica",
+    "trials": 10,
+}
 WRITE_201 = e(401, 403, 201, 201, 201, 404, 403)
 ADMIN_ONLY = (401, 403, 403, 403)
 
@@ -501,6 +507,29 @@ ROWS = [
     ),
     Row(
         "POST",
+        M + "/input-search",
+        "/api/v1/models/{M}/input-search",
+        READ,
+        json=SEARCH,
+    ),
+    Row(
+        "POST",
+        M + "/input-search",
+        "/api/v1/models/{M2}/input-search",
+        e(401, 404, 404, 404, 200, 200, 404),
+        json=SEARCH,
+        note="model of another project",
+    ),
+    Row(
+        "POST",
+        M + "/input-search",
+        "/api/v1/models/{M}/input-search",
+        e(401, 404, 404, 404, 404, 404, 404),
+        json=lambda v: {**SEARCH, "dataset_id": v["D2"]},
+        note="dataset of another project",
+    ),
+    Row(
+        "POST",
         M + "/partial-dependence",
         "/api/v1/models/{M}/partial-dependence",
         e(401, 422, 422, 422, 422, 404, 422),
@@ -508,6 +537,35 @@ ROWS = [
         note="no dataset",
     ),
     Row("DELETE", M, "/api/v1/models/{M}", e(401, 403, 204, 204, 204, 404, 403)),
+    Row(
+        "PATCH",
+        M,
+        "/api/v1/models/{M}",
+        e(401, 403, 200, 200, 200, 404, 403),
+        json={"description": "d"},
+    ),
+    Row("GET", R_P + "/model-aliases", P + "/model-aliases", READ),
+    Row(
+        "PUT",
+        R_P + "/model-aliases/{name}",
+        P + "/model-aliases/production",
+        e(401, 403, 200, 200, 200, 404, 403),
+        json=lambda v: {"model_id": v["M"]},
+    ),
+    Row(
+        "POST",
+        R_P + "/model-aliases/{name}/revert",
+        P + "/model-aliases/production/revert",
+        e(401, 403, 404, 404, 404, 404, 403),
+        note="no such name",
+    ),
+    Row(
+        "DELETE",
+        R_P + "/model-aliases/{name}",
+        P + "/model-aliases/production",
+        e(401, 403, 404, 404, 404, 404, 403),
+        note="no such name",
+    ),
     Row(
         "POST",
         R_P + "/models/import",
