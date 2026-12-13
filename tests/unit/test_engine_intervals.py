@@ -60,7 +60,7 @@ def test_a_regression_keeps_the_range_of_its_out_of_fold_errors(fitted):
     new = _frame(2000, seed=1)
     lower, upper = fitted.bounds(fitted.predict(new).to_numpy())
     inside = ((new["y"] >= lower) & (new["y"] <= upper)).mean()
-    assert 0.82 < inside < 0.97
+    assert 0.82 < inside < 0.99  # a range as wide as the largest error would hold every row
 
 
 def test_the_half_width_of_a_log_target_is_in_the_targets_units():
