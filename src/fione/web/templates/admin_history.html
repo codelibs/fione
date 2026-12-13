@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% from "_macros.html" import pager %}
+{% block title %}{{ t('history.title') }}{% endblock %}
+{% block content %}
+<div class="container page">
+  <header class="page-header">
+    <h1 class="page-header__title">{{ t('history.title') }}</h1>
+    <p class="page-header__lead text-muted">{{ t('history.lead', days=days) }}</p>
+  </header>
+
+  <section class="stack-tight" aria-labelledby="history-list-title">
+    <div class="section-header">
+      <h2 class="section-header__title" id="history-list-title">{{ t('history.list') }}</h2>
+      <span class="text-muted text-sm">{{ t('history.count', n=total) }}</span>
+    </div>
+    <div class="table-wrap" tabindex="0" role="region" aria-labelledby="history-list-title">
+      <table class="table table-wide table-stack">
+        <thead>
+          <tr>
+            <th scope="col">{{ t('history.time') }}</th>
+            <th scope="col">{{ t('users.username') }}</th>
+            <th scope="col">{{ t('history.via') }}</th>
+            <th scope="col">{{ t('history.action') }}</th>
+            <th scope="col">{{ t('history.project') }}</th>
+            <th scope="col">{{ t('history.detail') }}</th>
+            <th scope="col">{{ t('history.outcome') }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in rows %}
+          <tr>
+            <th scope="row"><time datetime="{{ row.ts|iso }}">{{ t('time.utc', time=row.ts|utc) }}</time></th>
+            <td data-label="{{ t('users.username') }}" class="cell-value">{{ row.username }}</td>
+            <td data-label="{{ t('history.via') }}">{{ t('history.via.' ~ row.via) }}</td>
+            <td data-label="{{ t('history.action') }}" class="cell-value"><code>{{ row.action }}</code></td>
+            <td data-label="{{ t('history.project') }}" class="cell-value">{{ row.project_id or '' }}</td>
+            <td data-label="{{ t('history.detail') }}" class="cell-value">{% for key, value in row.detail.items() %}{{ key }}={{ value }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
+            <td data-label="{{ t('history.outcome') }}">{{ row.outcome }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {{ pager(t, ("?page=" ~ (page_number - 1)) if page_number > 1 else none, ("?page=" ~ (page_number + 1)) if page_number < pages else none, t('history.pages')) }}
+  </section>
+</div>
+{% endblock %}

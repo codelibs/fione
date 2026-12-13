@@ -21,11 +21,14 @@ WORKDIR /app
 ENV UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1 UV_NO_CACHE=1
 
 # The dependencies first, so that a source change does not reinstall them. No dev group
-# (pytest, Playwright), and the project itself is used from src/ through PYTHONPATH. Without
-# pypdf and cryptography (with its cffi and pycparser), which only read uploaded documents.
+# (pytest, Playwright), and the project itself is used from src/ through PYTHONPATH.
+# No Japanese tokenizer either: it is for the text modules, which serving does not run.
+# Nor pypdf and cryptography (with its cffi and pycparser), which only read uploaded documents.
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-project --no-install-package pypdf \
-    --no-install-package cryptography --no-install-package cffi --no-install-package pycparser
+RUN uv sync --frozen --no-dev --no-install-project \
+    --no-install-package sudachipy --no-install-package sudachidict-core \
+    --no-install-package pypdf --no-install-package cryptography \
+    --no-install-package cffi --no-install-package pycparser
 
 COPY src/ src/
 # COPY keeps the modes of the checkout: one made under a strict umask (077) would leave the

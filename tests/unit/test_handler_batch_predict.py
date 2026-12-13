@@ -1,6 +1,7 @@
 import csv
 import datetime
 import io
+import json
 import os
 import signal
 import sqlite3
@@ -14,7 +15,7 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from predict_models import classifier, features, regressor
+from predict_models import classifier, features, regressor, training_frame
 
 from fione import db
 from fione.auth import service as auth
@@ -28,11 +29,13 @@ from fione.jobs.store import JobStatus
 from fione.models import service as models
 from fione.models.service import ModelNotFound
 from fione.predict import PredictInputError, batch, batch_predict
+from fione.predict.scoring import labelled_scores
 from fione.projects import ingest, service
 from fione.projects import service as projects
 from fione.projects.ingest import ingest_csv, read_dataset
 from fione.projects.service import DatasetNotFound, DatasetType, ProjectNotFound
 from fione.storage import LocalStorage, open_storage
+from fione.tools.registry import ToolContext, call_tool
 
 TERMINAL = {JobStatus.DONE, JobStatus.FAILED, JobStatus.CANCELLED}
 
@@ -332,6 +335,18 @@ def test_rows_outside_the_training_range_are_reported(
     reported = [n for n in notices if n.get("kind") == "inputs_outside"]
     assert len(reported) == 1 and [c["column"] for c in reported[0]["columns"]] == ["x"]
     assert "x (25% of the rows, trained on" in reported[0]["message"]
+
+
+def test_categories_never_trained_on_are_reported(
+    conn, run_job, owner, project, record, storage, frame
+):
+    unseen = frame.assign(color=["purple" if i < 10 else v for i, v in enumerate(frame["color"])])
+    job = submit(conn, owner, project, record, add_dataset(conn, storage, project, unseen))
+    done = run_job(job)
+    assert done.status is JobStatus.DONE, done.message
+    notices = [e.data for _, e in store.events_since(conn, job.id) if e.type == "notice"]
+    reported = [n for n in notices if n.get("kind") == "categories_unseen"]
+    assert len(reported) == 1 and [c["column"] for c in reported[0]["columns"]] == ["color"]
 
 
 def test_an_input_column_empty_in_the_first_chunk_keeps_its_type(
@@ -712,7 +727,9 @@ def test_contributions_are_stored_and_add_up(
     contrib = batch.contribution_columns(model)
     assert list(fallbacks[0]) == ["x", "幅", "color", "input_contrib_x"]
     predictions = ["predict"] + ([] if kind == "regression" else ["p_悪", "p_普通", "p_良"])
-    assert list(out.columns) == [*predictions, *contrib, "x", "幅", "color", "input_contrib_x"]
+    reasons = batch.reason_columns(model)
+    inputs = ["x", "幅", "color", "input_contrib_x"]
+    assert list(out.columns) == [*predictions, *contrib, *reasons, *inputs]
     total = out[contrib].sum(axis=1).to_numpy()
     if kind == "regression":
         explained = out["predict"].to_numpy()
@@ -816,3 +833,217 @@ def test_contribution_headers_are_csv_safe(conn, storage, project):
     out = ingest.ingest_batches(storage, conn, project.id, "c", DatasetType.PREDICT, [frame])
     text = b"".join(ingest.export_csv(storage, out)).decode()
     assert next(csv.reader(io.StringIO(text))) == names
+
+
+# --- rows that can be told from the training rows -----------------------------------
+
+
+def trained_on(conn, storage, project, record, df):
+    """The model's record names ``df`` as the data it was trained on."""
+    training = add_dataset(conn, storage, project, df, name="training", type=DatasetType.TRAIN)
+    conn.execute("UPDATE models SET dataset_id = ? WHERE id = ?", (training.id, record.id))
+    return training
+
+
+def shift_notices(conn, run_job, owner, project, record, storage, df) -> list[dict]:
+    job = submit(conn, owner, project, record, add_dataset(conn, storage, project, df))
+    done = run_job(job)
+    assert done.status is JobStatus.DONE, done.message
+    notices = [e.data for _, e in store.events_since(conn, job.id) if e.type == "notice"]
+    return [n for n in notices if n.get("kind") == "rows_shifted"]
+
+
+def shifted(df):
+    """Inside the training ranges and values, but mixed differently."""
+    return df.assign(x=df["x"].abs().clip(upper=features(300, 0)["x"].max()), color="blue")
+
+
+def test_rows_drawn_like_the_training_rows_give_no_shift_notice(
+    conn, run_job, owner, project, record, storage
+):
+    trained_on(conn, storage, project, record, features(300, 0))
+    like = features(300, 5)
+    assert shift_notices(conn, run_job, owner, project, record, storage, like) == []
+
+
+def test_a_sorted_training_file_sampled_down_gives_no_shift_notice(
+    conn, run_job, owner, project, record, storage, monkeypatch
+):
+    monkeypatch.setattr(batch_predict_handler.shift, "SHIFT_ROWS", 200)
+    rows = features(3000, 0)
+    trained_on(conn, storage, project, record, rows.sort_values("color", kind="stable"))
+    same = rows.sample(frac=1, random_state=1)
+    assert shift_notices(conn, run_job, owner, project, record, storage, same) == []
+
+
+def test_rows_mixed_differently_name_the_columns(conn, run_job, owner, project, record, storage):
+    trained_on(conn, storage, project, record, features(300, 0))
+    other = shifted(features(300, 5))
+    (notice,) = shift_notices(conn, run_job, owner, project, record, storage, other)
+    assert {c["column"] for c in notice["columns"]} >= {"x", "color"}
+    assert notice["auc"] >= 0.6
+    assert "color" in notice["message"] and "blue" not in notice["message"]
+
+
+def test_a_column_another_notice_named_is_not_named_again(
+    conn, run_job, owner, project, record, storage
+):
+    trained_on(conn, storage, project, record, features(300, 0))
+    other = shifted(features(300, 5))
+    other.loc[:100, "x"] = 50.0  # reported as outside the training range
+    (notice,) = shift_notices(conn, run_job, owner, project, record, storage, other)
+    assert "x" not in {c["column"] for c in notice["columns"]}
+
+
+def test_a_column_the_model_does_not_read_is_not_compared(
+    conn, run_job, owner, project, record, storage
+):
+    trained_on(conn, storage, project, record, features(300, 0).assign(row=range(300)))
+    other = features(300, 5).assign(row=range(1000, 1300))
+    assert shift_notices(conn, run_job, owner, project, record, storage, other) == []
+
+
+def test_a_deleted_training_dataset_is_not_compared(conn, run_job, owner, project, record, storage):
+    training = trained_on(conn, storage, project, record, features(300, 0))
+    projects.delete_dataset(conn, storage, training.id)
+    other = shifted(features(300, 5))
+    assert shift_notices(conn, run_job, owner, project, record, storage, other) == []
+
+
+def test_few_rows_are_not_compared_and_the_training_data_is_not_read(
+    conn, run_job, owner, project, record, storage, monkeypatch, caplog
+):
+    trained_on(conn, storage, project, record, features(300, 0))
+
+    def read(*args, **kwargs):
+        raise AssertionError("the training rows were read")
+
+    monkeypatch.setattr(batch_predict_handler.ingest, "read_dataset_runs", read)
+    few = shifted(features(batch_predict_handler.shift.SHIFT_MIN_BATCH_ROWS - 1, 5))
+    assert shift_notices(conn, run_job, owner, project, record, storage, few) == []
+    assert "shift check" not in caplog.text
+
+
+def test_a_shift_check_that_fails_does_not_fail_the_prediction(
+    conn, run_job, owner, project, record, storage, monkeypatch, caplog
+):
+    trained_on(conn, storage, project, record, features(300, 0))
+
+    def broken(*args, **kwargs):
+        raise MemoryError("boom")
+
+    monkeypatch.setattr(batch_predict_handler.shift, "separation", broken)
+    other = shifted(features(300, 5))
+    assert shift_notices(conn, run_job, owner, project, record, storage, other) == []
+    assert "shift" in caplog.text
+
+
+def test_a_job_tells_an_ai_tool_which_columns_differ_without_values(
+    conn, run_job, owner, project, record, storage
+):
+    trained_on(conn, storage, project, record, features(300, 0))
+    other = shifted(features(300, 5))
+    other.loc[:100, "x"] = 50.0
+    job = submit(conn, owner, project, record, add_dataset(conn, storage, project, other))
+    run_job(job)
+    ctx = ToolContext(conn, storage, owner, allow_samples=False, via="mcp")
+    described = call_tool("get_job", {"job_id": job.id}, ctx, actions=True)
+
+    outside, moved = described["notices"]
+    assert outside["kind"] == "inputs_outside"
+    assert outside["columns"] == [{"column": "x", "share": outside["columns"][0]["share"]}]
+    assert moved["kind"] == "rows_shifted" and {"column": "color"} in moved["columns"]
+    assert "message" not in outside and "blue" not in json.dumps(described["notices"])
+
+
+# --- data that holds the answers ---------------------------------------------------------
+
+
+def labelled(model, rows: int = 40):
+    """Rows to predict that hold the target, and what the model predicts for them."""
+    df = training_frame(rows, 1)
+    return df, batch_predict(model, df.drop(columns=[model.target]))
+
+
+def test_a_labelled_classification_is_scored(conn, run_job, owner, project, record, storage):
+    df, predicted = labelled(classifier())
+    df.loc[0, "判定"] = np.nan
+    df.loc[1, "判定"] = "unheard of"
+    dataset = add_dataset(conn, storage, project, df)
+
+    done = run_job(submit(conn, owner, project, record, dataset))
+    assert done.status is JobStatus.DONE, done.message
+
+    scores = done.result["scores"]
+    assert (scores["rows"], scores["rows_left_out"]) == (38, 2)
+    truth, guessed = df["判定"].iloc[2:], predicted["predict"].iloc[2:]
+    assert scores["metrics"]["accuracy"] == pytest.approx((truth == guessed).mean())
+    assert scores["metrics"]["logloss"] > 0
+
+
+def test_a_labelled_regression_is_scored(conn, run_job, owner, project, storage, settings):
+    record = add_model(conn, storage, settings, project, regressor())
+    df, predicted = labelled(regressor())
+    df.loc[0, "value"] = np.nan
+    dataset = add_dataset(conn, storage, project, df)
+
+    done = run_job(submit(conn, owner, project, record, dataset))
+    assert done.status is JobStatus.DONE, done.message
+
+    scores = done.result["scores"]
+    assert (scores["rows"], scores["rows_left_out"]) == (39, 1)
+    error = df["value"].iloc[1:].to_numpy() - predicted["predict"].iloc[1:].to_numpy()
+    assert scores["metrics"]["rmse"] == pytest.approx(np.sqrt(np.mean(error**2)))
+
+
+def test_data_without_a_usable_answer_gets_no_score(conn, run_job, owner, project, record, storage):
+    df, _ = labelled(classifier())
+    df["判定"] = "unheard of"
+    done = run_job(submit(conn, owner, project, record, add_dataset(conn, storage, project, df)))
+    assert done.status is JobStatus.DONE, done.message
+    assert "scores" not in done.result
+
+
+@pytest.mark.parametrize(
+    ("classes", "answers"),
+    [
+        ([0, 1], ["0", "1", "?"]),
+        ([False, True], ["False", "true", "?"]),
+        (["1", "2"], [1.0, 2.0, np.nan]),
+    ],
+)
+def test_answers_of_another_type_than_the_classes_are_still_compared(classes, answers):
+    model = SimpleNamespace(
+        config=SimpleNamespace(event_column=None, weight_column=None, quantile=None),
+        classes_=np.array(classes, dtype=object).tolist(),
+        class_prior=None,
+        task="classification",
+    )
+    predicted = pd.DataFrame(
+        {"predict": classes[0], f"p_{classes[0]}": 0.6, f"p_{classes[1]}": 0.4}, index=range(3)
+    )
+    scores = labelled_scores(model, pd.Series(answers), predicted)
+    assert (scores["rows"], scores["rows_left_out"]) == (2, 1)
+    assert scores["metrics"]["accuracy"] == 0.5
+
+
+@pytest.mark.parametrize("learned", ["own", "extra"])
+def test_data_the_model_learned_from_gets_no_score(
+    conn, run_job, owner, project, storage, settings, learned
+):
+    df, _ = labelled(classifier())
+    dataset = add_dataset(conn, storage, project, df)
+    record = add_model(conn, storage, settings, project, classifier())
+    if learned == "own":
+        conn.execute("UPDATE models SET dataset_id = ? WHERE id = ?", (dataset.id, record.id))
+    else:
+        trained = store.enqueue(
+            conn, "automl", project.id, owner.id, {"extra_dataset_ids": [dataset.id]}
+        )
+        assert store.claim_job(conn, trained.id, "other")
+        conn.execute("UPDATE models SET job_id = ? WHERE id = ?", (trained.id, record.id))
+    conn.commit()
+
+    done = run_job(submit(conn, owner, project, record, dataset))
+    assert done.status is JobStatus.DONE, done.message
+    assert "scores" not in done.result

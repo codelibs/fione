@@ -10,7 +10,14 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Request
 
 from fione import db
-from fione.api.deps import Conn, CurrentUser, ProjectContext, authorize, project_access
+from fione.api.deps import (
+    Conn,
+    CurrentUser,
+    ProjectContext,
+    authorize,
+    project_access,
+    token_scopes,
+)
 from fione.api.errors import ApiError, not_found, service_errors
 from fione.api.schemas import (
     MAX_ID,
@@ -23,10 +30,10 @@ from fione.api.schemas import (
     job_out,
 )
 from fione.assistant import store as assistant_store
-from fione.auth.roles import Role, User
+from fione.auth.roles import Role, Scope, User
 from fione.jobs import store
 from fione.jobs.store import TERMINAL, Job, JobStatus
-from fione.models import explanations
+from fione.models import aliases, explanations
 from fione.models import service as models
 from fione.models.transfer import submit_export_all
 from fione.modules import service as modules
@@ -59,6 +66,7 @@ def _job(conn, user: User, job_id: int, need) -> Job:
 
 
 @router.post("/projects/{project_id}/jobs/automl", status_code=201)
+@token_scopes(Scope.TRAIN)
 def submit_automl(body: AutomlIn, ctx: Writer, conn: Conn, request: Request) -> dict:
     """Queue AutoML training on a train dataset; an invalid config, or a target column the
     engine would refuse (gaps, one value, too few rows...), is a 422 and nothing is queued.
@@ -83,11 +91,15 @@ def submit_batch_predict(body: BatchPredictIn, ctx: Writer, conn: Conn) -> dict:
     """Queue a prediction of a dataset (any type) by a model of the same project; with
     ``include_contributions``, each row's contributions too (at most 100,000 rows)."""
     with service_errors():
+        try:
+            model_id = aliases.pick_model(conn, ctx.project.id, body.model_id, body.model_alias)
+        except aliases.AliasNotFound:
+            raise not_found("no model has this name") from None
         job = models.submit_batch_predict(
             conn,
             ctx.user,
             ctx.project.id,
-            body.model_id,
+            model_id,
             body.dataset_id,
             include_columns=body.include_columns,
             name=body.name,

@@ -164,6 +164,7 @@
           {{ number("time_window", 0, optional=True, step="any") }}
         </div>
         {{ flag("balance_classes") }}
+        {{ flag("calibrate_probabilities") }}
         <div class="field">
           <label class="field__label" for="f-decision">{{ t('train.f.decision') }}</label>
           <select class="input input-md input-limited" id="f-decision" name="decision"{{ described("decision") }}>
@@ -213,6 +214,7 @@
 
       <fieldset class="card card-padded fieldset">
         <legend class="fieldset__legend">{{ t('train.g.options') }}</legend>
+        {{ flag("additive") }}
         <fieldset class="fieldset" aria-describedby="exclude_algorithms-hint{% if errors.exclude_algorithms %} exclude_algorithms-error{% endif %}">
           <legend class="field__label">{{ t('train.f.exclude_algorithms') }}</legend>
           <div class="form-grid">

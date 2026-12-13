@@ -16,6 +16,17 @@ class ProjectAccess(StrEnum):
     VIEWER = "viewer"
 
 
+class Scope(StrEnum):
+    """What an API token may be used for, within what its user's role allows."""
+
+    READ = "read"  # every token has it
+    WRITE = "write"  # change data: upload, create, delete, run modules, predict jobs
+    TRAIN = "train"  # start a training
+
+
+ALL_SCOPES = frozenset(Scope)
+
+
 @dataclass(frozen=True)
 class User:
     id: int
