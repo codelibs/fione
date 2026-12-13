@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, breadcrumb, guide with context %}
+{% block title %}{{ t('whatif.title') }} · {{ record.name }}{% endblock %}
+{% block content %}
+{% set pid = ctx.project.id %}
+{% set base = "/projects/" ~ pid ~ "/models/" ~ record.id %}
+<div class="container page page-narrow">
+  {{ breadcrumb(t, ctx.project, t('whatif.title')) }}
+  <header class="page-header">
+    <h1 class="page-header__title">{{ t('whatif.title') }}</h1>
+    <p class="page-header__lead text-muted">{{ t('whatif.lead', name=record.name, target=record.target) }}</p>
+  </header>
+  {{ guide(t, t('whatif.guide')) }}
+  {% if error %}
+  <div class="alert alert-danger" role="alert">{{ icon("alert") }}<span>{{ t(error[0]) }}{% if error[1] %} {{ error[1] }}{% endif %}</span></div>
+  {% endif %}
+  {% if before or after %}
+  <section class="card card-padded stack-tight" id="predictions" aria-labelledby="predictions-title">
+    <h2 class="section-header__title" id="predictions-title">{{ t('whatif.predictions') }}</h2>
+    <div class="table-wrap" tabindex="0" role="region" aria-labelledby="predictions-title">
+      <table class="table">
+        <thead><tr><th scope="col">{{ t('whatif.col.which') }}</th><th scope="col">{{ t('whatif.col.prediction') }}</th></tr></thead>
+        <tbody>
+          {% for label, found in ((t('whatif.before', n=row), before), (t('whatif.after'), after)) %}
+          {% if found %}
+          <tr>
+            <th scope="row">{{ label }}</th>
+            <td>
+              <strong>{{ found.value|cellnum if found.value is number else found.value }}</strong>
+              {% if found.classes %}<span class="text-muted text-sm">{% for name, share in found.classes %}{{ name|truncate(40) }} {{ "{:.1%}".format(share) }}{% if not loop.last %} · {% endif %}{% endfor %}</span>{% endif %}
+            </td>
+          </tr>
+          {% endif %}
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% endif %}
+  {% if fields %}
+  {% if row %}
+  <form class="cluster" method="get" action="{{ base }}/what-if">
+    <label class="field__label" for="f-row-number">{{ t('whatif.row') }}</label>
+    <input class="input" id="f-row-number" name="row" type="number" min="1" value="{{ row }}">
+    <button class="btn btn-secondary" type="submit">{{ t('whatif.load') }}</button>
+  </form>
+  {% endif %}
+  <form class="card card-padded stack" method="post" action="{{ base }}/what-if">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <input type="hidden" name="row" value="{{ row or 1 }}">
+    {% for name, value, numeric in fields %}
+    <div class="field">
+      <label class="field__label" for="f-c{{ loop.index }}">{{ name }}</label>
+      <input class="input" id="f-c{{ loop.index }}" name="c.{{ name }}" value="{{ value }}" {% if numeric %}inputmode="decimal"{% endif %}>
+    </div>
+    {% endfor %}
+    <p><button class="btn btn-primary btn-lg" type="submit">{{ t('whatif.predict') }}</button></p>
+  </form>
+  {% endif %}
+  <p><a class="btn btn-ghost" href="{{ base }}/summary">{{ t('predict.back_summary') }}</a></p>
+</div>
+{% endblock %}

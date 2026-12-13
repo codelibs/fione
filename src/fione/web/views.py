@@ -491,11 +491,13 @@ def install(app: FastAPI) -> None:
         modules_ui,
         oauth_ui,
         sharing_ui,
+        whatif,
     )
 
     app.mount(STATIC_PREFIX, StaticFiles(directory=WEB_DIR / "static"), name="static")
     app.include_router(router)
     app.include_router(easyml.router)
+    app.include_router(whatif.router)
     app.include_router(automl.router)
     app.include_router(models_ui.router)
     app.include_router(modules_ui.router)

@@ -90,6 +90,12 @@ This writes `iris.csv`: 150 rows, four measurements and the `species` column.
    **Prediction summary** opens: the best model, a rating from 1 to 5 stars, what the score
    means in plain words (and a short comment from the assistant when it is on).
 
+**Try other values.** **Change one row's values and see the prediction** on the summary opens a
+form that starts with a row of the training data (**Start from row** picks another). Change some
+values and press **Predict**: the page shows the prediction of the row as it is beside the one of
+your values, with the class probabilities. An empty field is a gap. It tells what the model does
+with those values, not what changing them in the world would cause.
+
 ## 6. Make predictions
 
 On the summary, press **Make predictions**, choose a CSV with the same input columns (the
