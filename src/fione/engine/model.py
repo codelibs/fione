@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from fione.engine.calibration import apply_temperature
 from fione.engine.config import ConfigError, TrainConfig
 from fione.engine.families import FamilySpec, pad_features
 from fione.engine.metrics import Cuts, choose, shift_to_equal_priors
@@ -73,6 +74,8 @@ class TrainedModel:
     # With sort_metric="mae" on a target of whole numbers: predictions are the nearest whole
     # number.
     whole: bool = False
+    # Temperature of the probabilities (``fione.engine.calibration``); 1: as the members give them.
+    temperature: float = 1.0
 
     def choose(self, proba: np.ndarray) -> np.ndarray:
         """The class index per row of ``proba`` under the model's decision rule."""
@@ -96,7 +99,7 @@ class TrainedModel:
         if self.task != "classification":
             raise ConfigError("predict_proba needs a classification model")
         proba = self._predict(df)
-        proba = proba / proba.sum(axis=1, keepdims=True)
+        proba = apply_temperature(proba / proba.sum(axis=1, keepdims=True), self.temperature)
         if self.proba_shift is not None and len(proba):
             proba = shift_to_equal_priors(proba, self.proba_shift)
         return pd.DataFrame(proba, index=df.index, columns=self.classes_)
@@ -130,6 +133,7 @@ class TrainedModel:
             if isinstance(self.class_prior, Cuts):  # rounded_qwk: the rating its cut points give
                 raw = self.class_prior[0] + np.searchsorted(np.asarray(self.class_prior[1:]), raw)
             return pd.Series(raw, index=df.index, name=self.target, dtype=float)
+        raw = apply_temperature(raw, self.temperature)
         if self.proba_shift is not None and len(raw):
             raw = shift_to_equal_priors(raw, self.proba_shift)
         labels = np.asarray(self.classes_, dtype=object)[self.choose(raw)]

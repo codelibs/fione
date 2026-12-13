@@ -14,6 +14,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.requests import ClientDisconnect
 
+from fione import history
 from fione.api.deps import Conn
 from fione.api.downloads import tmp_dir
 from fione.api.errors import ApiError, not_found
@@ -33,7 +34,7 @@ def _refused() -> ApiError:
     return not_found("upload not found")
 
 
-def _claim(conn, token: str) -> UploadToken | None:
+def _claim(request: Request, conn, token: str) -> UploadToken | None:
     """The claimed token, if its user may still write to the project."""
     claimed = upload_tokens.claim(conn, token)
     if claimed is None:
@@ -42,6 +43,7 @@ def _claim(conn, token: str) -> UploadToken | None:
     if user is None or not can_access_project(conn, user, claimed.project_id, "write"):
         upload_tokens.release(conn, claimed.id)
         return None
+    history.note_user(request, user, claimed.project_id)
     return claimed
 
 
@@ -62,7 +64,7 @@ async def put_upload(token: str, request: Request, conn: Conn) -> dict:
     settings = request.app.state.settings
     if not (await run_in_threadpool(mcp_switches, conn, settings)).writes:
         raise _refused()
-    claimed = await run_in_threadpool(_claim, conn, token)
+    claimed = await run_in_threadpool(_claim, request, conn, token)
     if claimed is None:
         raise _refused()
     try:

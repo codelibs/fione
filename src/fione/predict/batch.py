@@ -5,11 +5,11 @@ from collections.abc import Iterator, Sequence
 import numpy as np
 import pandas as pd
 
+from fione.data.numbers import THOUSANDS_NUMBER, marked_numbers
 from fione.engine import explain
 from fione.engine.config import ConfigError
 from fione.engine.model import TrainedModel
 from fione.engine.prep import MIN_ROWS, OUTSIDE_SHARE
-from fione.projects.ingest import THOUSANDS_NUMBER, marked_numbers
 
 PREDICT = "predict"
 RANGE_COLUMNS = [f"{PREDICT}_lower", f"{PREDICT}_upper"]  # of a regression with a range

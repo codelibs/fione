@@ -26,6 +26,7 @@ from fione.api.routes_jobs import EXPORT_KIND, start_export
 from fione.api.routes_models import (
     export_response,
     import_upload,
+    mlflow_response,
     serving_bundle_of,
     too_large_for_import,
 )
@@ -40,17 +41,18 @@ from fione.engine.automl import MEDIAN_ORDER
 from fione.engine.config import ConfigError, TrainConfig
 from fione.jobs import store
 from fione.jobs.store import JobStatus
-from fione.models import explanations
+from fione.models import aliases, explanations
 from fione.models import service as models
 from fione.models.bundle import BundleError
 from fione.models.explanations import model_columns
+from fione.models.mlflow_export import NotExportable
 from fione.models.service import ModelNotFound, ModelRecord
 from fione.models.transfer import ModelImportError
 from fione.modules.registry import redact
 from fione.predict.batch import check_inputs
 from fione.projects import ingest
 from fione.projects import service as projects
-from fione.projects.service import DatasetNotFound
+from fione.projects.service import DatasetNotFound, DatasetType
 from fione.web.access import Ctx, action, context, dataset_in, model_in, page, same_site
 from fione.web.automl import Posted, _chart, _int_param, _text
 from fione.web.easyml import (
@@ -339,7 +341,13 @@ def _history(record: ModelRecord, lang: str) -> dict | None:
     }
 
 
-_SHOWN_WHEN_SET = ("algorithms", "exclude_algorithms", "weight_column", "monotone_constraints")
+_SHOWN_WHEN_SET = (
+    "algorithms",
+    "exclude_algorithms",
+    "weight_column",
+    "monotone_constraints",
+    "additive",
+)
 
 
 def _config(record: ModelRecord) -> list[tuple[str, tuple[str, str | None]]]:
@@ -985,6 +993,18 @@ def _pd_chart(record: ModelRecord, curve: dict, output: int, lang: str) -> dict:
     }
 
 
+def _retrain_choices(conn, record: ModelRecord) -> dict:
+    """The train datasets holding the column the model predicts, and the one the form starts
+    on: the newest the model was not trained on."""
+    datasets = [
+        d
+        for d in projects.list_datasets(conn, record.project_id)
+        if d.type == DatasetType.TRAIN and record.target in {name for name, _ in d.schema}
+    ]
+    others = [d.id for d in datasets if d.id != record.dataset_id]
+    return {"train_datasets": datasets, "retrain_on": others[-1] if others else record.dataset_id}
+
+
 def _training_data(conn, record: ModelRecord):
     """The model's training dataset when it is still there, with the model's columns."""
     if record.dataset_id is None:
@@ -1202,6 +1222,67 @@ def recompute_explanation(
 TABS = ("overview", "leaderboard", "importance", "explain", "history", "metrics")
 
 
+@router.post("/projects/{pid}/models/{mid}/alias")
+def name_model(request: Request, conn: Conn, pid: str, mid: str, form: Posted) -> Response:
+    ctx = action(request, conn, pid, _text(form, "csrf_token"))
+    record = model_in(conn, ctx, mid)
+    try:
+        aliases.set_alias(conn, ctx.auth.user, pid, _text(form, "alias").strip(), record.id)
+    except ValueError:
+        raise UiError(422, "names.error.alias") from None
+    return RedirectResponse(f"/projects/{pid}/models/{record.id}", 303)
+
+
+@router.post("/projects/{pid}/models/{mid}/details")
+def describe_model(request: Request, conn: Conn, pid: str, mid: str, form: Posted) -> Response:
+    ctx = action(request, conn, pid, _text(form, "csrf_token"))
+    record = model_in(conn, ctx, mid)
+    try:
+        models.update_model(
+            conn,
+            ctx.auth.user,
+            record.id,
+            name=_text(form, "name"),
+            description=_text(form, "description"),
+        )
+    except ValueError:
+        raise UiError(422, "names.error.details") from None
+    return RedirectResponse(f"/projects/{pid}/models/{record.id}", 303)
+
+
+@router.post("/projects/{pid}/models/{mid}/retrain")
+def retrain_model(request: Request, conn: Conn, pid: str, mid: str, form: Posted) -> Response:
+    ctx = action(request, conn, pid, _text(form, "csrf_token"))
+    record = model_in(conn, ctx, mid)
+    dataset = dataset_in(conn, ctx, _text(form, "train_dataset_id"))
+    try:
+        job = models.submit_retrain(
+            conn, request.app.state.storage, ctx.auth.user, record.id, dataset.id
+        )
+    except ValueError:  # a ConfigError or a target the engine refuses
+        raise UiError(422, "retrain.error") from None
+    except DatasetNotFound:  # its file is gone
+        raise UiError(404, "error.not_found") from None
+    return RedirectResponse(f"/projects/{pid}/jobs/{job.id}", 303)
+
+
+@router.post("/projects/{pid}/model-aliases/{name}/{change}")
+def change_alias(
+    request: Request, conn: Conn, pid: str, name: str, change: str, form: Posted
+) -> Response:
+    """Take a name away from a model, or give it back to the one it left."""
+    ctx = action(request, conn, pid, _text(form, "csrf_token"))
+    record = model_in(conn, ctx, _text(form, "model"))
+    changes = {"revert": aliases.revert_alias, "delete": aliases.delete_alias}
+    if change not in changes:
+        raise UiError(404, "error.not_found")
+    try:
+        changes[change](conn, ctx.auth.user, pid, name)
+    except (aliases.AliasNotFound, aliases.NoPreviousModel):
+        raise UiError(409, "names.error.gone") from None
+    return RedirectResponse(f"/projects/{pid}/models/{record.id}", 303)
+
+
 # --- two models side by side --------------------------------------------------------------
 
 
@@ -1361,6 +1442,8 @@ def _model_view(
         ctx,
         record=record,
         tab=tab,
+        names=[a for a in aliases.list_aliases(conn, ctx.project.id) if a.model_id == record.id],
+        **_retrain_choices(conn, record),
         rating=rating,
         sentence=_score_sentence(record, rating, baseline),
         elapsed=_clock(elapsed) if isinstance(elapsed, int | float) else None,
@@ -1383,6 +1466,20 @@ def _model_view(
         # the language switch returns to the tab, never to a POST-only path
         here=f"/projects/{ctx.project.id}/models/{record.id}?tab={tab}",
     )
+
+
+@router.get("/projects/{pid}/models/{mid}/export/mlflow")
+def export_mlflow_model(request: Request, conn: Conn, pid: str, mid: str) -> Response:
+    ctx = page(request, conn, pid)
+    record = model_in(conn, ctx, mid)
+    try:
+        return mlflow_response(request, record)
+    except NotExportable:
+        raise UiError(409, "models.error.export_mlflow") from None
+    except UntrustedArtifactError:
+        raise UiError(409, "models.error.export_unverified") from None
+    except ModelNotFound:
+        raise UiError(404, "models.error.export") from None
 
 
 @router.get("/projects/{pid}/models/{mid}/export")
