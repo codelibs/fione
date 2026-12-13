@@ -34,6 +34,7 @@ from fione.web import (
     models_ui,
     module_run,
     modules_ui,
+    report,
     sharing_ui,
     surrogate_ui,
     views,
@@ -225,6 +226,7 @@ MODEL_ROUTES = {
     ("POST", P + "/models/{model}/details"): WRITE_POST,
     ("POST", P + "/models/{model}/retrain"): WRITE_POST,
     ("POST", P + "/model-aliases/production/delete"): WRITE_POST,
+    ("GET", P + "/models/{model}/report"): READ,
 }
 MODEL_PATHS = {
     "/projects/{pid}/models": P + "/models",
@@ -241,6 +243,7 @@ MODEL_PATHS = {
     "/projects/{pid}/models/{mid}/details": P + "/models/{model}/details",
     "/projects/{pid}/models/{mid}/retrain": P + "/models/{model}/retrain",
     "/projects/{pid}/model-aliases/{name}/{change}": P + "/model-aliases/production/delete",
+    "/projects/{pid}/models/{mid}/report": P + "/models/{model}/report",
 }
 # The global modules screens x anonymous and the global roles.
 MODULE_PERSONAS = {"anonymous": None, "viewer": "gv", "editor": "ed", "admin": "admin"}
@@ -443,7 +446,9 @@ def test_table_covers_every_ui_route():
     routes = {(m, AUTOML_PATHS[r.path]) for r in automl.router.routes for m in r.methods - {"HEAD"}}
     assert routes == set(AUTOML_ROUTES)
     routes = {
-        (m, MODEL_PATHS[r.path]) for r in models_ui.router.routes for m in r.methods - {"HEAD"}
+        (m, MODEL_PATHS[r.path])
+        for r in [*models_ui.router.routes, *report.router.routes]
+        for m in r.methods - {"HEAD"}
     }
     assert routes == set(MODEL_ROUTES)
     routes = {(m, r.path) for r in modules_ui.router.routes for m in r.methods - {"HEAD"}}
