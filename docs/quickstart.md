@@ -686,6 +686,26 @@ the BIC of the fit: lower is better between runs with another `n_components` on 
 but it does not choose the number of groups for you. A mixture is fitted on at most 200,000 rows
 (all are assigned), and one with full covariances over very many columns is refused (use `diag`).
 
+## Filling missing numbers
+
+Training reads missing values as they are, so a dataset needs no filling before it. To fill them
+for another use (an export, a clustering or projection that would otherwise take the column's
+mean, a calculated column), use **Fill missing numbers (train)** (`impute_train`). With the default
+`method`, `iterative`, each number column is learned from the other chosen columns (a penalised
+linear regression, repeated for up to `max_iterations` rounds), so a gap in a related column gets
+a value that fits the row; `mean` and `median` fill with the column's statistic. A filled value
+stays within the range seen in training, and the other columns and values are kept as they are.
+A filled column of whole numbers can hold fractions.
+**Fill missing numbers (apply)** fills other rows with the same rule, so the data a model will
+predict is filled as its training data was.
+
+`columns` names the number columns to fill and learn from; by default every number column but an
+id or one that holds one value. Name them when the dataset holds the value you want to predict:
+leave it out, or its value shapes the fills. `iterative` takes at most 200 columns and is fitted
+on at most 50,000 rows.
+
+To fill gaps from the rows next to them (a series), use **Fill missing values** (`fillna`).
+
 ## Finding unusual rows
 
 To rank rows by how unusual they are when no column says which ones are (frauds, faults, odd
