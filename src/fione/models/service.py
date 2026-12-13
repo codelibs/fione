@@ -300,6 +300,18 @@ def submit_training(
         raise ConfigError(f"cv_group_column '{config.cv_group_column}' is not in the data")
     if config.base_column is not None and config.base_column not in columns:
         raise ConfigError(f"base_column '{config.base_column}' is not in the data")
+    if config.weight_column is not None and config.weight_column not in columns:
+        raise ConfigError(f"weight column '{config.weight_column}' is not in the data")
+    unknown = [c for c in config.monotone_constraints if c not in columns]
+    if unknown:
+        raise ConfigError(f"unknown columns in monotone_constraints: {unknown}")
+    dtypes = dict(dataset.schema)
+    weight = config.weight_column
+    if weight is not None and not dtypes[weight].startswith((*_NUMBER_TYPES, "bool")):
+        raise ConfigError(f"weight column '{weight}' is not a column of numbers")
+    text = [c for c in config.monotone_constraints if not dtypes[c].startswith(_NUMBER_TYPES)]
+    if text:
+        raise ConfigError(f"monotone_constraints name columns that are not numbers: {text}")
     if config.time_column is not None and config.time_column not in columns:
         raise ConfigError(f"time column '{config.time_column}' is not in the data")
     if config.event_column is not None and config.event_column not in columns:
@@ -313,6 +325,8 @@ def submit_training(
 
 
 MAX_EXTRA_DATASETS = 10
+# how the schema of a dataset names its columns of numbers
+_NUMBER_TYPES = ("int", "uint", "float", "double", "halffloat", "decimal")
 
 
 def _check_extra_datasets(
@@ -331,6 +345,8 @@ def _check_extra_datasets(
         raise ConfigError(f"at most {MAX_EXTRA_DATASETS} extra datasets can be used")
     if config.time_column is not None or config.event_column is not None:
         raise ConfigError("extra datasets cannot be used with a time column or an event column")
+    if config.weight_column is not None:
+        raise ConfigError("extra datasets cannot be used with a weight column")
     ignored = {config.target, *config.ignored_columns}
     needed = [name for name in columns if name not in ignored]
     for extra_id in ids:
