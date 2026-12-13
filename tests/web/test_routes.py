@@ -6,9 +6,18 @@ from contextlib import closing
 
 import pytest
 
-from api_helpers import PW, add_user, connect, iris_csv, login, make_settings
+from api_helpers import (
+    PW,
+    add_user,
+    connect,
+    connected_client,
+    iris_csv,
+    login,
+    make_settings,
+)
 from fione.api.app import create_app
 from fione.assistant import store as assistant_store
+from fione.auth import oauth
 from fione.auth import service as auth_service
 from fione.auth.roles import Role
 from fione.jobs import store as jobs_store
@@ -25,8 +34,11 @@ from fione.web import (
     models_ui,
     module_run,
     modules_ui,
+    report,
     sharing_ui,
+    surrogate_ui,
     views,
+    whatif,
 )
 from web_helpers import iris_test_csv, make_proposal, make_world
 
@@ -70,6 +82,9 @@ EASYML_ROUTES = {
     ("GET", P + "/models/{model}/predict"): (303, 200, 200, 403, 404),
     ("POST", P + "/models/{model}/predict"): (401, 303, 303, 403, 404),
     ("POST", P + "/models/{model}/predict/run"): (401, 303, 303, 403, 404),
+    ("GET", P + "/models/{model}/what-if"): (303, 200, 200, 200, 404),
+    ("POST", P + "/models/{model}/what-if"): (401, 200, 200, 200, 404),
+    ("GET", P + "/models/{model}/rules"): (303, 422, 422, 422, 404),  # the test model has no data
 }
 PERSONAS = {"anonymous": None, "owner": "ed", "editor": "co", "viewer": "vi", "stranger": "st"}
 ROUTE_PATHS = {  # the router's path -> the table's template
@@ -85,6 +100,8 @@ ROUTE_PATHS = {  # the router's path -> the table's template
     "/projects/{pid}/models/{mid}/summary": P + "/models/{model}/summary",
     "/projects/{pid}/models/{mid}/predict": P + "/models/{model}/predict",
     "/projects/{pid}/models/{mid}/predict/run": P + "/models/{model}/predict/run",
+    "/projects/{pid}/models/{mid}/what-if": P + "/models/{model}/what-if",
+    "/projects/{pid}/models/{mid}/rules": P + "/models/{model}/rules",
 }
 
 
@@ -106,6 +123,7 @@ def easyml_request(world, method, template, csrf, project=None, objects=None):
         "/run": {"target": "species", "inputs": ["petal width (cm)"], "task": "classification"}
         | {"runtime": "1"},
         "/cancel": {},
+        "/what-if": {"row": "1"},
     }
     form = next(f for suffix, f in forms.items() if path.endswith(suffix))
     return client.post(path, data=token | form, follow_redirects=False)
@@ -194,6 +212,7 @@ ADMIN_PAGE = (303, 403, 403, 403, 403, 200)
 ADMIN_POST = (401, 403, 403, 403, 403, 303)
 MODEL_ROUTES = {
     ("GET", P + "/models"): READ,
+    ("GET", P + "/models/compare"): READ,
     ("POST", P + "/models/export"): (401, 303, 303, 303, 404, 303),  # readers may export
     ("GET", P + "/models/import"): ADMIN_PAGE,
     ("POST", P + "/models/import"): ADMIN_POST,
@@ -202,9 +221,11 @@ MODEL_ROUTES = {
     ("POST", P + "/models/{model}/delete"): WRITE_POST,
     ("GET", P + "/models/{model}/explain/pd"): READ,
     ("POST", P + "/models/{model}/explain"): WRITE_POST,
+    ("GET", P + "/models/{model}/report"): READ,
 }
 MODEL_PATHS = {
     "/projects/{pid}/models": P + "/models",
+    "/projects/{pid}/models/compare": P + "/models/compare",
     "/projects/{pid}/models/export": P + "/models/export",
     "/projects/{pid}/models/import": P + "/models/import",
     "/projects/{pid}/models/{mid}": P + "/models/{model}",
@@ -212,6 +233,7 @@ MODEL_PATHS = {
     "/projects/{pid}/models/{mid}/delete": P + "/models/{model}/delete",
     "/projects/{pid}/models/{mid}/explain/pd": P + "/models/{model}/explain/pd",
     "/projects/{pid}/models/{mid}/explain": P + "/models/{model}/explain",
+    "/projects/{pid}/models/{mid}/report": P + "/models/{model}/report",
 }
 # The global modules screens x anonymous and the global roles.
 MODULE_PERSONAS = {"anonymous": None, "viewer": "gv", "editor": "ed", "admin": "admin"}
@@ -252,6 +274,7 @@ ACCOUNT_ROUTES = {
     ("POST", "/account/password"): (401, 303, 303, 303),
     ("POST", "/account/tokens"): (401, 303, 303, 303),
     ("POST", "/account/tokens/{tid}/revoke"): (401, 303, 303, 303),
+    ("POST", "/account/clients/{gid}/revoke"): (401, 303, 303, 303),
 }
 ADMIN_ROUTES = {
     ("GET", "/admin/users"): (303, 403, 403, 200),
@@ -342,7 +365,11 @@ def global_request(world, method, template, csrf, username):
     with closing(connect(client)) as conn:
         ids = dict(conn.execute("SELECT username, id FROM users").fetchall())
         token, _ = auth_service.create_token(conn, ids[username or "st"], "mine")
+        owner = auth_service.get_user(conn, ids[username or "st"])
+        connected_client(conn, owner, "http://localhost")
+        (grant,) = oauth.list_grants(conn, owner.id)
     path = template.replace("{uid}", str(ids["st"])).replace("{tid}", str(token.id))
+    path = path.replace("{gid}", str(grant.id))
     if method == "GET":
         return client.get(path, follow_redirects=False)
     form = next((f for suffix, f in GLOBAL_FORMS.items() if path.endswith(suffix)), {})
@@ -384,12 +411,18 @@ def test_table_covers_every_ui_route():
     """Adding a UI route without a row fails here."""
     routes = {(m, r.path) for r in views.router.routes for m in r.methods - {"HEAD"}}
     assert routes == set(UI_ROUTES)
-    routes = {(m, ROUTE_PATHS[r.path]) for r in easyml.router.routes for m in r.methods - {"HEAD"}}
+    routes = {
+        (m, ROUTE_PATHS[r.path])
+        for r in (*easyml.router.routes, *whatif.router.routes, *surrogate_ui.router.routes)
+        for m in r.methods - {"HEAD"}
+    }
     assert routes == set(EASYML_ROUTES)
     routes = {(m, AUTOML_PATHS[r.path]) for r in automl.router.routes for m in r.methods - {"HEAD"}}
     assert routes == set(AUTOML_ROUTES)
     routes = {
-        (m, MODEL_PATHS[r.path]) for r in models_ui.router.routes for m in r.methods - {"HEAD"}
+        (m, MODEL_PATHS[r.path])
+        for r in [*models_ui.router.routes, *report.router.routes]
+        for m in r.methods - {"HEAD"}
     }
     assert routes == set(MODEL_ROUTES)
     routes = {(m, r.path) for r in modules_ui.router.routes for m in r.methods - {"HEAD"}}

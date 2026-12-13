@@ -290,6 +290,8 @@ def test_an_uploaded_module_runs_the_same_way(running):
     assert field_names(html) == ["column", "factor", "keep", "csrf_token"]
     assert options(html, "column") == ["id", "x", "y", "name"]
     assert "what to scale" in html and "Uploaded" in html
+    assert "Uploaded modules are not sandboxed" in html
+    assert "not sandboxed" not in running.form("sort")
     job = running.run("scale", column="x", factor="1.5", csrf_token="")
     made = running.made(job)
     assert list(made.columns) == ["x"]  # the box was not ticked

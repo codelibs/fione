@@ -489,12 +489,18 @@ def install(app: FastAPI) -> None:
         models_ui,
         module_run,
         modules_ui,
+        oauth_ui,
+        report,
         sharing_ui,
+        surrogate_ui,
+        whatif,
     )
 
     app.mount(STATIC_PREFIX, StaticFiles(directory=WEB_DIR / "static"), name="static")
     app.include_router(router)
     app.include_router(easyml.router)
+    app.include_router(whatif.router)
+    app.include_router(surrogate_ui.router)
     app.include_router(automl.router)
     app.include_router(models_ui.router)
     app.include_router(modules_ui.router)
@@ -502,7 +508,9 @@ def install(app: FastAPI) -> None:
     app.include_router(account_ui.router)
     app.include_router(admin_ui.router)
     app.include_router(sharing_ui.router)
+    app.include_router(report.router)
     app.include_router(assistant_ui.router)
+    app.include_router(oauth_ui.router)
     app.add_exception_handler(UiError, _ui_error)
     api_http_error = app.exception_handlers[StarletteHTTPException]
 

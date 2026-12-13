@@ -29,6 +29,9 @@
       {% if not module.builtin %}<span class="badge badge-warning">{{ t('modules.uploaded') }}</span>{% endif %}
     </p>
   </header>
+  {% if not module.builtin %}
+  <div class="alert alert-warning" role="note">{{ icon("alert") }}<div>{{ t('modules.warning_title') }}</div></div>
+  {% endif %}
   {% if error %}
   <div class="alert alert-danger" role="alert" id="module-error" tabindex="-1" autofocus>{{ icon("alert") }}<div class="stack-tight"><p><strong>{{ t(error) }}</strong></p>{% if detail %}<p class="alert__detail">{{ t('upload.error.detail', detail=detail) }}</p>{% endif %}</div></div>
   {% endif %}

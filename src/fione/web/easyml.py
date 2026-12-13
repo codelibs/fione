@@ -1116,9 +1116,11 @@ def prediction_result(request: Request, conn: Conn, pid: str, jid: str) -> Respo
             "preview": _preview(request, dataset, RESULT_PREVIEW_ROWS, shown),
             "total": len(found),
             "more": len(found) - len(shown),
+            "reasons": "reason_1" in names,
         }
     admin = _admin(ctx)
-    about_rows = ("columns_emptier", "inputs_outside")  # notices about the rows to predict
+    # notices about the rows to predict
+    about_rows = ("columns_emptier", "inputs_outside", "categories_unseen")
     warnings = [
         event_out(event_id, event, admin=admin)["data"]["message"]
         for event_id, event in store.events_since(conn, job.id)
