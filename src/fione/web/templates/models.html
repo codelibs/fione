@@ -15,6 +15,9 @@
       <h1 class="page-header__title">{{ t('models.title') }}</h1>
       <p class="page-header__lead text-muted">{{ t('models.lead') }}</p>
     </div>
+    {% if total > 1 %}
+    <a class="btn btn-secondary" href="/projects/{{ pid }}/models/compare">{{ t('compare.open') }}</a>
+    {% endif %}
     {% if user.role.value == "admin" %}
     <a class="btn btn-secondary" href="/projects/{{ pid }}/models/import">{{ icon("upload") }}{{ t('models.import') }}</a>
     {% endif %}
