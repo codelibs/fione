@@ -232,7 +232,7 @@ upload a `predict` dataset, run `start_batch_predict` and read the result with
 number, and never the input values), `limit` rows at a time from `offset`; when the page is cut to fit 32 KiB, `truncated` is true
 and the next page starts at `offset` plus the rows returned.
 
-**Searching inputs.** `search_inputs` takes `vary`, the columns to search, each with a range
+**Searching inputs.** (In the browser: **Search inputs** on a model's page.) `search_inputs` takes `vary`, the columns to search, each with a range
 (`{"min": 0, "max": 10}`, with `"integer": true` for whole numbers) or with `{"choices": [...]}`
 (at most 50 columns and 100 choices each), and `goal`: `maximize`, `minimize` or `closest` (with
 `value`). For a classification, `class_name` names the class whose probability counts. Every
