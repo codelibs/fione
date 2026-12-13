@@ -22,7 +22,8 @@ import pyarrow.parquet as pq
 from fione.projects import documents
 
 SUFFIXES = (".jpg", ".jpeg", ".png")
-# The one model file that is run: the same features for training and for prediction.
+# The one model file that is run: the same features for training and for prediction. Another
+# model needs other column names, or models trained before would read its features as these.
 MODEL_SHA256 = "f22797eabf810a75e41de68d378541ebea372122b25c4ce3ef25ff618250c20a"
 FEATURES = 384
 MAX_FILE_BYTES = 30 * 2**20  # one picture, unpacked

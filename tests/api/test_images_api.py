@@ -161,7 +161,8 @@ def test_the_screen_goes_to_the_job_and_on_to_the_analysis(make_setup, monkeypat
     (dataset,) = datasets(client, pid)
     assert dataset.name == "pets"
     assert analyze == f"/projects/{pid}/datasets/{dataset.id}/analyze"
-    assert client.get(analyze).status_code == 200
+    form = client.get(analyze).text
+    assert re.search(r'<option value="folder"[^>]*selected', form)  # what to predict
     assert client.get(f"/projects/{pid}/jobs").status_code == 200
 
     r = send(f"/projects/{pid}/datasets", kind="test")

@@ -88,7 +88,12 @@ def _form_text(form, field: str) -> str:
     return value.strip()
 
 
-@router.post("", status_code=201, openapi_extra=_UPLOAD_SCHEMA)
+@router.post(
+    "",
+    status_code=201,
+    openapi_extra=_UPLOAD_SCHEMA,
+    responses={202: {"description": "A ZIP of images: the job that makes the dataset (job_id)"}},
+)
 async def upload_dataset(ctx: Writer, request: Request, conn: Conn):
     """Upload a CSV or another file ingest reads (multipart fields ``name``, ``type`` =
     train|test|predict, ``file``).

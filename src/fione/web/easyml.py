@@ -241,8 +241,10 @@ def join_targets(datasets: list[Dataset]) -> list[tuple[str, list[str]]]:
 
 def _default_target(names: list[str], kinds: dict[str, str]) -> str:
     """The last column, unless it looks like an id or holds one value: then the last that
-    does not."""
+    does not. Of a ZIP of images, whose last columns are features, the folder."""
     usable = [n for n in names if kinds.get(n) not in ("id", "constant")]
+    if names[:3] == ["path", "folder", "image_000"] and "folder" in usable:
+        return "folder"
     return usable[-1] if usable else names[-1]
 
 
