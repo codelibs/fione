@@ -70,6 +70,7 @@ def _schedule(
     passes=0,
     kept=None,
     seed=0,
+    monotone=None,
 ):
     """Run ``AutoML._search`` over the ``base`` families and ``late`` with a ``run_family`` that
     takes no time (with ``exhaust``, the last base family takes the whole search time, 0.3 s).
@@ -111,6 +112,7 @@ def _schedule(
     runner = AutoML(TrainConfig(target="y", max_models=max_models, seed=seed))
     families = [*base, *late]
     runner.passes = passes
+    runner._monotone = monotone
     out = runner._search(families, None, None, None, "classification", None, total, None, None)
     if kept is not None:
         kept["out"] = out
@@ -856,6 +858,20 @@ def test_a_further_pass_adds_candidates_under_new_names_and_trial_numbers(monkey
     assert set(results) == {"Linear", "LightGBM", "LightGBM#2"}
     offsets = [kw.get("trial_offset", 0) for name, kw in kept["kwargs"] if name == "LightGBM"]
     assert offsets == [0, 1]  # the fake ran one trial: the next pass numbers on from it
+
+
+def test_every_pass_searches_with_the_monotone_constraints(monkeypatch):
+    kept = {}
+    _schedule(
+        monkeypatch,
+        reference_secs=0.1,
+        late=(),
+        base=["LightGBM", "XGBoost"],
+        passes=2,
+        kept=kept,
+        monotone=(1, 0),
+    )
+    assert [kw["monotone"] for _, kw in kept["kwargs"]] == [(1, 0)] * 6
 
 
 def test_no_further_pass_when_the_others_used_the_search_time(monkeypatch):
