@@ -206,6 +206,7 @@
 
       <fieldset class="card card-padded fieldset">
         <legend class="fieldset__legend">{{ t('train.g.options') }}</legend>
+        {{ flag("additive") }}
         <fieldset class="fieldset" aria-describedby="exclude_algorithms-hint{% if errors.exclude_algorithms %} exclude_algorithms-error{% endif %}">
           <legend class="field__label">{{ t('train.f.exclude_algorithms') }}</legend>
           <div class="form-grid">

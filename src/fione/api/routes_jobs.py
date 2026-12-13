@@ -33,7 +33,7 @@ from fione.assistant import store as assistant_store
 from fione.auth.roles import Role, Scope, User
 from fione.jobs import store
 from fione.jobs.store import TERMINAL, Job, JobStatus
-from fione.models import explanations
+from fione.models import aliases, explanations
 from fione.models import service as models
 from fione.models.transfer import submit_export_all
 from fione.modules import service as modules
@@ -91,11 +91,15 @@ def submit_batch_predict(body: BatchPredictIn, ctx: Writer, conn: Conn) -> dict:
     """Queue a prediction of a dataset (any type) by a model of the same project; with
     ``include_contributions``, each row's contributions too (at most 100,000 rows)."""
     with service_errors():
+        try:
+            model_id = aliases.pick_model(conn, ctx.project.id, body.model_id, body.model_alias)
+        except aliases.AliasNotFound:
+            raise not_found("no model has this name") from None
         job = models.submit_batch_predict(
             conn,
             ctx.user,
             ctx.project.id,
-            body.model_id,
+            model_id,
             body.dataset_id,
             include_columns=body.include_columns,
             name=body.name,

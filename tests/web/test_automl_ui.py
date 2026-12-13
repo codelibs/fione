@@ -389,6 +389,7 @@ def form_for(csrf: str, **changes) -> dict:
         "time_column": "petal width (cm)",
         "seed": "4294967295",
         "balance_classes": "on",
+        "additive": "on",
         "decision": "argmax",
         "target_transform": "none",
         "stopping_rounds": "2",
@@ -460,6 +461,7 @@ def test_every_training_parameter_round_trips_into_the_job(world):
         "exclude_algorithms": [],
         "weight_column": None,
         "monotone_constraints": {},
+        "additive": True,
         "cv_repeats": None,
         "quantile": None,  # not on the form
         "event_column": None,  # not on the form
