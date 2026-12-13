@@ -2059,14 +2059,14 @@ def test_a_zip_of_documents_says_what_was_not_read_and_leaves_the_path_out(owner
     page = client.get(f"{analyze}?target=folder")
     assert page.status_code == 200
     assert "Files of the ZIP file that were not read: 2." in page.text
-    assert "Not a document format that is read: 2" in page.text
+    assert "Not a format that is read: 2" in page.text
     assert re.search(r'name="inputs" value="text"[^>]* checked', page.text)
     assert not re.search(r'name="inputs" value="path"[^>]* checked', page.text)
     assert "文書" in page.text and "文書.zip" not in page.text
     dataset = client.get(analyze.removesuffix("/analyze"))
-    assert "Not a document format that is read: 2" in dataset.text
+    assert "Not a format that is read: 2" in dataset.text
     japanese = client.get(analyze, headers={"Accept-Language": "ja"})
-    assert "読み取れる文書の形式ではない: 2 件" in japanese.text
+    assert "読み取れる形式ではない: 2 件" in japanese.text
 
 
 def test_a_zip_without_documents_is_refused_in_plain_words(owner):

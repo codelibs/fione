@@ -125,8 +125,10 @@ class Client:
         type: Literal["train", "test", "predict"] = "train",
     ) -> dict:
         """Add a dataset from a DataFrame, or from a file sent as it is (CSV, JSON, JSON Lines,
-        Excel or Parquet, or any of them compressed with gzip, or a ZIP of documents). A ZIP
-        with files that could not be read says how many under ``skipped`` in the answer."""
+        Excel or Parquet, or any of them compressed with gzip, or a ZIP of documents or of
+        images). A ZIP with files that could not be read says how many under ``skipped`` in the
+        answer. A ZIP of images is read by a job on the server, which this waits for
+        (``JobFailed`` if it fails)."""
         fields = {"name": name, "type": type}
         path = f"/projects/{project_id}/datasets"
         if isinstance(data, pd.DataFrame):
@@ -134,7 +136,14 @@ class Client:
             return self._json("POST", path, data=fields, files={"file": sent})
         with open(data, "rb") as f:
             sent = (Path(data).name, f, "application/octet-stream")
-            return self._json("POST", path, data=fields, files={"file": sent})
+            made = self._json("POST", path, data=fields, files={"file": sent})
+        if not (isinstance(made, dict) and "job_id" in made):
+            return made
+        result = self.job(made["job_id"]).wait().result  # a ZIP of images
+        dataset = self.dataset(project_id, result["dataset_id"])
+        if "skipped" in result:
+            dataset["skipped"] = result["skipped"]
+        return dataset
 
     def read(self, project_id: str, dataset_id: int) -> pd.DataFrame:
         path = f"{API}/projects/{project_id}/datasets/{dataset_id}/download"

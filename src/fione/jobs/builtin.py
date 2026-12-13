@@ -5,5 +5,6 @@ from fione.jobs import (  # noqa: F401
     batch_predict_handler,
     explain_handler,
     export_handler,
+    images_handler,
     module_handler,
 )

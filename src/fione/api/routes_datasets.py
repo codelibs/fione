@@ -7,6 +7,7 @@ is a 404, whatever the caller may see elsewhere.
 import datetime
 import math
 from dataclasses import asdict, replace
+from pathlib import Path
 from typing import Annotated
 
 import numpy as np
@@ -14,6 +15,7 @@ import pandas as pd
 from fastapi import APIRouter, Depends, Query, Request
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
+from starlette.responses import JSONResponse
 
 from fione.api.deps import Conn, ProjectContext, project_access
 from fione.api.downloads import attachment, content_disposition, tmp_dir
@@ -21,6 +23,8 @@ from fione.api.errors import ApiError, not_found, service_errors
 from fione.api.schemas import IdPath, dataset_out
 from fione.data.profile import SCORE_REASONS, leak_check, profile_dataset
 from fione.engine.events import jsonable
+from fione.jobs import images_handler
+from fione.jobs.store import Job
 from fione.projects import service
 from fione.projects.ingest import (
     export_csv,
@@ -85,13 +89,16 @@ def _form_text(form, field: str) -> str:
 
 
 @router.post("", status_code=201, openapi_extra=_UPLOAD_SCHEMA)
-async def upload_dataset(ctx: Writer, request: Request, conn: Conn) -> dict:
+async def upload_dataset(ctx: Writer, request: Request, conn: Conn):
     """Upload a CSV or another file ingest reads (multipart fields ``name``, ``type`` =
     train|test|predict, ``file``).
 
     The form is parsed only after authorization (no body parameters are declared, so FastAPI
     does not read the body first); the file is streamed through ingest, which converts it to
     Parquet. Over ``max_upload_bytes`` -> 413 with nothing stored.
+
+    A ZIP of images is read by a job: the answer is 202 with ``{"job_id": ...}``, and the
+    finished job's result has ``dataset_id``.
     """
     if not request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
         raise ApiError(415, "unsupported_media_type", "Content-Type must be multipart/form-data")
@@ -106,12 +113,20 @@ async def upload_dataset(ctx: Writer, request: Request, conn: Conn) -> dict:
         upload = form.get("file")
         if not isinstance(upload, UploadFile):
             raise ApiError(422, "invalid", "file: a file field is required")
-        dataset = await ingest_upload(
-            request, conn, ctx.project.id, name, DatasetType(type_), upload
+        made = await ingest_upload(
+            request,
+            conn,
+            ctx.project.id,
+            name,
+            DatasetType(type_),
+            upload,
+            images_owner=ctx.user.id,
         )
     finally:
         await form.close()
-    return await uploaded_out(request, dataset)
+    if isinstance(made, Job):  # a ZIP of images: the job makes the dataset
+        return JSONResponse({"job_id": made.id}, status_code=202)
+    return await uploaded_out(request, made)
 
 
 async def uploaded_out(request: Request, dataset: Dataset) -> dict:
@@ -124,13 +139,29 @@ async def uploaded_out(request: Request, dataset: Dataset) -> dict:
 
 
 async def ingest_upload(
-    request: Request, conn, project_id: str, name: str, type_: DatasetType, upload: UploadFile
-) -> Dataset:
+    request: Request,
+    conn,
+    project_id: str,
+    name: str,
+    type_: DatasetType,
+    upload: UploadFile,
+    *,
+    images_owner: int | None = None,
+    after: dict | None = None,
+) -> Dataset | Job:
     """Ingest an uploaded CSV in a worker thread: ``ApiError`` 413 past ``max_upload_bytes``,
-    ``IngestError`` for a file that is not a readable CSV."""
+    ``IngestError`` for a file that is not a readable CSV. A ZIP of images is queued for a job
+    owned by ``images_owner`` (with ``after`` in its payload) and the job is returned; without
+    an owner it is refused."""
     settings = request.app.state.settings
+    storage = request.app.state.storage
 
-    def ingest() -> Dataset:
+    def queue(archive: Path) -> Job:
+        return images_handler.queue(
+            storage, conn, settings, project_id, images_owner, name, type_, archive, after or {}
+        )
+
+    def ingest() -> Dataset | Job:
         try:
             return ingest_csv(
                 request.app.state.storage,
@@ -141,6 +172,7 @@ async def ingest_upload(
                 upload.file,
                 max_bytes=settings.max_upload_bytes,
                 tmp_dir=tmp_dir(settings),
+                on_images=None if images_owner is None else queue,
             )
         except ValueError as e:
             if str(e).startswith("too large"):  # ingest's size refusal

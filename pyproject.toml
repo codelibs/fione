@@ -29,6 +29,8 @@ dependencies = [
     "openpyxl>=3.1.5",
     "pypdf>=7.3.1",
     "cryptography>=51.0.1",
+    "onnxruntime>=1.30",
+    "pillow>=12",
 ]
 
 [dependency-groups]
@@ -38,6 +40,7 @@ dev = [
     "ruff",
     "playwright",
     "pytest-xdist>=3.8.0",
+    "onnx>=1.20",
 ]
 
 [build-system]

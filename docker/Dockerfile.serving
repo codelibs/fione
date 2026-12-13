@@ -22,10 +22,12 @@ ENV UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1 UV_NO_CACH
 
 # The dependencies first, so that a source change does not reinstall them. No dev group
 # (pytest, Playwright), and the project itself is used from src/ through PYTHONPATH. Without
-# pypdf and cryptography (with its cffi and pycparser), which only read uploaded documents.
+# pypdf and cryptography (with its cffi and pycparser), which only read uploaded documents,
+# and onnxruntime (with its flatbuffers and protobuf), which only reads uploaded images.
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project --no-install-package pypdf \
-    --no-install-package cryptography --no-install-package cffi --no-install-package pycparser
+    --no-install-package cryptography --no-install-package cffi --no-install-package pycparser \
+    --no-install-package onnxruntime --no-install-package flatbuffers --no-install-package protobuf
 
 COPY src/ src/
 # COPY keeps the modes of the checkout: one made under a strict umask (077) would leave the

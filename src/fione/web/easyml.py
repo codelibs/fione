@@ -207,10 +207,12 @@ def upload_page(request: Request, conn: Conn, pid: str) -> Response:
 async def upload(request: Request, conn: Conn, pid: str) -> Response:
     ctx = await _upload_context(request, conn, pid)
     try:
-        dataset = await _receive_csv(request, conn, ctx, DatasetType.TRAIN)
+        made = await _receive_csv(request, conn, ctx, DatasetType.TRAIN, after={"then": "analyze"})
     except _UploadProblem as problem:
         return _upload_view(request, ctx, status=problem.status, problem=problem)
-    return RedirectResponse(f"/projects/{pid}/datasets/{dataset.id}/analyze", 303)
+    if isinstance(made, Job):  # a ZIP of images
+        return RedirectResponse(f"/projects/{pid}/jobs/{made.id}", 303)
+    return RedirectResponse(f"/projects/{pid}/datasets/{made.id}/analyze", 303)
 
 
 # --- data analysis and run ----------------------------------------------------------------
@@ -697,6 +699,12 @@ def _stage(job: Job, events: list) -> tuple[str, dict]:
     last = events[-1][1] if events else None
     if job.kind in ("export_models", "module"):
         return f"job.stage.{job.kind}", {}
+    if job.kind == "images":
+        data = {} if last is None else last.data
+        done, total = data.get("images_done"), data.get("images_total")
+        if type(done) is int and type(total) is int:
+            return "job.stage.images", {"done": f"{done:,}", "total": f"{total:,}"}
+        return "job.stage.reading", {}
     if job.kind == "batch_predict":
         if last is None or last.type == "started":
             return "job.stage.reading", {}
@@ -762,6 +770,23 @@ def _job_view(request: Request, conn, ctx: Ctx, job: Job) -> dict:
             next_url = f"/projects/{pid}/jobs/{job.id}/result"
         if job.payload.get("model_id"):
             back_url = f"/projects/{pid}/models/{job.payload['model_id']}/predict"
+    elif job.kind == "images":
+        read = [e.data for _, e in events if type(e.data.get("images_total")) is int]
+        if read and read[-1]["images_total"] > 0:
+            progress = min(1.0, read[-1].get("images_done", 0) / read[-1]["images_total"])
+        then, model_id = job.payload.get("then"), job.payload.get("model_id")
+        back_url = f"/projects/{pid}/datasets"
+        if then == "analyze":
+            back_url = f"/projects/{pid}/upload"
+        elif then == "predict" and isinstance(model_id, int):
+            back_url = f"/projects/{pid}/models/{model_id}/predict"
+        dataset_id = (job.result or {}).get("dataset_id")
+        if job.status == JobStatus.DONE and isinstance(dataset_id, int):
+            next_url = f"/projects/{pid}/datasets/{dataset_id}"
+            if then == "analyze":
+                next_url += "/analyze"
+            elif then == "predict" and isinstance(model_id, int):
+                next_url = f"{back_url}?dataset={dataset_id}"
     elif job.kind == "explain" and isinstance(job.payload.get("model_id"), int):
         # Both ways lead to the model's Explain tab (it says what a failure left there).
         back_url = f"/projects/{pid}/models/{job.payload['model_id']}?tab=explain"
@@ -1043,11 +1068,15 @@ async def predict_upload(request: Request, conn: Conn, pid: str, mid: str) -> Re
     if columns is None:
         return _predict_view(request, ctx, record, status=409)
     try:
-        dataset = await _receive_csv(request, conn, ctx, DatasetType.TEST)
+        dataset = await _receive_csv(
+            request, conn, ctx, DatasetType.TEST, after={"then": "predict", "model_id": record.id}
+        )
     except _UploadProblem as problem:
         return _predict_view(
             request, ctx, record, conn=conn, status=problem.status, problem=problem
         )
+    if isinstance(dataset, Job):  # a ZIP of images: its page leads back here when done
+        return RedirectResponse(f"/projects/{pid}/jobs/{dataset.id}", 303)
     names = set(_names(dataset))
     missing = [c for c in columns[0] if c not in names]
     if missing:  # nothing to predict on: the upload is not kept

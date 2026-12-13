@@ -78,7 +78,7 @@ DATA_MAX_COLUMNS = 50  # and columns per page
 TOP_PAIRS = 20  # correlations: what the profile keeps
 JOBS_PER_PAGE = 50
 POLL_ACTIVE, POLL_IDLE = "5s", "30s"  # job-list refresh
-JOB_KINDS = ("automl", "batch_predict", "module", "export_models", "explain")
+JOB_KINDS = ("automl", "batch_predict", "module", "export_models", "explain", "images")
 TASKS = ("auto", "classification", "regression")
 DECISIONS = ("argmax", "balanced", "tuned")
 TRANSFORMS = ("none", "log1p", "auto")
@@ -216,10 +216,12 @@ def datasets(request: Request, conn: Conn, pid: str) -> Response:
 async def upload_dataset(request: Request, conn: Conn, pid: str) -> Response:
     ctx = await upload_context(request, conn, pid)
     try:
-        dataset = await receive_csv(request, conn, ctx, None)  # the kind comes with the form
+        made = await receive_csv(request, conn, ctx, None)  # the kind comes with the form
     except UploadProblem as problem:
         return _datasets_view(request, conn, ctx, status=problem.status, problem=problem)
-    return RedirectResponse(f"/projects/{pid}/datasets/{dataset.id}", 303)
+    if isinstance(made, Job):  # a ZIP of images
+        return RedirectResponse(f"/projects/{pid}/jobs/{made.id}", 303)
+    return RedirectResponse(f"/projects/{pid}/datasets/{made.id}", 303)
 
 
 async def _posted(request: Request) -> FormData | None:

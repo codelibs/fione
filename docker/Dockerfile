@@ -41,6 +41,13 @@ RUN apt-get update \
 RUN useradd --uid 10001 --home-dir /data --no-create-home --shell /usr/sbin/nologin fione \
     && install -d -o fione -g fione /data /data/tmp
 
+# The network that turns an uploaded ZIP of images into features (DINOv2 ViT-S/14, see
+# docker/image-model-NOTICE): fetched at one revision and checked, as the code runs no other file.
+ADD --chmod=0644 --checksum=sha256:f22797eabf810a75e41de68d378541ebea372122b25c4ce3ef25ff618250c20a \
+    https://huggingface.co/onnx-community/dinov2-small/resolve/8b1f705a3a7f6f062f6bdd21986c1583d3ef105d/onnx/model.onnx \
+    /app/models/dinov2-small.onnx
+COPY --chmod=0644 docker/image-model-NOTICE /app/models/NOTICE
+COPY --chmod=0644 LICENSE /app/models/LICENSE
 COPY --from=build /app /app
 COPY --chmod=0755 docker/fione-entrypoint.sh /usr/local/bin/fione-entrypoint
 
@@ -51,6 +58,7 @@ ENV PATH="/app/.venv/bin:$PATH" \
     HOME=/data \
     FIONE_DATA_DIR=/data \
     TMPDIR=/data/tmp \
+    FIONE_IMAGE_MODEL_PATH=/app/models/dinov2-small.onnx \
     FIONE_IMAGE_TAG=${FIONE_IMAGE_TAG}
 
 USER 10001
