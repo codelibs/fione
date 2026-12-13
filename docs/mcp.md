@@ -67,7 +67,7 @@ access:
 | `train_and_predict` | Returns one shell command that sends a training file and a file to predict, trains, and saves the predictions as a file (see below). |
 | `create_project` | Creates a project the user owns and returns its `project_id`. |
 | `upload_dataset` | Adds a dataset (type `train`, `test` or `predict`) from CSV text (or JSON Lines) sent inline, at most 512 KiB of UTF-8. |
-| `create_upload_url` | Returns a one-time URL for a CSV or JSON file, as it is or compressed with gzip, of any size up to `FIONE_MAX_UPLOAD_BYTES`, counted unpacked (a JSON array up to 200 MB). |
+| `create_upload_url` | Returns a one-time URL for a CSV, JSON, Excel (`.xlsx`) or Parquet file, as it is or compressed with gzip, of any size up to `FIONE_MAX_UPLOAD_BYTES`, counted unpacked (a JSON array up to 200 MB). |
 | `start_training`, `start_batch_predict`, `run_module` | Queue a job and return its `job_id`. `list_modules` gives each module's parameters. |
 | `get_job`, `wait_for_job`, `list_jobs` | Show a job's status and, once finished, its result (`model_id` of a training, `dataset_id` of a batch prediction); the newest 50 jobs. |
 | `cancel_job` | Cancels a queued or running job. |
