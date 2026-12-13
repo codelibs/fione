@@ -64,7 +64,7 @@ def test_the_built_in_ids_and_kinds():
     frame_ops = (
         "calc cbind concat cor cslice fillna floor group join lag pivot rank rbind rename replace"
         " rolling rslice"
-        " sort split tokenize unpivot"
+        " sort split tokenize unpivot cooccurrence term_frequency"
     )
     assert ids == sorted(frame_ops.split()) + [
         "gmm_predict",
@@ -73,6 +73,8 @@ def test_the_built_in_ids_and_kinds():
         "kmeans_train",
         "lowrank_predict",
         "lowrank_train",
+        "topics_predict",
+        "topics_train",
     ]
     assert {m.id: m.kind for m in modules if m.id.endswith(("_train", "_predict"))} == {
         "gmm_train": "train",
@@ -81,6 +83,8 @@ def test_the_built_in_ids_and_kinds():
         "kmeans_predict": "predict",
         "lowrank_train": "train",
         "lowrank_predict": "predict",
+        "topics_train": "train",
+        "topics_predict": "predict",
     }
     assert all(m.kind == "frame" for m in modules if "_" not in m.id)
     for m in modules:
@@ -1765,13 +1769,15 @@ def tokens(text, **params):
 
 def test_tokenize_modes():
     assert tokens("a  b\tc,d", mode="whitespace") == ["a", "b", "c,d", None]
-    assert tokens("a  b\tc,d") == ["a", "b", "c", "d", None]  # word is the default
+    assert tokens("a  b\tc,d") == ["a", "b", "c", "d", None]  # auto: word without kana
     assert tokens("a,b,,c", mode="delimiter", delimiter=",") == ["a", "b", "c", None]
     # the delimiter is literal text, not a pattern
     assert tokens("a.b.c", mode="delimiter", delimiter=".") == ["a", "b", "c", None]
     assert tokens("a(a+)+b", mode="delimiter", delimiter="(a+)+") == ["a", "b", None]
-    # Japanese: a run of letters is one token (no morphological analysis)
-    assert tokens("猫は可愛い。犬も、好き") == ["猫は可愛い", "犬も", "好き", None]
+    # word: a run of letters is one token (no morphological analysis); auto splits Japanese
+    text = "猫は可愛い。犬も、好き"
+    assert tokens(text, mode="word") == ["猫は可愛い", "犬も", "好き", None]
+    assert tokens(text) == tokens(text, mode="japanese")
     assert tokens("", mode="whitespace") == [None]
 
 
