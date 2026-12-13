@@ -421,6 +421,9 @@ def _probability(spec: FamilySpec, model, view: pd.DataFrame) -> tuple[np.ndarra
     task's class count (a class the model never saw gets 0) or 1 for regression."""
     phi, bias = native_contributions(spec, model, view)
     if not spec.classification:
+        if spec.log_link:  # exp is expm1 + 1: the same shares, and the bias 1 above
+            phi, bias = _in_target_units(phi, bias)
+            bias = bias + 1.0
         return phi, bias
     if not isinstance(spec, Forest):  # margins
         if phi.shape[1] == 1:

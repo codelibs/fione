@@ -21,7 +21,7 @@ from typing import Literal
 
 import numpy as np
 
-from fione.auth.roles import User
+from fione.auth.roles import ALL_SCOPES, Scope, User
 from fione.jobs.store import Job
 from fione.models.live import LiveModels
 from fione.schema import clean_text, validate_args
@@ -55,6 +55,12 @@ class Tool:
     parameters: dict  # flat JSON Schema: an object of scalar, array or object properties
     read_only: bool
     fn: Callable[["ToolContext", dict], dict]
+    needs: frozenset[Scope] = frozenset()  # an API token's scopes, when not by read_only
+
+    @property
+    def scopes(self) -> frozenset[Scope]:
+        """The scopes an API token needs to call the tool."""
+        return self.needs or frozenset({Scope.READ if self.read_only else Scope.WRITE})
 
 
 @dataclass(frozen=True)
@@ -76,6 +82,8 @@ class ToolContext:
     base_url: str | None = None
     # MCP gives predict the models loaded in the web process, as the explanation routes use them
     live_models: LiveModels | None = None
+    # MCP gives the scopes of the API token; a tool that needs another one is refused
+    scopes: frozenset[Scope] = ALL_SCOPES
 
 
 _TOOLS: dict[str, Tool] = {}
@@ -227,6 +235,9 @@ def call_tool(name: str, args: dict, ctx: ToolContext, *, actions: bool = False)
         if tool is None:
             outcome = "unknown_tool"
             raise ToolError("unknown tool")
+        if missing := [s for s in Scope if s in tool.scopes and s not in ctx.scopes]:
+            outcome = "no_scope"
+            raise ToolError(f"this API token lacks the scope: {', '.join(missing)}")
         try:
             clean_args = _validate(tool.parameters, args)
         except ToolError:

@@ -195,7 +195,7 @@ def test_every_family_is_listed_once():
     assert not set(FAMILY_ORDER) & set(LATE_ORDER) and not opt_in & set(FAMILY_ORDER)
     assert opt_in == set(automl_module.OPT_IN_WEIGHTS)
     assert set(FAMILY_ORDER) == set(automl_module.FAMILY_WEIGHTS)
-    assert set(LATE_ORDER) == set(automl_module.LATE_WEIGHTS)
+    assert set(LATE_ORDER) == set(automl_module.LATE_WEIGHTS) | set(automl_module.TWEEDIE_WEIGHTS)
     assert sum(automl_module.FAMILY_WEIGHTS.values()) == pytest.approx(1.0)
     assert sum(automl_module.LATE_WEIGHTS.values()) == pytest.approx(1.0)
 
@@ -1439,7 +1439,12 @@ def test_keyboard_interrupt_is_not_swallowed(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "name", [name for name in FAMILIES if not FAMILIES[name].median and not FAMILIES[name].opt_in]
+    "name",
+    [
+        name
+        for name in FAMILIES
+        if not (FAMILIES[name].median or FAMILIES[name].log_link or FAMILIES[name].opt_in)
+    ],
 )
 @pytest.mark.parametrize("task", ["classification", "regression"])
 def test_predicting_no_rows_returns_empty_results_quietly(name, task, capfd):

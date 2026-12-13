@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from api_helpers import CSV, add_user, bearer, connect, upload
+from api_helpers import CSV, add_user, bearer, connect, login, upload
 from fione.api import routes_datasets
 from fione.auth.roles import Role
 from fione.data import profile as profile_module
@@ -187,6 +187,14 @@ def test_download_round_trip(client, owner, project):
         "attachment; filename=\"scores.csv\"; filename*=UTF-8''scores.csv"
     )
     pd.testing.assert_frame_equal(pd.read_csv(io.BytesIO(r.content)), pd.read_csv(io.BytesIO(data)))
+
+
+def test_download_writes_formulas_as_text_for_a_browser_only(client, owner, project):
+    dataset = upload(client, project, b"name\n=1+1\n", headers=owner).json()
+    url = f"{base(project)}/{dataset['id']}/download"
+    assert client.get(url, headers=owner).text.splitlines()[1] == '"=1+1"'
+    login(client, "owner")  # the download link of the web pages sends the session cookie
+    assert client.get(url).text.splitlines()[1] == '"\'=1+1"'
 
 
 def test_download_filename_is_header_safe(client, owner, project):
