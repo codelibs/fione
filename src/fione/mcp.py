@@ -22,14 +22,9 @@ from fastapi import Request
 from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 
-<<<<<<< origin/record-operation-history
 from fione import db, history
-from fione.api import routes_jobs
-=======
-from fione import db
 from fione.api import routes_jobs, routes_oauth
 from fione.auth import oauth
->>>>>>> origin/main
 from fione.auth import service as auth_service
 from fione.auth.roles import ALL_SCOPES, Scope, User
 from fione.switches import mcp_switches
@@ -173,16 +168,10 @@ def _handle(request: Request, body: bytes) -> Response:
         issuer = oauth.issuer(settings.public_url)
         found = _authenticate(conn, token, issuer) if token else None
         if found is None:
-<<<<<<< origin/record-operation-history
-            return Response(status_code=401, headers={"WWW-Authenticate": "Bearer"})
-        user, record = found
-        request.state.mcp_scopes = record.scopes
-        history.note_user(request, user)
-=======
             challenge = _challenge(issuer, token)
             return Response(status_code=401, headers={"WWW-Authenticate": challenge})
         user, request.state.mcp_scopes = found
->>>>>>> origin/main
+        history.note_user(request, user)
         version = request.headers.get("mcp-protocol-version")
         if version is not None and version not in SUPPORTED_VERSIONS:
             return Response(status_code=400)

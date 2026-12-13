@@ -256,20 +256,6 @@ MIGRATIONS: list[str] = [
     ALTER TABLE api_tokens ADD COLUMN last_used_at TEXT;
     """,
     """
-<<<<<<< origin/record-operation-history
-    CREATE TABLE operation_history (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        ts REAL NOT NULL,
-        user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
-        username TEXT NOT NULL,
-        via TEXT NOT NULL CHECK (via IN ('api', 'web', 'mcp')),
-        action TEXT NOT NULL,
-        project_id TEXT,
-        detail TEXT NOT NULL,
-        outcome TEXT NOT NULL
-    );
-    CREATE INDEX operation_history_ts ON operation_history(ts);
-=======
     CREATE TABLE oauth_clients (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -300,7 +286,20 @@ MIGRATIONS: list[str] = [
         used INTEGER NOT NULL DEFAULT 0 CHECK (used IN (0, 1))
     );
     CREATE INDEX oauth_tokens_grant_id ON oauth_tokens(grant_id);
->>>>>>> origin/main
+    """,
+    """
+    CREATE TABLE operation_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts REAL NOT NULL,
+        user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        username TEXT NOT NULL,
+        via TEXT NOT NULL CHECK (via IN ('api', 'web', 'mcp')),
+        action TEXT NOT NULL,
+        project_id TEXT,
+        detail TEXT NOT NULL,
+        outcome TEXT NOT NULL
+    );
+    CREATE INDEX operation_history_ts ON operation_history(ts);
     """,
 ]
 
