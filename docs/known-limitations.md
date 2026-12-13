@@ -70,6 +70,14 @@ What this release does not do, or does with a catch. Japanese summary at the end
   storage fails in between, files can be left behind in the bucket.
 - **A model's export carries neither its description nor the names (such as `production`)
   that point at it**; set them again after an import.
+- **The MLflow export of a model** (`GET /api/v1/models/{id}/export/mlflow`, **Export (MLflow)**
+  on the model page) holds the code, the model files and the Python and library versions of the
+  server, for the `python_function` flavour: install its `requirements.txt` with that Python
+  version (LightGBM also needs the system's OpenMP library). It takes a table with the model's
+  input columns and returns `predict` and, for classification, `p_<class>`; it has no signature.
+  The server verifies the model's signature and hash before writing it. Loading it runs code from the directory and only checks the model file against its hash, not
+  who made it, so load only exports you made or trust. It cannot be imported back into Fione.
+  A model trained with a text embedding backend is not exported this way.
 - **Only the latest export of all models is kept** per project; a new export replaces it.
   Anyone who can read the project can start an export.
 - **Excel uploads read the first sheet only**, and a formula as the value saved with it (a
