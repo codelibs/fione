@@ -216,9 +216,25 @@ def _log_arg(key, value):
 
 
 def _log_args(args) -> dict:
+    """``args`` fit for a log line: no file contents, no rows."""
     if not isinstance(args, dict):
         return {}
     return {clean_text(k, 40): _log_arg(k, v) for k, v in itertools.islice(args.items(), _LOG_ARGS)}
+
+
+def history_args(name: str, args: dict) -> dict:
+    """``_log_args`` for the operation history, which keeps and shows them: a string is kept only
+    under a name the tool declares for one. Anywhere else it can be the caller's data."""
+    tool = _TOOLS.get(name) or _ACTIONS.get(name)
+    declared = tool.parameters.get("properties", {}) if tool else {}
+    return _log_args(
+        {
+            key: f"<{len(value)} chars>"
+            if isinstance(value, str) and declared.get(key, {}).get("type") != "string"
+            else value
+            for key, value in args.items()
+        }
+    )
 
 
 def call_tool(name: str, args: dict, ctx: ToolContext, *, actions: bool = False) -> dict:
