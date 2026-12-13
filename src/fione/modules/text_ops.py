@@ -1,6 +1,7 @@
 """Words of a text column: term statistics, co-occurrence and topics.
 
-Every module here, and Tokenize text, splits a text with ``word_splitter``. Mode ``japanese``
+Every module here, and Tokenize text, splits a text with ``word_splitter``, in mode ``auto``
+after ``with_mode`` chose one from the column. Mode ``japanese``
 reads Japanese with SudachiPy (SudachiDict-core, the long split: a compound noun is one word);
 the other modes take words between spaces or punctuation and suit space-separated languages.
 A missing value is no document. The state of ``topics_train`` is plain JSON and
@@ -110,6 +111,16 @@ def _japanese(content_only: bool) -> Callable[[str], Iterator[str]]:
     return split
 
 
+def with_mode(params: dict, texts: pd.Series) -> dict:
+    """``params`` with mode ``auto`` decided for the column ``texts``: ``japanese`` when at least
+    one text in ten holds kana, else ``word``."""
+    if params["mode"] != "auto":
+        return params
+    kana = [bool(_KANA.search(t)) for t in texts if isinstance(t, str) and t.strip()]
+    japanese = kana and sum(kana) * 10 >= len(kana)
+    return {**params, "mode": "japanese" if japanese else "word"}
+
+
 def word_splitter(params: dict, common: frozenset) -> Callable[[str], list[str]]:
     """The function from a text to its words, for the tokenizing ``params`` of a module;
     ``common`` are the words ``use_stop_words`` drops."""
@@ -150,11 +161,12 @@ def token_params(lower_case: bool, use_stop_words: bool, content_words: bool) ->
     return {
         "mode": {
             "type": "string",
-            "enum": ["whitespace", "word", "delimiter", "japanese"],
-            "default": "word",
+            "enum": ["auto", "whitespace", "word", "delimiter", "japanese"],
+            "default": "auto",
             "description": (
-                "how to split a text into words: japanese for Japanese; word (letters and digits)"
-                " or whitespace for languages written with spaces; delimiter"
+                "how to split a text into words: auto reads a column with kana in one text in ten"
+                " or more as japanese, else as word; japanese for Japanese; word (letters and"
+                " digits) or whitespace for languages written with spaces; delimiter"
             ),
         },
         "delimiter": {"type": "string", "maxLength": 20, "default": ""},
@@ -195,7 +207,7 @@ def _documents(
 ) -> tuple[list[str], sparse.csr_matrix, int]:
     """``(words, counts, documents)``: how often each row (a matrix row) holds each word (a
     column), and the number of rows that have a text. With a ``vocabulary``, only its words."""
-    split = word_splitter(params, ENGLISH_STOP_WORDS)
+    split = word_splitter(with_mode(params, texts), ENGLISH_STOP_WORDS)
     found = {} if vocabulary is None else vocabulary
     indices, data, indptr = array("i"), array("i"), array("q", [0])
     documents = 0
@@ -258,6 +270,7 @@ def term_frequency(df, params, ctx):
     """The words of a column with how often they occur, in how many rows, and ``tfidf``: the
     count times the inverse document frequency over all rows; per value of ``group_column``."""
     texts = text_column(df, params["target_column"])
+    params = with_mode(params, texts)  # the note below reads the mode chosen
     group = params["group_column"]
     if group:
         require_column(df, group)
@@ -306,6 +319,7 @@ def cooccurrence(df, params, ctx):
     """Pairs of words that occur in the same rows: the number of rows and the Jaccard similarity
     (those rows over the rows with either word)."""
     texts = text_column(df, params["target_column"])
+    params = with_mode(params, texts)  # the note below reads the mode chosen
     words, counts, _ = _documents(texts, params)
     presence = _presence(counts)
     found = np.bincount(presence.indices, minlength=len(words))
@@ -395,7 +409,8 @@ def _projection(
 
 def topics_train(df, params, ctx):
     texts = text_column(df, params["target_column"])
-    tokens = {name: params[name] for name in _ANALYSIS}
+    # the state keeps the mode chosen here, so that other rows are split the same way
+    tokens = with_mode({name: params[name] for name in _ANALYSIS}, texts)
     words, counts, documents = _documents(texts, tokens)
     found = np.bincount(counts.indices, minlength=len(words))
     order = np.lexsort((_ranks(words), -found))
@@ -457,6 +472,8 @@ def topics_predict(df, params, ctx):
 
 _NAME = {"type": "string", "maxLength": 1000}
 _NAMES = {"type": "array", "items": {"type": "string"}, "maxItems": 1000, "default": []}
+_COLUMN = {**_NAME, "column_of": "dataset"}  # a text that names a column
+_COLUMNS = {**_NAMES, "column_of": "dataset"}
 _ANALYSIS = token_params(lower_case=True, use_stop_words=True, content_words=True)
 
 
@@ -471,8 +488,8 @@ for module in (
         "frame",
         _schema(
             {
-                "target_column": _NAME,
-                "group_column": {**_NAME, "default": ""},
+                "target_column": _COLUMN,
+                "group_column": {**_COLUMN, "default": ""},
                 "max_terms": {
                     "type": "integer",
                     "minimum": 1,
@@ -492,7 +509,7 @@ for module in (
         "frame",
         _schema(
             {
-                "target_column": _NAME,
+                "target_column": _COLUMN,
                 "max_terms": {
                     "type": "integer",
                     "minimum": 2,
@@ -519,7 +536,7 @@ for module in (
         "train",
         _schema(
             {
-                "target_column": _NAME,
+                "target_column": _COLUMN,
                 "n_topics": {"type": "integer", "minimum": 1, "maximum": 100, "default": 5},
                 "max_terms": {
                     "type": "integer",
@@ -529,7 +546,7 @@ for module in (
                     "description": "the words found in the most rows that topics are made of",
                 },
                 "min_documents": {"type": "integer", "minimum": 1, "default": 2},
-                "output_columns": _NAMES,
+                "output_columns": _COLUMNS,
                 "seed": {"type": "integer", "minimum": 0, "maximum": 2**31 - 1, "default": 0},
                 **_ANALYSIS,
             },
@@ -544,8 +561,8 @@ for module in (
         _schema(
             {
                 "module_model_id": {"type": "integer", "minimum": 1},
-                "target_column": {**_NAME, "default": ""},
-                "output_columns": _NAMES,
+                "target_column": {**_COLUMN, "default": ""},
+                "output_columns": _COLUMNS,
             },
             ("module_model_id",),
         ),

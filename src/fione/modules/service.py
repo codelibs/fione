@@ -262,6 +262,18 @@ def get_module_model(conn: sqlite3.Connection, project_id: str, model_id: int) -
     return row
 
 
+def list_module_models(
+    conn: sqlite3.Connection, project_id: str, module_id: str | None = None
+) -> list[sqlite3.Row]:
+    """The project's trained states, newest first; with ``module_id``, those it made."""
+    where, args = "project_id = ?", [project_id]
+    if module_id is not None:
+        where, args = f"{where} AND module_id = ?", [*args, module_id]
+    return conn.execute(
+        f"SELECT * FROM module_models WHERE {where} ORDER BY id DESC", args
+    ).fetchall()
+
+
 def submit_module(
     conn: sqlite3.Connection,
     user: User,

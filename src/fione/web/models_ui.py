@@ -26,13 +26,14 @@ from fione.api.routes_jobs import EXPORT_KIND, start_export
 from fione.api.routes_models import (
     export_response,
     import_upload,
+    mlflow_response,
     serving_bundle_of,
     too_large_for_import,
 )
 from fione.api.schemas import job_out
 from fione.api.security import origin_matches, tokens_equal
 from fione.auth.roles import Role
-from fione.engine import diagnostics
+from fione.engine import diagnostics, threshold
 from fione.engine import explain as engine_explain
 from fione.engine import metrics as engine_metrics
 from fione.engine.artifact import UntrustedArtifactError
@@ -40,17 +41,18 @@ from fione.engine.automl import MEDIAN_ORDER
 from fione.engine.config import ConfigError, TrainConfig
 from fione.jobs import store
 from fione.jobs.store import JobStatus
-from fione.models import explanations
+from fione.models import aliases, explanations
 from fione.models import service as models
 from fione.models.bundle import BundleError
 from fione.models.explanations import model_columns
+from fione.models.mlflow_export import NotExportable
 from fione.models.service import ModelNotFound, ModelRecord
 from fione.models.transfer import ModelImportError
 from fione.modules.registry import redact
 from fione.predict.batch import check_inputs
 from fione.projects import ingest
 from fione.projects import service as projects
-from fione.projects.service import DatasetNotFound
+from fione.projects.service import DatasetNotFound, DatasetType
 from fione.web.access import Ctx, action, context, dataset_in, model_in, page, same_site
 from fione.web.automl import Posted, _chart, _int_param, _text
 from fione.web.easyml import (
@@ -339,6 +341,15 @@ def _history(record: ModelRecord, lang: str) -> dict | None:
     }
 
 
+_SHOWN_WHEN_SET = (
+    "algorithms",
+    "exclude_algorithms",
+    "weight_column",
+    "monotone_constraints",
+    "additive",
+)
+
+
 def _config(record: ModelRecord) -> list[tuple[str, tuple[str, str | None]]]:
     """The training settings in ``TrainConfig`` order (unknown keys left out), each as
     ``(text, i18n key)``: flags, the task and metrics are shown in words."""
@@ -348,6 +359,8 @@ def _config(record: ModelRecord) -> list[tuple[str, tuple[str, str | None]]]:
         if name not in config or (
             name in ("cost_miss", "cost_false_alarm") and config[name] is None
         ):
+            continue
+        if name in _SHOWN_WHEN_SET and not config.get(name):
             continue
         if name.startswith("embedding_") and not config.get("embedding_backend"):
             continue  # the settings of a backend that is not used
@@ -368,6 +381,10 @@ def _config(record: ModelRecord) -> list[tuple[str, tuple[str, str | None]]]:
         if name == "embedding_extra":
             value = ", ".join(
                 f"{v['model']} ({v['layer']})" if "layer" in v else str(v["model"]) for v in value
+            )
+        if name == "monotone_constraints" and isinstance(value, dict):
+            value = ", ".join(
+                f"{column} {'↑' if sign == 1 else '↓'}" for column, sign in value.items()
             )
         if isinstance(value, list):
             value = ", ".join(str(v) for v in value) or "—"
@@ -647,7 +664,96 @@ def _scatter(part, deciles: list[tuple[float, float]] | None, lang: str) -> dict
     }
 
 
-def _diagnostics_view(record: ModelRecord, lang: str) -> dict | None:
+# --- the decision threshold: the counts and the profit at the thresholds of the ROC curve ------
+
+OUTCOMES = ("tp", "fp", "fn", "tn")
+MAX_VALUE = 1e12  # of one row of an outcome
+QUERY_CHARS = 40  # of a form value kept
+
+
+def _asked(query, name: str, low: float, high: float) -> tuple[str, float | None, bool]:
+    """A number of the query as (text for the form, number or None, whether it is unusable)."""
+    text = query.get(name, "").strip()[:QUERY_CHARS]
+    if not text:
+        return "", None, False
+    try:
+        number = float(text)
+    except ValueError:
+        return text, None, True
+    usable = low <= number <= high  # False for NaN
+    return text, number if usable else None, not usable
+
+
+def _money(value: float) -> str:
+    return f"{value:,.0f}" if value == round(value) else f"{value:,.2f}"
+
+
+def _threshold(roc, per_class, positive: str, query, lang: str) -> dict:
+    """The threshold card: its form and, for what the query asks, the counts (and the profit)
+    at the most profitable stored threshold and at the asked one."""
+    if not isinstance(roc, dict) or not isinstance(per_class, list):
+        raise _Unreadable
+    curve = [roc.get(key) for key in ("threshold", "fpr", "tpr")]
+    if not all(isinstance(part, list) for part in curve) or len({len(p) for p in curve}) != 1:
+        raise _Unreadable
+    curve = [[_unit(v) for v in part[: diagnostics.MAX_CURVE_POINTS]] for part in curve]
+    support = {
+        row.get("class"): _count(row.get("support")) for row in per_class if isinstance(row, dict)
+    }
+    if len(curve[0]) < 2 or not {0, 1} <= support.keys():
+        raise _Unreadable
+    points = threshold.points(*curve, positives=support[1], negatives=support[0])
+
+    fields, values, invalid = {}, {}, False
+    for name in OUTCOMES:
+        fields[f"value_{name}"], values[name], bad = _asked(
+            query, f"value_{name}", -MAX_VALUE, MAX_VALUE
+        )
+        invalid |= bad
+    fields["threshold"], at_asked, bad = _asked(query, "threshold", 0.0, 1.0)
+    invalid |= bad
+    view = {"positive": positive, "fields": fields, "invalid": invalid, "rows": [], "chart": None}
+    if invalid:
+        return view
+    given = any(value is not None for value in values.values())
+    values = {name: value or 0.0 for name, value in values.items()}
+
+    def row(key: str, index: int) -> dict:
+        point = points[index]
+        predicted = point.tp + point.fp
+        actual = point.tp + point.fn
+        return {
+            "name": i18n.t(f"model.diag.threshold.{key}", lang),
+            "threshold": f"{point.threshold:.4g}"
+            if index
+            else i18n.t("model.diag.threshold.above_all", lang),
+            "counts": [f"{n:,}" for n in point[1:]],
+            "precision": f"{point.tp / predicted:.3f}" if predicted else "—",
+            "recall": f"{point.tp / actual:.3f}" if actual else "—",
+            "profit": _money(point.profit(**values)) if given else "—",
+        }
+
+    if given:
+        view["rows"].append(row("best", threshold.best(points, **values)))
+        chart = sorted([p.threshold, p.profit(**values)] for p in points[1:])
+        view["chart"] = {
+            "type": "lines",
+            "x_type": "value",
+            "series": [{"name": i18n.t("model.diag.threshold.profit", lang), "points": chart}],
+            "labels": [_fmt(x) for x, _ in chart],
+            "values": [y for _, y in chart],
+            "label": i18n.t("model.diag.threshold.chart", lang, positive=positive),
+            "x_name": i18n.t("model.diag.threshold.threshold", lang),
+            "y_name": i18n.t("model.diag.threshold.profit", lang),
+            "x_min": 0,
+            "x_max": 1,
+        }
+    if at_asked is not None:
+        view["rows"].append(row("asked", threshold.at(points, at_asked)))
+    return view
+
+
+def _diagnostics_view(record: ModelRecord, lang: str, query) -> dict | None:
     """What the metrics tab shows of ``record.diagnostics``: ``confusion``, ``per_class``,
     ``roc_chart``, ``pr_chart``, ``calibration_chart`` (binary), ``residual_chart`` and
     ``scatter_chart`` (regression), each left out when it is missing or malformed
@@ -708,6 +814,11 @@ def _diagnostics_view(record: ModelRecord, lang: str) -> dict | None:
                 ),
             )
             add("calibration_chart", "calibration", lambda part: _calibration(part, positive, lang))
+            add(
+                "threshold",
+                "roc",
+                lambda part: _threshold(part, found.get("per_class"), positive, query, lang),
+            )
     elif record.task == "regression":
         add("residual_chart", "residuals", lambda part: _residuals(part, lang))
         deciles = None
@@ -880,6 +991,18 @@ def _pd_chart(record: ModelRecord, curve: dict, output: int, lang: str) -> dict:
         "x_name": curve["column"],
         "y_name": y_name,
     }
+
+
+def _retrain_choices(conn, record: ModelRecord) -> dict:
+    """The train datasets holding the column the model predicts, and the one the form starts
+    on: the newest the model was not trained on."""
+    datasets = [
+        d
+        for d in projects.list_datasets(conn, record.project_id)
+        if d.type == DatasetType.TRAIN and record.target in {name for name, _ in d.schema}
+    ]
+    others = [d.id for d in datasets if d.id != record.dataset_id]
+    return {"train_datasets": datasets, "retrain_on": others[-1] if others else record.dataset_id}
 
 
 def _training_data(conn, record: ModelRecord):
@@ -1099,6 +1222,165 @@ def recompute_explanation(
 TABS = ("overview", "leaderboard", "importance", "explain", "history", "metrics")
 
 
+@router.post("/projects/{pid}/models/{mid}/alias")
+def name_model(request: Request, conn: Conn, pid: str, mid: str, form: Posted) -> Response:
+    ctx = action(request, conn, pid, _text(form, "csrf_token"))
+    record = model_in(conn, ctx, mid)
+    try:
+        aliases.set_alias(conn, ctx.auth.user, pid, _text(form, "alias").strip(), record.id)
+    except ValueError:
+        raise UiError(422, "names.error.alias") from None
+    return RedirectResponse(f"/projects/{pid}/models/{record.id}", 303)
+
+
+@router.post("/projects/{pid}/models/{mid}/details")
+def describe_model(request: Request, conn: Conn, pid: str, mid: str, form: Posted) -> Response:
+    ctx = action(request, conn, pid, _text(form, "csrf_token"))
+    record = model_in(conn, ctx, mid)
+    try:
+        models.update_model(
+            conn,
+            ctx.auth.user,
+            record.id,
+            name=_text(form, "name"),
+            description=_text(form, "description"),
+        )
+    except ValueError:
+        raise UiError(422, "names.error.details") from None
+    return RedirectResponse(f"/projects/{pid}/models/{record.id}", 303)
+
+
+@router.post("/projects/{pid}/models/{mid}/retrain")
+def retrain_model(request: Request, conn: Conn, pid: str, mid: str, form: Posted) -> Response:
+    ctx = action(request, conn, pid, _text(form, "csrf_token"))
+    record = model_in(conn, ctx, mid)
+    dataset = dataset_in(conn, ctx, _text(form, "train_dataset_id"))
+    try:
+        job = models.submit_retrain(
+            conn, request.app.state.storage, ctx.auth.user, record.id, dataset.id
+        )
+    except ValueError:  # a ConfigError or a target the engine refuses
+        raise UiError(422, "retrain.error") from None
+    except DatasetNotFound:  # its file is gone
+        raise UiError(404, "error.not_found") from None
+    return RedirectResponse(f"/projects/{pid}/jobs/{job.id}", 303)
+
+
+@router.post("/projects/{pid}/model-aliases/{name}/{change}")
+def change_alias(
+    request: Request, conn: Conn, pid: str, name: str, change: str, form: Posted
+) -> Response:
+    """Take a name away from a model, or give it back to the one it left."""
+    ctx = action(request, conn, pid, _text(form, "csrf_token"))
+    record = model_in(conn, ctx, _text(form, "model"))
+    changes = {"revert": aliases.revert_alias, "delete": aliases.delete_alias}
+    if change not in changes:
+        raise UiError(404, "error.not_found")
+    try:
+        changes[change](conn, ctx.auth.user, pid, name)
+    except (aliases.AliasNotFound, aliases.NoPreviousModel):
+        raise UiError(409, "names.error.gone") from None
+    return RedirectResponse(f"/projects/{pid}/models/{record.id}", 303)
+
+
+# --- two models side by side --------------------------------------------------------------
+
+
+def _metric_rows(a: ModelRecord, b: ModelRecord) -> list[dict]:
+    """Each score either model reports: both values, which is better and the change (b - a)."""
+    found = [r.metrics if isinstance(r.metrics, dict) else {} for r in (a, b)]
+    rows = []
+    for name in dict.fromkeys(str(n) for part in found for n in part):
+        if name.startswith("auc_class["):  # of each class by position: no name to show
+            continue
+        first, second = (_number(part.get(name)) for part in found)
+        metric = engine_metrics.REGISTRY.get(name)
+        better = change = None
+        if first is not None and second is not None:
+            diff = second - first
+            change = f"{diff:+.6g}" if diff else "0"
+            if diff and metric is not None:
+                better = "b" if (diff > 0) == metric.higher_is_better else "a"
+        rows.append(
+            {
+                "name": name,
+                "known": metric is not None,
+                "a": first,
+                "b": second,
+                "better": better,
+                "change": change,
+            }
+        )
+    return rows
+
+
+def _differences(a: ModelRecord, b: ModelRecord) -> list[dict]:
+    first, second = dict(_config(a)), dict(_config(b))
+    empty = ("—", None)  # what a setting a model lacks and one it leaves empty both show
+    return [
+        {"name": name, "a": first.get(name), "b": second.get(name)}
+        for name in TrainConfig.__dataclass_fields__
+        if first.get(name, empty) != second.get(name, empty)
+    ]
+
+
+def _dataset_name(conn, record: ModelRecord) -> str | None:
+    if record.dataset_id is None:
+        return None
+    try:
+        return projects.get_dataset(conn, record.dataset_id).name
+    except DatasetNotFound:
+        return None
+
+
+@router.get("/projects/{pid}/models/compare")
+def compare_models(request: Request, conn: Conn, pid: str) -> Response:
+    ctx = page(request, conn, pid)
+    choices = models.list_models_brief(conn, pid)
+    asked = [request.query_params.get(k) for k in ("a", "b")]
+    sides = None
+    if all(asked):
+        a, b = (model_in(conn, ctx, mid) for mid in asked)
+        if a.id != b.id:
+            sides = (a, b)
+    comparison = {}
+    if sides:
+        a, b = sides
+        columns = [model_columns(r) for r in sides]
+        comparison = {
+            "sides": [{"record": r, "dataset": _dataset_name(conn, r)} for r in sides],
+            "other_task": a.task != b.task,
+            "other_target": a.target != b.target,
+            # a missing dataset id says nothing about the data being the same
+            "other_data": a.dataset_id is None or a.dataset_id != b.dataset_id,
+            "metric_rows": _metric_rows(a, b) if (a.task, a.target) == (b.task, b.target) else [],
+            "differences": _differences(a, b),
+            "columns": [
+                (name, name in columns[0], name in columns[1])
+                for name in dict.fromkeys(columns[0] + columns[1])
+                if (name in columns[0]) != (name in columns[1])
+            ],
+        }
+    # the newest two until the user picks
+    defaults = [str(r.id) for r in choices[1::-1]] if len(choices) > 1 else ["", ""]
+    chosen = (
+        [str(r.id) for r in sides]
+        if sides
+        else [a or d for a, d in zip(asked, defaults, strict=True)]
+    )
+    return _view(
+        request,
+        "compare.html",
+        ctx,
+        choices=choices,
+        chosen=chosen,
+        same=all(asked) and not sides,
+        here=f"/projects/{pid}/models/compare"
+        + (f"?a={sides[0].id}&b={sides[1].id}" if sides else ""),
+        **comparison,
+    )
+
+
 @router.get("/projects/{pid}/models/{mid}")
 def model_page(request: Request, conn: Conn, pid: str, mid: str) -> Response:
     ctx = page(request, conn, pid)
@@ -1160,6 +1442,8 @@ def _model_view(
         ctx,
         record=record,
         tab=tab,
+        names=[a for a in aliases.list_aliases(conn, ctx.project.id) if a.model_id == record.id],
+        **_retrain_choices(conn, record),
         rating=rating,
         sentence=_score_sentence(record, rating, baseline),
         elapsed=_clock(elapsed) if isinstance(elapsed, int | float) else None,
@@ -1173,7 +1457,7 @@ def _model_view(
         importance_chart=importance_chart,
         metric_rows=metric_rows,
         known_metrics=engine_metrics.REGISTRY,
-        diagnostics=_diagnostics_view(record, lang),
+        diagnostics=_diagnostics_view(record, lang, request.query_params),
         diagnostics_stored=record.diagnostics is not None,
         explain=_explain_tab(request, conn, ctx, record, lang),
         explain_error=explain_error,
@@ -1182,6 +1466,20 @@ def _model_view(
         # the language switch returns to the tab, never to a POST-only path
         here=f"/projects/{ctx.project.id}/models/{record.id}?tab={tab}",
     )
+
+
+@router.get("/projects/{pid}/models/{mid}/export/mlflow")
+def export_mlflow_model(request: Request, conn: Conn, pid: str, mid: str) -> Response:
+    ctx = page(request, conn, pid)
+    record = model_in(conn, ctx, mid)
+    try:
+        return mlflow_response(request, record)
+    except NotExportable:
+        raise UiError(409, "models.error.export_mlflow") from None
+    except UntrustedArtifactError:
+        raise UiError(409, "models.error.export_unverified") from None
+    except ModelNotFound:
+        raise UiError(404, "models.error.export") from None
 
 
 @router.get("/projects/{pid}/models/{mid}/export")

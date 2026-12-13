@@ -132,10 +132,41 @@ def test_texts_without_words_give_an_empty_table(op):
 
 def test_japanese_text_split_at_spaces_gets_a_note():
     df = pd.DataFrame({"text": ["東京都の会議室はとても静かでした"]})
-    _, out = run("term_frequency", df, {"target_column": "text"})
+    _, out = run("term_frequency", df, {"target_column": "text", "mode": "word"})
     assert [n["kind"] for n in out.notes] == ["japanese_text"]
     _, out = run("term_frequency", df, {"target_column": "text", "mode": "japanese"})
     assert out.notes == ()
+
+
+def test_a_japanese_column_is_read_as_japanese_without_choosing_a_mode():
+    df = pd.DataFrame({"text": ["部屋は静かでした", "OK", None]})
+    chosen, out = run("term_frequency", df, {"target_column": "text"})
+    said, _ = run("term_frequency", df, {"target_column": "text", "mode": "japanese"})
+    assert chosen["term"].tolist() == said["term"].tolist() and "部屋" in said["term"].tolist()
+    assert out.notes == ()
+    words, _ = run("tokenize", df, {"target_column": "text"})
+    assert "部屋" in words["text"].tolist()
+
+
+def test_a_column_with_little_kana_is_read_as_words():
+    df = pd.DataFrame({"text": ["red apples"] * 9 + ["りんごは赤い"]})
+    assert text_ops.with_mode({"mode": "auto"}, df["text"])["mode"] == "japanese"
+    df = pd.DataFrame({"text": ["red apples"] * 30 + ["りんごは赤い"]})
+    assert text_ops.with_mode({"mode": "auto"}, df["text"])["mode"] == "word"
+
+
+def test_topics_keep_the_mode_they_were_learned_with():
+    texts = ["部屋は静かでした", "朝食がおいしい", "部屋が広くて静か", "朝食は普通でした"]
+    df = pd.DataFrame({"t": texts})
+    _, out = run("topics_train", df, {"target_column": "t", "n_topics": 2, "min_documents": 1})
+    assert out.state["tokens"]["mode"] == "japanese"
+
+
+@pytest.mark.parametrize("op", ["term_frequency", "cooccurrence"])
+def test_a_few_japanese_texts_among_many_still_get_the_note(op):
+    df = pd.DataFrame({"text": ["red apples"] * 30 + ["東京都の会議室はとても静かでした"]})
+    _, out = run(op, df, {"target_column": "text"})
+    assert [n["kind"] for n in out.notes] == ["japanese_text"]
 
 
 def test_english_common_words_are_dropped_by_default():

@@ -11,10 +11,12 @@ from fione.engine import explain
 from fione.engine.artifact import UntrustedArtifactError
 from fione.engine.config import ConfigError
 from fione.engine.events import Event
+from fione.jobs import store
 from fione.jobs.handlers import JobContext, JobUserError, register_handler
 from fione.models import service as models_service
 from fione.predict import batch
 from fione.predict.batch import CHUNK_ROWS, PredictInputError, included_columns, predict_chunks
+from fione.predict.scoring import labelled_scores
 from fione.projects import ingest
 from fione.projects import service as projects
 from fione.projects.service import DatasetType
@@ -27,6 +29,26 @@ USER_ERRORS = (PredictInputError, ConfigError, ingest.IngestError)
 
 class _Cancelled(Exception):
     """Internal: the job was cancelled while the predictions were being written."""
+
+
+def _keeping(chunks: Iterator[pd.DataFrame], columns: list[str], kept: list) -> Iterator:
+    """The chunks, each one's ``columns`` added to ``kept`` on the way."""
+    for chunk in chunks:
+        kept.append(chunk[columns])
+        yield chunk
+
+
+def _learned_from(conn, record) -> set[int]:
+    """The datasets the model of ``record`` learned from (the extra ones only while its
+    training job is kept)."""
+    learned = {record.dataset_id}
+    if record.job_id is not None:
+        try:
+            payload = store.get_job(conn, record.job_id).payload
+        except KeyError:
+            payload = {}
+        learned.update(payload.get("extra_dataset_ids") or [])
+    return learned
 
 
 def _watched(ctx: JobContext, chunks: Iterator[pd.DataFrame], total: int) -> Iterator[pd.DataFrame]:
@@ -95,6 +117,11 @@ def batch_predict(ctx: JobContext) -> None:
         chunks = predict_chunks(
             model, frame, include, chunk_rows=CHUNK_ROWS, contributions=contributions
         )
+        # kept when the data holds the answers; scores on rows the model learned from would
+        # say nothing about new data
+        predicted: list[pd.DataFrame] = []
+        if model.target in frame.columns and dataset.id not in _learned_from(ctx.conn, record):
+            chunks = _keeping(chunks, batch.prediction_columns(model), predicted)
         # A column that is empty in the first chunk still needs the type its source has.
         source = ingest.read_schema(ctx.storage, dataset)
         kept = included_columns(model, list(frame.columns), include, contributions=contributions)
@@ -105,7 +132,8 @@ def batch_predict(ctx: JobContext) -> None:
                 data={"model_id": record.id, "dataset_id": dataset.id, "n_rows": len(frame)},
             )
         )
-        for notice in (batch.emptier_notice(model, frame), batch.outside_notice(model, frame)):
+        for check in (batch.emptier_notice, batch.outside_notice, batch.unseen_notice):
+            notice = check(model, frame)
             if notice is not None:
                 ctx.emit(Event("notice", data=notice))
         created = ingest.ingest_batches(
@@ -125,13 +153,23 @@ def batch_predict(ctx: JobContext) -> None:
         if ctx.should_stop(force=True):  # cancelled while storing: take the dataset back out
             projects.delete_dataset(ctx.conn, ctx.storage, created.id)
             return
-        ctx.set_result(
-            {
-                "dataset_id": created.id,
-                "n_rows": created.n_rows,
-                "elapsed": time.monotonic() - start,
-            }
-        )
+        result = {
+            "dataset_id": created.id,
+            "n_rows": created.n_rows,
+            "elapsed": time.monotonic() - start,
+        }
+        if predicted:
+            answers = pd.concat(predicted, ignore_index=True)
+            weight = model.config.weight_column
+            scores = labelled_scores(
+                model,
+                frame[model.target],
+                answers,
+                frame[weight] if weight in frame.columns else None,
+            )
+            if scores is not None:
+                result["scores"] = scores
+        ctx.set_result(result)
         ctx.emit(Event("finished", data={"dataset_id": created.id, "n_rows": created.n_rows}))
     except BaseException:
         try:

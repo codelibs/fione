@@ -72,6 +72,7 @@ from fione.engine.prep import (
     MAX_PROSE,
     _sorted_labels,
     infer_task,
+    integer_date_format,
     too_many_classes,
     validate_target,
 )
@@ -166,6 +167,7 @@ _SETTING_KEYS = frozenset(
         "iterations",
         "criterion",
         "boosting_type",
+        "tweedie_variance_power",
     }
 )
 _DROP = object()
@@ -645,7 +647,8 @@ def _event_value(key: str, value, etype: str, allow_samples: bool, depth: int, s
         items = (
             (clean_text(k), _event_value(k, v, etype, allow_samples, depth + 1, settings))
             for k, v in value.items()
-            if not settings or allow_samples or k in _SETTING_KEYS
+            # (the keys of the constraints are column names, which the settings show anyway)
+            if not settings or allow_samples or k in _SETTING_KEYS or key == "monotone_constraints"
         )
         return {k: v for k, v in items if v is not _DROP}
     if isinstance(value, list):
@@ -1359,6 +1362,19 @@ def repeated_id_choice(
     return found[0]
 
 
+def _groups_for_test(
+    ctx: ToolContext, dataset: Dataset, repeated: ColumnProfile, left_out_here, rows: int
+) -> bool:
+    """Whether ``repeated`` (the choice of ``repeated_id_choice``) is proposed as group_column:
+    the test rows do not hold its values, or the test data lacks it."""
+    if repeated_values_in_test(ctx.storage, ctx.conn, dataset, repeated.name, rows):
+        return False
+    return repeated.name in left_out_here or (
+        _is_plain(repeated.name)
+        and other_values_in_test(ctx.storage, ctx.conn, dataset, repeated.name, rows)
+    )
+
+
 def _group_for_test_warning(column: str) -> dict:
     """The warning for a column proposed as group_column because the test data is made of other
     values of it."""
@@ -1372,6 +1388,15 @@ def _group_for_test_warning(column: str) -> dict:
     )
 
 
+# A column whose values are on fewer than ``REPEATED_ID_MIN_ROWS`` rows on average still ties rows
+# together when this share of the rows (or more) has a value that another row has too: a person
+# seen once in most rows and back in many (the rows of one patient).
+REPEATED_ROWS_SHARE = 0.2
+
+
+_NOT_ASKED = object()  # (``propose_training_config``: ``new_values_column`` not run yet)
+
+
 def new_values_column(
     storage,
     conn,
@@ -1380,30 +1405,67 @@ def new_values_column(
     target: str,
     sample_rows: int = _SAMPLE_ROWS,
 ) -> ColumnProfile | None:
-    """A category or text input not named like an id (those are ``repeated_id_choice``'s) whose
-    values repeat over rows (``REPEATED_ID_GROUPS`` or more values, ``REPEATED_ID_MIN_ROWS`` rows
-    each on average) and whose test rows hold almost no value the training rows hold
-    (``other_values_in_test``): the rows to predict are about new values of it (job titles no
-    training row has, say), which shuffled validation never shows it, so its score looks better
-    than the predictions. Of the candidates, the ones with the most values first, at most
+    """A category, text or whole-number input whose values repeat over rows
+    (``REPEATED_ID_GROUPS`` or more values, ``REPEATED_ID_MIN_ROWS`` rows each on average, or
+    else ``REPEATED_ROWS_SHARE`` of the rows with a value another row has) and whose test rows
+    hold almost no value the training rows hold (``other_values_in_test``): the rows to predict
+    are about new values of it (job titles no training row has, say; patients that are not in
+    the training rows), which shuffled validation never shows it, so its score looks better than
+    the predictions. A column named like an id whose values are on two rows or more is
+    ``repeated_id_choice``'s. Of the candidates, the ones with the most values first, at most
     ``REPEATED_ID_CANDIDATES`` are compared; else None."""
     candidates = sorted(
         (
             col
             for col in profile.columns
             if col.name != target
-            and col.kind in ("categorical", "text")
-            and not _ID_NAME.search(col.name)
+            and (col.kind in ("categorical", "text") or (col.kind == "numeric" and col.span))
+            # (a name that is an id's with the values on two rows or more is the id rule's)
+            and not (
+                _ID_NAME.search(col.name) and profile.n_rows >= REPEATED_ID_MIN_ROWS * col.n_unique
+            )
+            and not _counts_the_entity(col)
             and _is_plain(col.name)
             and col.n_unique >= REPEATED_ID_GROUPS
-            and profile.n_rows >= REPEATED_ID_MIN_ROWS * col.n_unique
+            and col.n_unique <= 0.9 * profile.n_rows  # (a fifth of the rows share a value)
         ),
-        key=lambda col: -col.n_unique,
+        # the categories and texts first, as they were the only candidates: the numbers of a
+        # table (amounts, counts) have more values and must not push them out of the few compared
+        key=lambda col: (col.kind == "numeric", -col.n_unique),
     )
     for col in candidates[:REPEATED_ID_CANDIDATES]:
-        if other_values_in_test(storage, conn, dataset, col.name, sample_rows):
+        if not other_values_in_test(storage, conn, dataset, col.name, sample_rows):
+            continue
+        values = ingest.read_dataset(storage, dataset, [col.name])[col.name]
+        if col.kind == "numeric" and (
+            integer_date_format(values) is not None
+            or not _test_within_range(storage, conn, dataset, col.name, values, sample_rows)
+        ):
+            continue  # a time, or numbers that go on beyond the training rows: no other people
+        if profile.n_rows >= REPEATED_ID_MIN_ROWS * col.n_unique:
+            return col
+        keys = _value_keys(values)
+        if len(keys) and float(keys.duplicated(keep=False).mean()) >= REPEATED_ROWS_SHARE:
             return col
     return None
+
+
+def _test_within_range(
+    storage, conn, dataset: Dataset, column: str, values: pd.Series, sample_rows: int
+) -> bool:
+    """Whether the test rows that hold ``column`` (a sample of ``sample_rows``) have it, at least
+    ``TEST_SEEN_SHARE`` of them, between the lowest and the highest value of ``values``, the
+    training rows' own: values of other persons lie among the training ones, those of later rows
+    beyond them."""
+    low, high = values.min(), values.max()
+    inside = []
+    for other in projects.list_datasets(conn, dataset.project_id):
+        if other.type == DatasetType.TEST and column in {name for name, _ in other.schema}:
+            test = ingest.read_dataset_runs(storage, other, sample_rows, [column])[column]
+            test = pd.to_numeric(test, errors="coerce").dropna()
+            if len(test):
+                inside.append(float(test.between(low, high).mean()))
+    return all(share >= TEST_SEEN_SHARE for share in inside)
 
 
 def _date_group_for_test(
@@ -2876,6 +2938,7 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
         if k in args
     }
     hinted = None  # the column the repeated-id hint offers as group_column
+    fresh: object = _NOT_ASKED  # new_values_column's answer, once asked
     if "group_column" in args:
         group = args["group_column"]
         try:
@@ -2887,7 +2950,13 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
         overrides["cv_group_column"] = group
     elif (
         repeated := repeated_id_choice(ctx.storage, ctx.conn, dataset, profile, target, rows)
-    ) is not None:
+    ) is not None and (
+        # (a repeated column that is no group of the test's, in a table where another column is:
+        # patients that are not in the training rows, beside a code that repeats)
+        _groups_for_test(ctx, dataset, repeated, left_out_here, rows)
+        or (fresh := new_values_column(ctx.storage, ctx.conn, dataset, profile, target, rows))
+        is None
+    ):
         column = clean_text(repeated.name)
         if repeated_values_in_test(ctx.storage, ctx.conn, dataset, repeated.name, rows):
             warnings.append(
@@ -2932,7 +3001,11 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
             )
             hinted = repeated.name
     elif (
-        fresh := new_values_column(ctx.storage, ctx.conn, dataset, profile, target, rows)
+        fresh := (
+            new_values_column(ctx.storage, ctx.conn, dataset, profile, target, rows)
+            if fresh is _NOT_ASKED
+            else fresh
+        )
     ) is not None:
         # not an id, but the test rows are about values of it that no training row holds: as an
         # input it would read them as the rarest of its values, so it is left out too
@@ -3920,6 +3993,23 @@ def _propose_join(ctx: ToolContext, args: dict) -> dict:
     if not all(_is_plain(name) for name in (*keys, *other_keys, *chosen)):
         raise ToolError("a column name is not plain text and cannot be proposed")
     summarize = bool(args.get("summarize", False))
+    cutoff = {}  # only the other dataset's rows from before each row's time
+    if args.get("time") or args.get("other_time") or args.get("span"):
+        if not (args.get("time") and args.get("other_time")):
+            raise ToolError(
+                "a cutoff by time needs time (a column of the base dataset) and other_time (a "
+                "column of the other dataset)"
+            )
+        if not summarize:
+            raise ToolError("a cutoff by time needs summarize")
+        cutoff = {
+            "time": _resolve_column(base_names, args["time"], "base dataset"),
+            "other_time": _resolve_column(other_names, args["other_time"], "other dataset"),
+            "span": args.get("span") or 0,
+        }
+        if not (_is_plain(cutoff["time"]) and _is_plain(cutoff["other_time"])):
+            raise ToolError("a column name is not plain text and cannot be proposed")
+        chosen = [c for c in chosen if c != cutoff["other_time"]]
     shown = ", ".join(f"'{clean_text(k)}'" for k in other_keys)
 
     warnings: list[dict] = []
@@ -3984,6 +4074,7 @@ def _propose_join(ctx: ToolContext, args: dict) -> dict:
         **key_config,
         "summarize": summarize,
         "columns": chosen,
+        **cutoff,
     }
     notes = args.get("notes")
     return {
@@ -4249,6 +4340,9 @@ def _list_models(ctx: ToolContext, args: dict) -> dict:
             "dataset_id": m.dataset_id,
             "best_model": clean_text(m.best_model),
         }
+        # only when set: a chat's context is small
+        | ({"aliases": list(m.aliases)} if m.aliases else {})
+        | ({"description": clean_text(m.description, max_len=200)} if m.description else {})
         for m in result["models"]
     ]
     return result
@@ -4402,12 +4496,10 @@ for _tool in (
     ),
     Tool(
         "propose_join",
-        "Call this whenever the user asks to join datasets, instead of describing it: it "
-        "makes the card the user confirms. It proposes the Join of another dataset onto a base "
-        "dataset by key columns (comma-separated); "
-        "nothing is started. The result is a new dataset. Use "
-        "summarize when the other dataset has several rows per key. Name columns to add only "
-        "those, leaving out ids and anything not known when the model predicts.",
+        "Call this instead of describing a join: the user confirms its card. Joins a dataset "
+        "onto a base one by key columns (comma-separated). summarize: several rows per key. "
+        "columns: only these, no ids or values unknown at prediction. time, other_time: only "
+        "earlier rows.",
         _schema(
             {
                 "dataset_id": _ID,
@@ -4423,6 +4515,9 @@ for _tool in (
                     "maxLength": 4000,
                     "description": "names, comma-separated",
                 },
+                "time": _COLUMN,
+                "other_time": _COLUMN,
+                "span": {"type": "number", "minimum": 0},
                 "notes": {"type": "string", "maxLength": 2000},
             },
             ["dataset_id", "other_dataset_id"],

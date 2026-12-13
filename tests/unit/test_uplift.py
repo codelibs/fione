@@ -47,6 +47,19 @@ def test_the_ranking_finds_whom_the_action_changes():
     assert found["auuc"] > random["auuc"]
 
 
+def test_columns_no_one_named_are_left_out_where_they_cannot_be_read():
+    df, _ = campaign(1500)
+    df["id"] = [f"c{i}" for i in range(len(df))]
+    df["joined"] = pd.Timestamp("2026-01-01")
+    out, state = run_op("uplift_train", df, TRAIN)
+    assert state["columns"] == ["age", "region"] and len(out) == len(df)
+    module = get_builtin("uplift_train")
+    notes = module.run(df, validate_args(module.params, TRAIN), ModuleContext()).notes
+    assert [note["columns"] for note in notes] == [["id", "joined"]]
+    with pytest.raises(ModuleError, match="column 'id' has over"):
+        run_op("uplift_train", df, TRAIN | {"columns": ["id"]})
+
+
 def test_the_scored_training_rows_can_be_measured():
     df, _ = campaign()
     out, _ = run_op("uplift_train", df, TRAIN | {"output_columns": ["treated", "bought"]})
@@ -168,7 +181,11 @@ def test_the_curve_counts_the_extra_outcomes_of_the_rows_ranked_first():
         ({}, TRAIN | {"columns": ["age", "bought"]}, "cannot be inputs"),
         ({}, TRAIN | {"treatment": "bought"}, "two columns"),
         ({}, TRAIN | {"treatment": "none"}, "unknown columns"),
-        ({"when": pd.Timestamp("2026-01-01")}, TRAIN, "column 'when' must hold numbers"),
+        (
+            {"when": pd.Timestamp("2026-01-01")},
+            TRAIN | {"columns": ["age", "when"]},
+            "column 'when' must hold numbers",
+        ),
     ],
 )
 def test_rows_that_cannot_show_an_effect_are_refused(change, params, message):
