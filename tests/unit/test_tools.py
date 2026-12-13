@@ -5616,3 +5616,30 @@ def test_propose_finds_the_group_category_among_the_many_whole_number_columns(en
         test[f"amount{i}"] = rng.integers(0, 400, len(test))
     result = _propose_train_and_test(env, frame, test)
     assert result["config"]["cv_group_column"] == "title"
+
+
+def test_propose_join_carries_the_cutoff_by_time(env):
+    made = {
+        name: ingest.ingest_batches(
+            env.storage, env.conn, env.project.id, name, DatasetType.TRAIN, [frame]
+        )
+        for name, frame in (
+            ("asked", pd.DataFrame({"member": [1, 2], "asked": ["2026-03-01", "2026-03-02"]})),
+            ("visits", pd.DataFrame({"member": [1, 1], "seen": ["2026-01-01", "2026-04-01"]})),
+        )
+    }
+    ids = {"dataset_id": made["asked"].id, "other_dataset_id": made["visits"].id, "key": "member"}
+    cutoff = {"summarize": True, "time": "asked", "other_time": "seen"}
+    config = call(env, "propose_join", {**ids, **cutoff, "span": 30})["config"]
+    assert (config["time"], config["other_time"], config["span"]) == ("asked", "seen", 30)
+    plain = call(env, "propose_join", ids)["config"]
+    assert not {"time", "other_time", "span"} & plain.keys()
+    for bad, message in (
+        ({"time": "asked"}, "other_time"),
+        ({"other_time": "seen", "summarize": True}, "time"),
+        ({"span": 3}, "time"),
+        ({**cutoff, "summarize": False}, "summarize"),
+        ({**cutoff, "time": "nope"}, "not found in the base dataset"),
+    ):
+        with pytest.raises(ToolError, match=message):
+            call(env, "propose_join", {**ids, **bad})

@@ -152,6 +152,8 @@ services:
         FIONE_IMAGE_TAG: *image-tag
     ports:
       - "127.0.0.1:${FIONE_SERVING_PORT:-8081}:8080"
+    environment:
+      FIONE_SERVING_API_KEY: ${FIONE_SERVING_API_KEY:-}  # empty: requests need no key
     volumes:
       - ${FIONE_MODEL_DIR:-./model}:/model:ro
     networks: [serving]  # its own: a served model cannot reach the storage

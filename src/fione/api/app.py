@@ -26,6 +26,7 @@ from fione.api import (
     routes_jobs,
     routes_models,
     routes_modules,
+    routes_oauth,
     routes_projects,
     routes_runs,
     routes_system,
@@ -43,6 +44,7 @@ from fione.api.security import (
 from fione.assistant import store as assistant_store
 from fione.assistant.provider import LlmMonitor
 from fione.assistant.turns import TurnManager
+from fione.auth import oauth
 from fione.auth import service as auth_service
 from fione.config import Settings, get_settings, load_secret
 from fione.jobs.runner import JobRunner
@@ -80,8 +82,11 @@ UPLOAD_PATHS = [
     *web.UI_UPLOAD_PATHS,  # the web UI's upload forms
 ]
 
+log = logging.getLogger(__name__)
 setup_log = logging.getLogger("fione.setup")
 JOIN_MAX_CONCURRENT_SEARCHES = 2  # the Join proposal's link searches at once
+# OAuth clients one address may register in a window: registering needs no sign-in
+MAX_REGISTRATIONS, REGISTRATION_WINDOW_SECS = 20, 3600
 UPLOAD_TOKEN_REDACTOR = UploadTokenRedactor()
 
 
@@ -190,6 +195,10 @@ def create_app(settings: Settings | None = None, *, start_runner: bool | None = 
         openapi_url="/api/openapi.json",
     )
     secret = load_secret(settings)
+    if settings.public_url and oauth.issuer(settings.public_url) is None:
+        log.warning(
+            "OAuth for MCP is off: it needs an https FIONE_PUBLIC_URL (http only on localhost)."
+        )
     app.state.settings = settings
     app.state.db_path = db_path
     app.state.storage = open_storage(settings)
@@ -207,6 +216,9 @@ def create_app(settings: Settings | None = None, *, start_runner: bool | None = 
     # Login and password change share one throttle; first-admin token guesses have their own.
     app.state.throttle = _throttle(settings)
     app.state.setup_throttle = _throttle(settings)
+    app.state.register_throttle = LoginThrottle(
+        MAX_REGISTRATIONS, REGISTRATION_WINDOW_SECS, max_failures_per_ip=MAX_REGISTRATIONS
+    )
     install_error_handlers(app)
     # the access log names the request path, and on an upload URL the path is the credential
     logging.getLogger("uvicorn.access").addFilter(UPLOAD_TOKEN_REDACTOR)
@@ -221,5 +233,6 @@ def create_app(settings: Settings | None = None, *, start_runner: bool | None = 
         methods=["POST", "GET", "DELETE"],
         include_in_schema=False,
     )
+    app.include_router(routes_oauth.router)
     web.install(app)
     return app
