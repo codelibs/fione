@@ -1035,7 +1035,8 @@ def _filled_rows(rows: Iterable[tuple], max_bytes: int) -> Iterator[tuple[int, l
         if number > _SHEET_MAX_ROWS:
             raise IngestError("could not read the Excel file: more rows than a sheet holds")
         cells = [_cell_text(value) for value in row]
-        size += sum(map(len, cells)) + len(cells)
+        # the bytes of the CSV, not its characters: Japanese text takes three each
+        size += sum(len(c) if c.isascii() else len(c.encode()) for c in cells) + len(cells)
         if size > max_bytes:
             raise _TooLarge
         while cells and not cells[-1].strip():

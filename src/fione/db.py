@@ -326,6 +326,9 @@ MIGRATIONS: list[str] = [
         password BLOB NOT NULL
     );
     """,
+    """
+    ALTER TABLE models ADD COLUMN extra_dataset_ids_json TEXT;
+    """,
 ]
 
 

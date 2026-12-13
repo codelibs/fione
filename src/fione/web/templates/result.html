@@ -22,6 +22,9 @@
     {% if model_id %}<a class="btn btn-ghost" href="/projects/{{ pid }}/models/{{ model_id }}/summary">{{ t('predict.back_summary') }}</a>{% endif %}
   </div>
   {% if assistant_on %}<section class="card card-padded stack-tight assistant-note" id="assistant-note" hx-get="/projects/{{ pid }}/jobs/{{ job.id }}/prediction-comment" hx-trigger="load" hx-target="this" hx-swap="outerHTML"><p class="text-muted text-sm">{{ t('note.loading') }}</p></section>{% endif %}
+  {% if scores_withheld %}
+  <p class="text-muted">{{ t('result.scores.withheld') }}</p>
+  {% endif %}
   {% if scores %}
   <section class="stack-tight" id="scores" aria-labelledby="scores-title">
     <h2 class="section-header__title" id="scores-title">{{ t('result.scores.title') }}</h2>
