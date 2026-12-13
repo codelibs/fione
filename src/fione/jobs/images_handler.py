@@ -4,6 +4,7 @@ The upload stores the ZIP under the project and queues the job; the dataset is m
 job ends, and the ZIP is removed.
 """
 
+import importlib.util
 import json
 import logging
 import shutil
@@ -43,7 +44,7 @@ def queue(
     """Store the ZIP of images at ``archive`` and queue the job that reads it. ``after`` is kept
     in the payload (where the screen goes once the job is done)."""
     model = settings.image_model_path
-    if model is None or not model.is_file():
+    if model is None or not model.is_file() or importlib.util.find_spec("onnxruntime") is None:
         raise ingest.IngestError(
             "image files are not read here: the image model is not installed "
             "(FIONE_IMAGE_MODEL_PATH)"

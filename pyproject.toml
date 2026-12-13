@@ -29,7 +29,8 @@ dependencies = [
     "openpyxl>=3.1.5",
     "pypdf>=7.3.1",
     "cryptography>=51.0.1",
-    "onnxruntime>=1.30",
+    # No build for Intel Macs, where a ZIP of images is refused.
+    "onnxruntime>=1.30; sys_platform != 'darwin' or platform_machine != 'x86_64'",
     "pillow>=12",
 ]
 

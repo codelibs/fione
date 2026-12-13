@@ -1,5 +1,6 @@
 """A ZIP of images uploaded through the API and the screen: a job makes the dataset."""
 
+import importlib.util
 import re
 import time
 from contextlib import closing
@@ -84,6 +85,14 @@ def test_without_the_model_a_zip_of_images_is_refused(make_setup):
     assert r.status_code == 422, r.text
     assert "image model is not installed" in r.json()["error"]
     assert datasets(client, pid) == [] and staged(client, pid) == []
+
+
+def test_without_onnxruntime_a_zip_of_images_is_refused(make_setup, monkeypatch):
+    client, user, pid = make_setup(start_runner=False)
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: None)
+    r = post_zip(client, user, pid, two_colours(1))
+    assert r.status_code == 422, r.text
+    assert "image model is not installed" in r.json()["error"]
 
 
 def test_a_job_that_reads_no_picture_fails_and_leaves_nothing(make_setup):
