@@ -73,6 +73,9 @@ projects, create projects, upload datasets, queue training, prediction and modul
 them and predict rows. MCP is on by default; an administrator switches it, or the tools that
 change things, off on the System page. See [MCP](docs/mcp.md).
 
+For Claude Code and Codex there is a [plugin](plugins/fione/README.md) with a skill that trains
+and predicts with these tools.
+
 The assistant is an optional chat in the browser, off by default: it answers questions about a
 project's datasets and models, comments on pages, and suggests a training run that a person
 confirms; it only reads. It needs a language model (`FIONE_LLM_PROVIDER`): the Ollama app on your
