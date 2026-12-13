@@ -477,7 +477,10 @@ shows the key,
 whether the rows are summarized, the columns added and what to check (a key that repeats, few
 matching keys, a result over the limit). Anyone who can read the project sees it; a person who
 can edit the project presses **Create the joined dataset**, which starts a Join job and opens
-it. Fione checks the proposal again before the job starts. The result is a new dataset, and the
+it. Where the rows are summarized and both datasets have a date or number column, the proposal
+also offers **Only records from before each row's time (optional)**: choose the time column of each dataset,
+and, if you want, how far back to look (see below). Fione does not choose these columns for you.
+Fione checks the proposal again before the job starts. The result is a new dataset, and the
 base dataset stays as it is. Press **Propose a join** again to join the next table: the proposal
 starts from the joined dataset and does not add a dataset joined into it again, and says when
 every link is joined. A table joined only into the test data is still offered for the training
@@ -488,8 +491,8 @@ dataset links to nothing a join can follow, the one it was made from is joined. 
 known when the model predicts.
 
 When the other table holds dated records (orders, visits, readings), a plain summary also counts
-what happened after the moment each row is predicted, which the model will not know. Give the
-module `time` (the column of the base dataset that says when each row is predicted) and
+what happened after the moment each row is predicted, which the model will not know. Choose the
+time columns on the proposal, or give the module `time` (the column of the base dataset that says when each row is predicted) and
 `other_time` (the column of the other dataset that dates its records), with `summarize`: each row
 is then summarized from the records of its key that are **earlier** than its own `time` (one at
 the same time is left out), and with `span`, not more than that far back (days between dates,

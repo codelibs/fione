@@ -18,12 +18,40 @@
   </div>
   {% endif %}
   {% if ctx.can_write %}
-  <form method="post" action="/projects/{{ ctx.project.id }}/join" data-busy-form>
+  <form method="post" action="/projects/{{ ctx.project.id }}/join" class="stack-tight" data-busy-form>
     <input type="hidden" name="csrf_token" value="{{ csrf }}">
     {% for name, value in join.fields.items() %}
     <input type="hidden" name="{{ name }}" value="{{ value }}">
     {% endfor %}
-    <button type="submit" class="btn btn-primary btn-sm"><span class="spinner" aria-hidden="true"></span>{{ t('assistant.proposal.join_confirm') }}</button>
+    {% if join.times and join.other_times %}
+    <div class="stack-tight text-sm" role="group" aria-labelledby="join-cutoff">
+      <p class="field__label" id="join-cutoff">{{ t('join.cutoff.title') }}</p>
+      <p class="text-muted">{{ t('join.cutoff.help') }}</p>
+      <div class="field">
+        <label class="field__label" for="join-time">{{ t('join.cutoff.time') }}</label>
+        <select class="input input-md" id="join-time" name="time">
+          <option value="">{{ t('join.cutoff.none') }}</option>
+          {% for name in join.times %}
+          <option value="{{ name }}">{{ name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label class="field__label" for="join-other-time">{{ t('join.cutoff.other_time') }}</label>
+        <select class="input input-md" id="join-other-time" name="other_time">
+          <option value="">{{ t('join.cutoff.none') }}</option>
+          {% for name in join.other_times %}
+          <option value="{{ name }}">{{ name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label class="field__label" for="join-span">{{ t('join.cutoff.span') }}</label>
+        <input class="input input-sm" id="join-span" name="span" type="number" min="0" step="any">
+      </div>
+    </div>
+    {% endif %}
+    <div><button type="submit" class="btn btn-primary btn-sm"><span class="spinner" aria-hidden="true"></span>{{ t('assistant.proposal.join_confirm') }}</button></div>
   </form>
   {% else %}
   <p class="text-muted text-sm">{{ t('assistant.proposal.join_viewer_note') }}</p>

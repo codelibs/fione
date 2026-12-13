@@ -350,3 +350,133 @@ def test_a_search_beyond_the_limit_is_asked_to_wait(shop):
             slots.release()
     r = shop.client.get(f"/projects/{shop.pid}/join?target=churned", headers=HX)
     assert "Create the joined dataset" in r.text
+
+
+# --- only the records from before each row's time -----------------------------------------
+
+# each customer is predicted on a date of their own; their two orders lie before and after it
+DATED_CUSTOMERS = CUSTOMERS.assign(asked="2026-03-01", age=range(20, 80))
+DATED_ORDERS = ORDERS.assign(ordered=["2026-02-01"] * 60 + ["2026-04-01"] * 60)
+
+
+@pytest.fixture
+def dated(shop):
+    with closing(connect(shop.client)) as conn:
+        for dataset_id in (shop.customers, shop.orders):
+            projects.delete_dataset(conn, shop.client.app.state.storage, dataset_id)
+    shop.customers = ingest(shop.client, shop.pid, "customers", DATED_CUSTOMERS)
+    shop.orders = ingest(shop.client, shop.pid, "orders", DATED_ORDERS)
+    return shop
+
+
+def options(html: str, name: str) -> list[str]:
+    select = re.search(rf'<select[^>]* name="{name}".*?</select>', html, re.S)
+    assert select, html
+    return re.findall(r'<option value="([^"]*)"', select[0])
+
+
+def test_the_proposal_offers_the_date_and_number_columns_for_a_cutoff(dated):
+    dated.login("ed")
+    html = dated.propose().text
+    assert options(html, "time") == ["", "asked", "id", "age"]  # dates first, never the target
+    assert options(html, "other_time") == ["", "ordered", "customer_id", "total"]
+    assert 'name="span"' in html
+    assert "Only records from before each row" in shown(html)
+    ja = shown(dated.propose(**{"Accept-Language": "ja"}).text)
+    assert "各行の時点より前の記録だけを使う" in ja
+
+
+def test_no_cutoff_is_offered_without_a_summary_or_to_a_viewer(shop, dated):
+    dated.login("vi")
+    assert 'name="other_time"' not in dated.propose().text
+    dated.login("ed")
+    ids = pd.DataFrame({"id": range(1, 61), "churned": [0, 1] * 30})
+    extra = pd.DataFrame({"id": range(1, 61), "score": range(60)})
+    with closing(connect(dated.client)) as conn:
+        pid = projects.create_project(conn, dated.owner, "One").id
+    ingest(dated.client, pid, "people", ids)
+    ingest(dated.client, pid, "scores", extra)  # one row per key: nothing to summarize
+    html = dated.client.get(f"/projects/{pid}/join?target=churned", headers=HX).text
+    assert 'data-join="proposal"' in html and 'name="other_time"' not in html
+
+
+def test_the_chosen_cutoff_is_the_jobs(dated):
+    csrf = dated.login("ed")
+    fields = dated.fields(dated.propose().text)
+    r = dated.post(csrf, fields | {"time": "asked", "other_time": "ordered", "span": "60"})
+    assert r.status_code == 303, r.text
+    with closing(connect(dated.client)) as conn:
+        job = jobs.get_job(conn, int(r.headers["location"].rsplit("/", 1)[1]))
+    params = job.payload["params"]
+    assert (params["time"], params["other_time"], params["span"]) == ("asked", "ordered", 60.0)
+
+
+def test_a_cutoff_left_alone_changes_nothing(dated):
+    csrf = dated.login("ed")
+    fields = dated.fields(dated.propose().text)
+    r = dated.post(csrf, fields | {"time": "", "other_time": "", "span": ""})
+    assert r.status_code == 303, r.text
+    with closing(connect(dated.client)) as conn:
+        job = jobs.get_job(conn, int(r.headers["location"].rsplit("/", 1)[1]))
+    assert not job.payload["params"].get("time")
+
+
+@pytest.mark.parametrize(
+    "cutoff",
+    [
+        {"time": "asked"},
+        {"other_time": "ordered"},
+        {"span": "30"},
+        {"time": "asked", "other_time": "total"},  # a date and a number
+        {"time": "asked", "other_time": "nope"},
+        {"time": "asked", "other_time": "ordered", "span": "-1"},
+        {"time": "asked", "other_time": "ordered", "span": "nan"},
+        {"time": "asked", "other_time": "ordered", "span": "soon"},
+    ],
+)
+def test_a_cutoff_that_cannot_run_is_refused_before_the_job(dated, cutoff):
+    csrf = dated.login("ed")
+    fields = dated.fields(dated.propose().text)
+    before = dated.job_count()
+    r = dated.post(csrf, fields | cutoff)
+    assert r.status_code == 422, r.text
+    assert "To use only earlier records" in shown(r.text)
+    assert dated.job_count() == before
+
+
+def test_the_cutoff_keeps_later_records_out_of_the_joined_dataset(make_client, monkeypatch):
+    monkeypatch.delenv("FIONE_JOB_HANDLER_MODULES", raising=False)
+    shop = Shop(make_client(start_runner=True, **ASSISTANT_OFF))
+    with closing(connect(shop.client)) as conn:
+        for dataset_id in (shop.customers, shop.orders):
+            projects.delete_dataset(conn, shop.client.app.state.storage, dataset_id)
+    ingest(shop.client, shop.pid, "customers", DATED_CUSTOMERS)
+    ingest(shop.client, shop.pid, "orders", DATED_ORDERS)
+    csrf = shop.login("ed")
+    fields = shop.fields(shop.propose().text)
+    r = shop.post(csrf, fields | {"time": "asked", "other_time": "ordered", "span": ""})
+    assert r.status_code == 303, r.text
+    job_id = int(r.headers["location"].rsplit("/", 1)[1])
+    job = wait_job(shop.client, job_id, bearer(shop.client, shop.owner.id))
+    assert job["status"] == "done", job
+    with closing(connect(shop.client)) as conn:
+        joined = projects.get_dataset(conn, job["result"]["dataset_id"])
+    frame = read_dataset(shop.client.app.state.storage, joined)
+    assert frame["rows"].tolist() == [1] * 60  # the April order is after the date asked
+
+
+def test_dates_written_with_slashes_and_odd_names(shop):
+    """Text the Join module reads as dates is offered; a column it cannot propose is not."""
+    with closing(connect(shop.client)) as conn:
+        for dataset_id in (shop.customers, shop.orders):
+            projects.delete_dataset(conn, shop.client.app.state.storage, dataset_id)
+    customers = CUSTOMERS.assign(asked="2026/3/1", note="3月1日", **{"a\tb": range(60)})
+    ingest(shop.client, shop.pid, "customers", customers)
+    ingest(shop.client, shop.pid, "orders", ORDERS.assign(ordered="2026/02/01 10:00"))
+    csrf = shop.login("ed")
+    html = shop.propose().text
+    assert options(html, "time") == ["", "asked", "id"]
+    assert options(html, "other_time") == ["", "ordered", "customer_id", "total"]
+    cutoff = {"time": "asked", "other_time": "ordered", "span": ""}
+    r = shop.post(csrf, shop.fields(html) | cutoff)
+    assert r.status_code == 303, r.text
