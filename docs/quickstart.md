@@ -181,7 +181,8 @@ recommended for the size of the data and show the same warnings and tips as **Da
 the job list, the models with their leaderboard, variable importance and score history, a
 side-by-side comparison of two models' scores, settings and input columns, model export and
 import, and project sharing. On a model's page you can give it a name such as `production`
-(and later go back to the model that had it), rename it and describe it. Administrators also
+that programs predict with (and later go back to the model that had it), rename it, describe it
+and train it again on new data with the same settings. Administrators also
 manage users, Python modules and the
 system status from that menu.
 
@@ -1245,6 +1246,13 @@ The training form, `start_training` and the REST API take these settings.
   comes second when the two names are sorted (of `stay` for `churn` and `stay`, of `yes` for
   `no` and `yes`). Only the boosting models that hold to them are searched, and no derived
   feature is added, so the score can be lower.
+- **Each input on its own** (`additive`): no two inputs meet in the model, so it is a sum of one
+  curve per input (in log-odds for classes, in log(1 + value) with a log target), and no input
+  changes how another acts on that sum. The **Explain** tab draws predictions, not the sum: for
+  classes, for a log target, or where a prediction is kept from going below 0 or rounded, the
+  curve of an input can still differ from row to row. Only LightGBM is searched, no derived
+  feature is added, and with classes the one best model is kept in place of an ensemble, so the
+  score can be lower.
 
 ## Extra training data
 
