@@ -168,6 +168,11 @@ before the `docker run` (see [API key](serving.md#api-key)), and `-p 8081:8080` 
 network interface of this machine; to keep it on this machine only, use
 `-p 127.0.0.1:8081:8080`. See [Fione Serving](serving.md) for the API.
 
+**Keep a report.** **Download a report** at the foot of the summary saves one HTML file about the
+model: the columns of the training data and how each was used, the metrics and how they were
+measured, the training settings, the leaderboard, the importance of the inputs and the warnings of
+the training. It opens in a browser without the server.
+
 ## Beyond the wizard
 
 Choose **View: Detailed** in the account menu (your name, top right) for the AutoML screens: every
@@ -692,6 +697,13 @@ other rows, with `error` too.
 `method` `nmf` (columns of 0 or more) learns parts that add up instead of directions; its error is
 read the same way. When some rows are labelled as unusual, a classification learned from them is
 usually far better.
+
+**Isolation forest (train)** (`isolation_train`) finds unusual rows without assuming that most rows
+follow a few directions: it splits the number columns (`columns`) at random and adds
+`anomaly_score`, from 0 to 1, higher for a row that fewer splits single out. Most ordinary rows are
+near 0.5 or below; what score is unusual enough is yours to choose. `n_estimators` is the number of
+random trees and `sample_size` the rows each is built on (at most all of them). **Isolation forest (score)**
+(`isolation_predict`) scores other rows with the same trees; a gap counts as the column's mean.
 
 ## Mining a text column
 
