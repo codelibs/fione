@@ -339,7 +339,13 @@ def _history(record: ModelRecord, lang: str) -> dict | None:
     }
 
 
-_SHOWN_WHEN_SET = ("algorithms", "exclude_algorithms", "weight_column", "monotone_constraints")
+_SHOWN_WHEN_SET = (
+    "algorithms",
+    "exclude_algorithms",
+    "weight_column",
+    "monotone_constraints",
+    "additive",
+)
 
 
 def _config(record: ModelRecord) -> list[tuple[str, tuple[str, str | None]]]:

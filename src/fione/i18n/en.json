@@ -686,6 +686,8 @@
   "train.h.weight_column": "Each row counts by the number in this column, in training and in the scores. The column is not used as an input.",
   "train.weight.none": "None (every row counts equally)",
   "train.error.weight_column": "Choose a column of the data other than the target.",
+  "train.f.additive": "Each input on its own (additive model)",
+  "train.h.additive": "The model is a sum of one curve per input (for classes in log-odds), so no input changes how another one acts on it. Only LightGBM is searched and no derived feature is added, so the score can be lower.",
   "train.f.monotone_constraints": "Monotone constraints",
   "train.f.monotone": "Monotone constraints",
   "train.f.monotone_up": "Prediction never falls as these rise",
