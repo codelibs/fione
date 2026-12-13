@@ -32,7 +32,7 @@ from fione.api.routes_models import (
 from fione.api.schemas import job_out
 from fione.api.security import origin_matches, tokens_equal
 from fione.auth.roles import Role
-from fione.engine import diagnostics
+from fione.engine import diagnostics, threshold
 from fione.engine import explain as engine_explain
 from fione.engine import metrics as engine_metrics
 from fione.engine.artifact import UntrustedArtifactError
@@ -647,7 +647,96 @@ def _scatter(part, deciles: list[tuple[float, float]] | None, lang: str) -> dict
     }
 
 
-def _diagnostics_view(record: ModelRecord, lang: str) -> dict | None:
+# --- the decision threshold: the counts and the profit at the thresholds of the ROC curve ------
+
+OUTCOMES = ("tp", "fp", "fn", "tn")
+MAX_VALUE = 1e12  # of one row of an outcome
+QUERY_CHARS = 40  # of a form value kept
+
+
+def _asked(query, name: str, low: float, high: float) -> tuple[str, float | None, bool]:
+    """A number of the query as (text for the form, number or None, whether it is unusable)."""
+    text = query.get(name, "").strip()[:QUERY_CHARS]
+    if not text:
+        return "", None, False
+    try:
+        number = float(text)
+    except ValueError:
+        return text, None, True
+    usable = low <= number <= high  # False for NaN
+    return text, number if usable else None, not usable
+
+
+def _money(value: float) -> str:
+    return f"{value:,.0f}" if value == round(value) else f"{value:,.2f}"
+
+
+def _threshold(roc, per_class, positive: str, query, lang: str) -> dict:
+    """The threshold card: its form and, for what the query asks, the counts (and the profit)
+    at the most profitable stored threshold and at the asked one."""
+    if not isinstance(roc, dict) or not isinstance(per_class, list):
+        raise _Unreadable
+    curve = [roc.get(key) for key in ("threshold", "fpr", "tpr")]
+    if not all(isinstance(part, list) for part in curve) or len({len(p) for p in curve}) != 1:
+        raise _Unreadable
+    curve = [[_unit(v) for v in part[: diagnostics.MAX_CURVE_POINTS]] for part in curve]
+    support = {
+        row.get("class"): _count(row.get("support")) for row in per_class if isinstance(row, dict)
+    }
+    if len(curve[0]) < 2 or not {0, 1} <= support.keys():
+        raise _Unreadable
+    points = threshold.points(*curve, positives=support[1], negatives=support[0])
+
+    fields, values, invalid = {}, {}, False
+    for name in OUTCOMES:
+        fields[f"value_{name}"], values[name], bad = _asked(
+            query, f"value_{name}", -MAX_VALUE, MAX_VALUE
+        )
+        invalid |= bad
+    fields["threshold"], at_asked, bad = _asked(query, "threshold", 0.0, 1.0)
+    invalid |= bad
+    view = {"positive": positive, "fields": fields, "invalid": invalid, "rows": [], "chart": None}
+    if invalid:
+        return view
+    given = any(value is not None for value in values.values())
+    values = {name: value or 0.0 for name, value in values.items()}
+
+    def row(key: str, index: int) -> dict:
+        point = points[index]
+        predicted = point.tp + point.fp
+        actual = point.tp + point.fn
+        return {
+            "name": i18n.t(f"model.diag.threshold.{key}", lang),
+            "threshold": f"{point.threshold:.4g}"
+            if index
+            else i18n.t("model.diag.threshold.above_all", lang),
+            "counts": [f"{n:,}" for n in point[1:]],
+            "precision": f"{point.tp / predicted:.3f}" if predicted else "—",
+            "recall": f"{point.tp / actual:.3f}" if actual else "—",
+            "profit": _money(point.profit(**values)) if given else "—",
+        }
+
+    if given:
+        view["rows"].append(row("best", threshold.best(points, **values)))
+        chart = sorted([p.threshold, p.profit(**values)] for p in points[1:])
+        view["chart"] = {
+            "type": "lines",
+            "x_type": "value",
+            "series": [{"name": i18n.t("model.diag.threshold.profit", lang), "points": chart}],
+            "labels": [_fmt(x) for x, _ in chart],
+            "values": [y for _, y in chart],
+            "label": i18n.t("model.diag.threshold.chart", lang, positive=positive),
+            "x_name": i18n.t("model.diag.threshold.threshold", lang),
+            "y_name": i18n.t("model.diag.threshold.profit", lang),
+            "x_min": 0,
+            "x_max": 1,
+        }
+    if at_asked is not None:
+        view["rows"].append(row("asked", threshold.at(points, at_asked)))
+    return view
+
+
+def _diagnostics_view(record: ModelRecord, lang: str, query) -> dict | None:
     """What the metrics tab shows of ``record.diagnostics``: ``confusion``, ``per_class``,
     ``roc_chart``, ``pr_chart``, ``calibration_chart`` (binary), ``residual_chart`` and
     ``scatter_chart`` (regression), each left out when it is missing or malformed
@@ -708,6 +797,11 @@ def _diagnostics_view(record: ModelRecord, lang: str) -> dict | None:
                 ),
             )
             add("calibration_chart", "calibration", lambda part: _calibration(part, positive, lang))
+            add(
+                "threshold",
+                "roc",
+                lambda part: _threshold(part, found.get("per_class"), positive, query, lang),
+            )
     elif record.task == "regression":
         add("residual_chart", "residuals", lambda part: _residuals(part, lang))
         deciles = None
@@ -1173,7 +1267,7 @@ def _model_view(
         importance_chart=importance_chart,
         metric_rows=metric_rows,
         known_metrics=engine_metrics.REGISTRY,
-        diagnostics=_diagnostics_view(record, lang),
+        diagnostics=_diagnostics_view(record, lang, request.query_params),
         diagnostics_stored=record.diagnostics is not None,
         explain=_explain_tab(request, conn, ctx, record, lang),
         explain_error=explain_error,

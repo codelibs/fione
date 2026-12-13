@@ -22,7 +22,8 @@ Documentation: [fione.codelibs.org](https://fione.codelibs.org/) (English) and
   correlations, leak warnings, every training setting, the job list, leaderboards, variable
   importance, score history, CV metrics, model export and import.
 - **Model explanations**: diagnostics from the cross-validation predictions (confusion matrix,
-  per-class metrics, ROC and precision-recall curves, calibration, residuals), importance from
+  per-class metrics, ROC and precision-recall curves, calibration, residuals, and for two classes
+  the counts and profit at each decision threshold), importance from
   each column's contributions, partial dependence curves, and each prediction's contributions
   in the UI, the API, batch predictions and Fione Serving. Columns that predict the answer
   suspiciously well are flagged as possible leaks.
