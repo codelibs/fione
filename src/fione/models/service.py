@@ -6,6 +6,7 @@ import sqlite3
 import time
 from dataclasses import dataclass
 
+from fione import db
 from fione.assistant import store as assistant_store
 from fione.auth.roles import User, can_access_project
 from fione.engine import metrics
@@ -52,6 +53,19 @@ class ModelRecord:
     importance: dict[str, float]
     created_at: float
     diagnostics: dict | None = None  # fione.engine.diagnostics; None when they could not be stored
+    description: str = ""
+    aliases: tuple[str, ...] = ()  # the names pointing here (fione.models.aliases), sorted
+
+
+# the names pointing at the model of the row; they hold no spaces
+_ALIASES = "(SELECT group_concat(name, ' ') FROM model_aliases WHERE model_id = models.id)"
+_ALL = f"SELECT *, {_ALIASES} AS alias_names FROM models"
+MAX_NAME_CHARS = 100
+MAX_DESCRIPTION_CHARS = 2000
+
+
+def _names(value: str | None) -> tuple[str, ...]:
+    return tuple(sorted((value or "").split()))
 
 
 def _record(row: sqlite3.Row) -> ModelRecord:
@@ -75,6 +89,8 @@ def _record(row: sqlite3.Row) -> ModelRecord:
         importance=json.loads(row["importance_json"]),
         created_at=row["created_at"],
         diagnostics=None if diagnostics is None else json.loads(diagnostics),
+        description=row["description"],
+        aliases=_names(row["alias_names"]),
     )
 
 
@@ -197,7 +213,7 @@ def insert_model(
 
 
 def get_model(conn: sqlite3.Connection, model_id: int) -> ModelRecord:
-    row = conn.execute("SELECT * FROM models WHERE id = ?", (model_id,)).fetchone()
+    row = conn.execute(f"{_ALL} WHERE id = ?", (model_id,)).fetchone()
     if row is None:
         raise ModelNotFound(model_id)
     return _record(row)
@@ -206,7 +222,7 @@ def get_model(conn: sqlite3.Connection, model_id: int) -> ModelRecord:
 def list_models(conn: sqlite3.Connection, project_id: str) -> list[ModelRecord]:
     """The project's models, newest first."""
     rows = conn.execute(
-        "SELECT * FROM models WHERE project_id = ? ORDER BY created_at DESC, id DESC",
+        f"{_ALL} WHERE project_id = ? ORDER BY created_at DESC, id DESC",
         (project_id,),
     ).fetchall()
     return [_record(r) for r in rows]
@@ -217,7 +233,9 @@ def list_models_brief(conn: sqlite3.Connection, project_id: str) -> list[ModelRe
     and ``importance`` (the large fields) are left empty, and ``diagnostics`` is None."""
     rows = conn.execute(
         "SELECT id, project_id, dataset_id, job_id, name, task, target, best_model, stop_reason,"
-        " storage_prefix, trusted, metrics_json, created_at FROM models WHERE project_id = ?"
+        " storage_prefix, trusted, metrics_json, created_at, description,"
+        f" {_ALIASES} AS alias_names"
+        " FROM models WHERE project_id = ?"
         " ORDER BY created_at DESC, id DESC",
         (project_id,),
     ).fetchall()
@@ -240,9 +258,38 @@ def list_models_brief(conn: sqlite3.Connection, project_id: str) -> list[ModelRe
             metrics=json.loads(r["metrics_json"]),
             importance={},
             created_at=r["created_at"],
+            description=r["description"],
+            aliases=_names(r["alias_names"]),
         )
         for r in rows
     ]
+
+
+def update_model(
+    conn: sqlite3.Connection,
+    user: User,
+    model_id: int,
+    *,
+    name: str | None = None,
+    description: str | None = None,
+) -> ModelRecord:
+    """Rename or describe a model (None leaves it as it is); needs write access."""
+    with db.immediate(conn):  # the field left out is written back as it is now
+        record = get_model(conn, model_id)
+        if not can_access_project(conn, user, record.project_id, "write"):
+            raise PermissionError("write access to the project is required")
+        name = record.name if name is None else name.strip()
+        # a name it already has may be longer: an import allows one
+        if name != record.name and not 1 <= len(name) <= MAX_NAME_CHARS:
+            raise ValueError(f"the name must be 1-{MAX_NAME_CHARS} characters")
+        description = record.description if description is None else description.strip()
+        if len(description) > MAX_DESCRIPTION_CHARS:
+            raise ValueError(f"the description may be at most {MAX_DESCRIPTION_CHARS} characters")
+        conn.execute(
+            "UPDATE models SET name = ?, description = ? WHERE id = ?",
+            (name, description, model_id),
+        )
+    return get_model(conn, model_id)
 
 
 def load_trained(storage: Storage, record: ModelRecord, secret: bytes) -> TrainedModel:
