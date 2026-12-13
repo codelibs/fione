@@ -1,5 +1,6 @@
 """The search for inputs that make a model's prediction high, low or close to a value."""
 
+import copy
 from functools import cache
 
 import numpy as np
@@ -61,7 +62,10 @@ def test_a_classification_searches_the_probability_of_the_named_class():
     best = found["candidates"][0]
     assert best["prediction"] == pytest.approx(predicted(model, best["inputs"], "p_yes"))
     assert best["prediction"] > 0.8 and best["inputs"][X] > 0
-    near = search_inputs(classifier(), EVERY, goal="closest", value=0.5, class_name=LABELS[0])
+    # the members' own probabilities: sharpened ones may have no input anywhere near 0.5
+    plain = copy.copy(classifier())
+    plain.temperature = 1.0
+    near = search_inputs(plain, EVERY, goal="closest", value=0.5, class_name=LABELS[0])
     assert abs(near["candidates"][0]["prediction"] - 0.5) < 0.2
 
 
