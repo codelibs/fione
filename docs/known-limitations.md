@@ -162,6 +162,30 @@ What this release does not do, or does with a catch. Japanese summary at the end
   through), not yet of the training form or the assistant.
 - **Training and engine messages are in English** in the Japanese UI.
 
+## Forecasting several periods ahead
+
+- **The `forecast_rows` module reads the dates, the series columns and the target only.** A
+  price, a holiday or a promotion is left out, also where it is known ahead of time.
+- **Dates must be whole days, evenly spaced, and one per period of each series.** There is no
+  hourly forecast and no time counted in numbers. Data of working days only is read as daily:
+  the weekends are empty periods, and they are forecast too.
+- **One spacing for the whole table.** The period is the smallest step between two dates. A
+  series with two or more dates needs two of them one period apart, so a weekly series among
+  daily ones is refused, and so is a series that never has two periods in a row. A table where
+  fewer than one step in ten is one period long is refused too (a stray date, or values too
+  rare). A series of one date is forecast from it and adds no rows to learn from.
+- **Set the time column when training.** The module cannot set it, and without it the score is
+  far too good. Do not set a group column with it.
+- **Cross-validation is somewhat optimistic for the later steps.** A validation part is
+  predicted by models that learned from every value before its first date, which for a row
+  several periods ahead includes values after what that row knew. Forecasting periods held out
+  of the history gives the honest number.
+- **Tree models do not predict beyond the values they learned from**, so a series that keeps
+  rising to new heights may be forecast too low.
+- **The rows to learn from number about the rows of the history times the horizon**, so a long
+  horizon on a long history makes a large training dataset that takes long to train; a result
+  over the module cell limit is refused.
+
 ## Explanations and leak warnings
 
 - **Contributions of a calibrated model** are those of the probabilities before the
@@ -444,6 +468,7 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - エンジンは実際には最大実行時間の約 3 分の 2 を使います。文章の列があるデータでは、後発候補（TextLinearWide、TextLinearChar、TextLinearPlain）を、他のファミリーの後に、探索時間の 15%（TextLinear 以外のファミリーから取り分けます）と他のファミリーが使い残した分でだけ試します（最終リフィット用の時間には入り込みませんが、探索時間の終わりに実行中の分割の学習は中断されません）。TextLinearChar は文章が約 500 万文字を超えるときと、空白のない文章の列があるときは試さず、TextLinearPlain は派生特徴量が採用されなかったときは試さず、モデルがサイズ上限を超える候補も試しません。目的変数が 0 以上で 0 が多い回帰では、ブースティング系の Tweedie 版（LightGBM_Tweedie、XGBoost_Tweedie、CatBoost_Tweedie）も後発候補として同じ時間を使うため、短い実行では一部の後発候補が試されないことがあります。MAE、MEDAE、SMAPE で順位を付ける回帰では、ブースティング系の中央値版（LightGBM_L1、XGBoost_L1、CatBoost_L1）も後発候補として同じ時間を使うため、短い実行では LinearWide が試されないことがあります。LinearBoost（線形モデルの予測から小さな木をブーストする候補）はどの表でも後発候補なので、文章がない表でも探索時間の 15% がその分取り分けられます。文章用の候補と LinearWide の後、中央値版の前に実行され、それらが残した時間を使います。LinearOpen（数値を切り詰めない LinearBoost。他の線形モデルは各数値を 5 標準偏差で切り詰めるため、外れ値を持つ数値に目的変数が追従する場合は直線が頭打ちになります）は、その範囲を超える数値がある表の回帰の後発候補で、LinearBoost の直後に実行されます。LinearValues（線形モデルが、カテゴリの列と値が繰り返される数値の値ごとの 0/1 列も持つ LinearBoost）は、値が 3〜20,000 種類で 1 つの値あたり平均 20 行以上ある数値を持つ表の後発候補です（もともと値ごとに読まれる 30 種類以下の整数の列やコードとして読む列、数値で書かれた日付、時間の列とそれに連動する列は数えません）。この 2 つの後に実行されます。取り分は LinearBoost と同じくらいなので、当てはまる表では LinearBoost の時間がかなり減ります。LinearSpline（値の種類が多い数値ごとに折れ線の曲線を持つ線形モデル）は、そうした数値がある表の後発候補で、これらの後に実行され、残った時間を使います（MAE、MEDAE、SMAPE で順位を付ける回帰では中央値版が後に続くため、取り分はごくわずかです）。その後に追加候補の LightGBM_Extra（木の分割点をランダムに選ぶ LightGBM）が、探索時間が残っているときだけ、その残りの時間で実行されます（取り分は設けないので、探索時間を使い切った実行では試されません）。学習やエンジンのメッセージは日本語画面でも英語です。
 - 追加の学習データは、すべての fold の学習に使うため時間がかかります。大きいと試行の数が減り、後発候補（文字 n-gram など）は最初の試行に届かないことがあります。提案の実行時間は追加データの行を数えません。主データの行とほぼ同じ内容の行は、完全に一致するものしか見つけられません。モデルの記録には、使った追加データセットが残りません（ジョブの入力には残ります）。
 - TextEmbedding は、学習と予測をする場所にテキストのベクトルが必要です。`torch_lm` バックエンドは torch、transformers、モデルがある場所（Fione のコンテナの中ではありません）で動き、それ以外ではキャッシュにすべてのテキストのベクトルがなければ、学習は最初に止まり、キャッシュにないテキストの予測は失敗します。学習中はすべての行のベクトルがメモリに載り（幅 2,560 の層で 1 行あたりディスクで約 5 KB、学習中は 32 ビットで約 10 KB）、行が多いと試行が遅くなります。`embedding_extra` のモデルを増やすと、その分のベクトルが学習中のメモリに載ります。メモリに置くモデルは一度に 1 つなので、キャッシュにないテキストの予測では、予測のたびに各モデルを順に読み込みます。設定はエンジン（`TrainConfig`。REST API はそのまま渡します）にあり、学習フォームとアシスタントにはまだありません。
+- 複数期間先の予測（`forecast_rows` モジュール）は、日付の列、系列を識別する列、予測する数値の列だけを使います（価格や祝日などは、先に分かるものでも使いません）。日付は時刻のない日で、系列ごとに 1 期間 1 行、全系列で同じ間隔（日次、週次、暦の月次など）が必要です。間隔は日付の差の最小値です。日付が 2 つ以上ある系列は、その間隔で隣り合う日付が必要です（日次の中の週次の系列や、連続する 2 期間が一度もない系列は拒否します）。その間隔の差が全体の 1 割未満の表も拒否します。日付が 1 つの系列は予測だけして、学習用の行は作りません。時間単位の予測はできません。営業日だけのデータは日次として読み、土日は空の期間になって予測もされます。学習では必ず「行の時間順」（`time_column`）に日付の列を指定し、グループの列は指定しないでください（指定がないとスコアが大幅に高く出ます）。先の期間ほど交差検証はやや楽観的なので、直近の期間を除いた履歴から予測して実績と比べるのが正確です。木のモデルは学習した値を超える予測をしないため、伸び続ける系列は低めに予測されることがあります。学習用の行数はおよそ「履歴の行数 × 予測期間」になり、モジュールのセル数の上限を超える結果は拒否します。
 - 確率を較正したモデルの寄与度は、較正前の確率の寄与度に、較正で変わる分を各列の寄与度の大きさに比例して配分したものです。合計は予測値に一致します。
 - 確率を較正したモデルは、古いインストールではインポートできません（設定を認識できないため）。古いサービングイメージは警告なしに読み込みますが、較正前の確率を返します。
 - 寄与度は近似です。各行の寄与度は予測値（整数を予測するモデルでは丸める前の値。分類では確率、回帰では目的変数の単位。log-odds ではありません）に丸め誤差の範囲で一致しますが、各ライブラリの TreeSHAP（RandomForest と ExtraTrees は Saabas、Linear と LinearSpline と TextLinear（と LinearBoost、LinearOpen、LinearValues の線形部分。木の部分は TreeSHAP。値ごとの列は元の列にまとめます）は係数×平均からの差、DeepLearning は平均からの積分勾配）を確率に変換してアンサンブルで合成したもので、厳密な Shapley 値ではありません。説明するのは 1 行につき 1 つの出力です（2 クラスでは 2 番目のクラス、それ以上では予測したクラス、回帰では値）。
