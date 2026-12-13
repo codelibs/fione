@@ -21,8 +21,11 @@ What this release does not do, or does with a catch. Japanese summary at the end
   source as it is when the job starts, not as it was when the job was queued.
 - **Error messages shown to non-administrators lose file paths, but not URLs or host
   names** (for example `seaweedfs:8333` in a storage error).
-- **CSV downloads are not protected against spreadsheet formula injection.** A cell starting
-  with `=` is written as it is; spreadsheets may evaluate it.
+- **CSV downloads keep values as they are for programs.** In a browser, the download puts a `'`
+  before a text or column name that starts with `=`, `+`, `-`, `@`, a tab or a carriage return
+  (plain signed numbers excepted), so that a spreadsheet does not run it as a formula. Downloads
+  with an API token (the SDK among them) and the predictions of `train_and_predict` are
+  unchanged: do not open those in a spreadsheet when the data comes from people you do not trust.
 - **The first-administrator setup token is in the log** until an administrator exists (unless
   you set `FIONE_SETUP_TOKEN`).
 - **The S3 credentials are visible** in the containers' environment (`docker inspect`,
@@ -395,7 +398,7 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - 管理者がパスワードを再設定しても、そのユーザーの API トークンは残ります。管理者用のトークン管理画面はありません。自分で作ったトークンは、有効期限を指定しない限り期限切れになりません。
 - アップロードした Python モジュールはサンドボックスなしで、サーバーと同じ権限で動きます（アップロードは管理者のみ）。待機中のジョブは、実行時点のモジュールのソースで動きます。
 - 管理者以外に見せるエラーメッセージからファイルのパスは消えますが、URL やホスト名は残ります。
-- CSV のダウンロードは数式インジェクション対策をしていません。
+- ブラウザからの CSV ダウンロードは、数式とみなされる文字（`=`、`+`、`-`、`@` など）で始まる文字列の前に `'` を付けます。API トークン（SDK）での取得と `train_and_predict` の予測結果は値を変えないので、信頼できない人のデータは表計算ソフトで開かないでください。
 - 管理者ができるまで、セットアップトークンがログに残ります。S3 の認証情報は `docker inspect` で見えます。
 - 実行中のジョブのキャンセルには最大 10 秒かかります。プロジェクトに属さないジョブは `GET /api/v1/jobs` に出ません。削除中にストレージが失敗すると、ファイルが残ることがあります。
 - 全モデルのエクスポートは、プロジェクトごとに最新の 1 つだけ残ります。
