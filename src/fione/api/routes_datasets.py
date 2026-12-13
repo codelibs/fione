@@ -17,7 +17,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.responses import JSONResponse
 
-from fione.api.deps import Conn, ProjectContext, project_access
+from fione.api.deps import AuthDep, Conn, ProjectContext, project_access
 from fione.api.downloads import attachment, content_disposition, tmp_dir
 from fione.api.errors import ApiError, not_found, service_errors
 from fione.api.schemas import IdPath, dataset_out
@@ -195,11 +195,12 @@ def get_dataset(dataset_id: IdPath, ctx: Reader, conn: Conn) -> dict:
 
 
 @router.get("/{dataset_id}/download")
-def download_dataset(dataset_id: IdPath, ctx: Reader, conn: Conn, request: Request):
-    """The dataset as UTF-8 CSV, streamed."""
+def download_dataset(dataset_id: IdPath, ctx: Reader, auth: AuthDep, conn: Conn, request: Request):
+    """The dataset as UTF-8 CSV, streamed. With an API token the values are as kept; a browser
+    session, which opens it in a spreadsheet, gets texts that would be formulas behind a ``'``."""
     dataset = _dataset(conn, ctx, dataset_id)
     return attachment(
-        export_csv(request.app.state.storage, dataset),
+        export_csv(request.app.state.storage, dataset, spreadsheet=auth.via == "cookie"),
         "text/csv; charset=utf-8",
         content_disposition(dataset.name),
     )

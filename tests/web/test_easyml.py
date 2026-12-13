@@ -6,6 +6,7 @@ import csv
 import dataclasses
 import gzip
 import io
+import json
 import re
 import time
 import types
@@ -1518,6 +1519,35 @@ def test_the_result_page_warns_of_what_the_rows_to_predict_lack(make_client, kin
     assert "data-prediction-warning" in page and escape(note["message"]) in page
 
 
+def test_the_result_page_shows_the_scores_of_labelled_data(make_client):
+    world = make_world(make_client())
+    world.login("ed")
+    url = world.path("/projects/{p}/jobs/{predict_job}/result")
+    assert 'id="scores"' not in world.client.get(url).text
+    scores = {"rows": 1500, "rows_left_out": 3, "metrics": {"accuracy": 0.8125, "custom": 2.0}}
+    scores["metrics"]["auc_class[0]"] = 0.5
+    with closing(connect(world.client)) as conn:
+        job_id = world.ids[world.p]["predict_job"]
+        row = conn.execute("SELECT result_json FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        result = json.loads(row[0]) | {"scores": scores}
+        conn.execute("UPDATE jobs SET result_json = ? WHERE id = ?", (json.dumps(result), job_id))
+        validated = json.dumps({"accuracy": 0.7707})
+        model_id = world.ids[world.p]["model"]
+        conn.execute("UPDATE models SET metrics_json = ? WHERE id = ?", (validated, model_id))
+        conn.commit()
+    page = world.client.get(url).text
+    assert 'id="scores"' in page and "1,500" in page and "0.8125" in page and "custom" in page
+    assert i18n.t("metric.accuracy", "en") in page and "0.7707" in page
+    assert i18n.t("result.scores.not_comparable", "en") not in page and "auc_class" not in page
+
+    with closing(connect(world.client)) as conn:
+        result["scores"]["not_comparable"] = ["accuracy"]
+        conn.execute("UPDATE jobs SET result_json = ? WHERE id = ?", (json.dumps(result), job_id))
+        conn.commit()
+    page = world.client.get(url).text
+    assert "0.7707" not in page and i18n.t("result.scores.not_comparable", "en") in page
+
+
 def test_the_result_of_a_training_job_is_404(make_client):
     world = make_world(make_client())
     world.login("ed")
@@ -1765,8 +1795,9 @@ def test_the_result_keeps_contribution_columns_apart(make_client):
 
     world = make_world(make_client())
     names = [f"contrib_c{i}" for i in range(easyml.RESULT_CONTRIB_COLUMNS + 5)]
-    header = ["predict", "p_a", *names, "contrib_bias", "x", "input_contrib_c0"]
-    line = ["a", "0.5", *["0.1"] * len(names), "0.2", "1", "2"]
+    reasons = ["reason_1", "reason_1_effect"]
+    header = ["predict", "p_a", *names, "contrib_bias", *reasons, "x", "input_contrib_c0"]
+    line = ["a", "0.5", *["0.1"] * len(names), "0.2", "c0", "0.1", "1", "2"]
     data = io.BytesIO(("\n".join([",".join(header), ",".join(line)]) + "\n").encode())
     with closing(connect(world.client)) as conn:
         storage = world.client.app.state.storage
@@ -1784,7 +1815,8 @@ def test_the_result_keeps_contribution_columns_apart(make_client):
     page = world.client.get(world.path("/projects/{p}/jobs/") + f"{job.id}/result").text
     main, details = page.split('<details class="details', 1)
     heads = re.findall(r'<th scope="col"[^>]*>([^<]+)</th>', main)
-    assert heads == ["predict", "p_a", "x", "input_contrib_c0"]
+    assert heads == ["predict", "p_a", *reasons, "x", "input_contrib_c0"]
+    assert i18n.t("en", "result.reasons_explain")[:20] in main
     shown = re.findall(r'<th scope="col"[^>]*>([^<]+)</th>', details)
     assert shown == names[: easyml.RESULT_CONTRIB_COLUMNS]
     assert f"and {len(names) + 1 - easyml.RESULT_CONTRIB_COLUMNS} more" in details

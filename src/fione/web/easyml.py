@@ -33,6 +33,7 @@ from fione.api.schemas import MAX_ID, event_out, job_out
 from fione.auth.roles import ProjectAccess, Role
 from fione.data.profile import LEAK_STRONG, SCORE_REASONS, LeakCheck, leak_code
 from fione.engine import explain
+from fione.engine import metrics as engine_metrics
 from fione.engine.artifact import MODEL_FILE, UntrustedArtifactError, read_manifest
 from fione.engine.automl import MEDIAN_ORDER
 from fione.engine.config import TargetError, TrainConfig
@@ -47,7 +48,7 @@ from fione.models.live import Busy, TooLarge, Untrusted
 from fione.models.rating import Baseline, Rating, star_rating, target_baseline
 from fione.models.service import ModelNotFound, ModelRecord
 from fione.modules.registry import redact
-from fione.predict.batch import PREDICT, check_inputs
+from fione.predict.batch import PREDICT, ROW_NOTICES, check_inputs
 from fione.projects import service as projects
 from fione.projects.ingest import (
     read_dataset,
@@ -796,8 +797,17 @@ def _job_view(request: Request, conn, ctx: Ctx, job: Job) -> dict:
             next_url = back_url
     elif job.kind == "export_models" and job.status == JobStatus.DONE:
         next_url = f"/projects/{pid}/models#export"  # the download is offered there
-    elif job.kind == "module" and job.status == JobStatus.DONE:
-        next_url = f"/projects/{pid}/datasets"  # a module job's result is a new dataset
+    elif job.kind == "module":
+        dataset_id, module_id = job.payload.get("dataset_id"), job.payload.get("module_id")
+        if ctx.can_write and isinstance(dataset_id, int) and isinstance(module_id, str):
+            # the form it was run from, filled in as it was
+            back_url = f"/projects/{pid}/datasets/{dataset_id}/modules/{module_id}?job={job.id}"
+        if job.status == JobStatus.DONE:
+            # the result is a new dataset: its rows
+            made = (job.result or {}).get("dataset_id")
+            next_url = f"/projects/{pid}/datasets"
+            if isinstance(made, int):
+                next_url += f"/{made}?tab=data"
     if job.status == JobStatus.DONE:
         progress = 1.0
     stage, stage_vars = _stage(job, events)
@@ -1120,6 +1130,26 @@ def predict_run(request: Request, conn: Conn, pid: str, mid: str, form: Posted) 
     return RedirectResponse(f"/projects/{pid}/jobs/{job.id}", 303)
 
 
+def _scores(conn, ctx: Ctx, job: Job) -> dict | None:
+    """The scores of a prediction of data that held the answers, each metric next to the one
+    of the cross-validation (None when the model has none of that name, or is gone)."""
+    found = (job.result or {}).get("scores")
+    if not found:
+        return None
+    try:
+        record = models.get_model(conn, job.payload.get("model_id"))
+    except models.ModelNotFound:
+        record = None
+    validated = record.metrics if record and record.project_id == ctx.project.id else {}
+    other = set(found.get("not_comparable", []))
+    rows = [
+        (name, value, None if name in other else validated.get(name))
+        for name, value in found["metrics"].items()
+        if not name.startswith("auc_class[")  # by position: no name to show
+    ]
+    return {**found, "table": rows}
+
+
 @router.get("/projects/{pid}/jobs/{jid}/result")
 def prediction_result(request: Request, conn: Conn, pid: str, jid: str) -> Response:
     ctx = _page(request, conn, pid)
@@ -1141,13 +1171,14 @@ def prediction_result(request: Request, conn: Conn, pid: str, jid: str) -> Respo
             "preview": _preview(request, dataset, RESULT_PREVIEW_ROWS, shown),
             "total": len(found),
             "more": len(found) - len(shown),
+            "reasons": "reason_1" in names,
         }
     admin = _admin(ctx)
-    about_rows = ("columns_emptier", "inputs_outside")  # notices about the rows to predict
+    # notices about the rows to predict
     warnings = [
         event_out(event_id, event, admin=admin)["data"]["message"]
         for event_id, event in store.events_since(conn, job.id)
-        if event.type == "notice" and event.data.get("kind") in about_rows
+        if event.type == "notice" and event.data.get("kind") in ROW_NOTICES
     ]
     return _view(
         request,
@@ -1159,6 +1190,8 @@ def prediction_result(request: Request, conn: Conn, pid: str, jid: str) -> Respo
         preview=_preview(request, dataset, RESULT_PREVIEW_ROWS, names),
         contributions=contributions,
         model_id=job.payload.get("model_id"),
+        scores=_scores(conn, ctx, job),
+        known_metrics=engine_metrics.REGISTRY,
         why_gate=_why_gate(request, conn, job),
     )
 

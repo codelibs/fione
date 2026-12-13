@@ -103,6 +103,7 @@ def automl(ctx: JobContext) -> None:
             name=payload.get("name") or f"{config.target} model {datetime.now():%Y-%m-%d %H:%M}",
             model=model,
             storage_prefix=prefix,
+            parent_model_id=payload.get("parent_model_id"),
         )
     except BaseException:
         try:

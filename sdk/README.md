@@ -79,6 +79,45 @@ predictions = fione.predict(project["id"], model_id, new_rows)  # a "predict" co
   batch-predict job and raises `TimeoutError` (or `JobFailed`). The result dataset stays in
   the project; `include_columns` copies those input columns into it.
 
+## Model names
+
+A name such as `production` points at one model of a project. Programs predict with the name, so
+they need not change when the name moves to another model that reads the same columns:
+
+```python
+fione.set_model_alias(project["id"], "production", model_id)
+fione.predict(project["id"], "production", new_rows)
+fione.revert_model_alias(project["id"], "production")  # back to the model it left
+fione.update_model(model_id, description="Trained on the May data")
+```
+
+`retrain` trains on another training dataset with the settings a model was trained with; the new
+model records that one as `parent_model_id`, and names stay where they are:
+
+```python
+job = fione.retrain(model_id, june["id"])  # june: an uploaded train dataset
+job.wait()
+fione.set_model_alias(project["id"], "production", job.result["model_id"])
+```
+
+## API tokens
+
+```python
+from datetime import UTC, datetime, timedelta
+
+made = fione.create_token(
+    "dashboard", scopes=["read"], expires_at=datetime.now(UTC) + timedelta(days=30)
+)
+print(made["token"])  # shown only here
+for token in fione.tokens():
+    print(token["name"], token["scopes"], token["expires_at"], token["last_used_at"])
+```
+
+The scopes are `read` (always), `write` (change data) and `train` (start a training); leaving
+`scopes` out gives all that the calling token has. A token cannot create one with more scopes or
+a later expiry than its own. A call the token's scopes do not cover raises `FioneError` with
+status 403 and code `insufficient_scope`. Times are UTC.
+
 ## Modules
 
 `modules()` lists what the server can run. `run_module` queues one over a dataset and returns

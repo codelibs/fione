@@ -27,6 +27,7 @@ from scipy import sparse
 from scipy.special import expit, softmax
 from sklearn.base import is_classifier
 
+from fione.engine.calibration import apply_temperature
 from fione.engine.families import (
     CatBoost,
     DeepLearning,
@@ -420,6 +421,9 @@ def _probability(spec: FamilySpec, model, view: pd.DataFrame) -> tuple[np.ndarra
     task's class count (a class the model never saw gets 0) or 1 for regression."""
     phi, bias = native_contributions(spec, model, view)
     if not spec.classification:
+        if spec.log_link:  # exp is expm1 + 1: the same shares, and the bias 1 above
+            phi, bias = _in_target_units(phi, bias)
+            bias = bias + 1.0
         return phi, bias
     if not isinstance(spec, Forest):  # margins
         if phi.shape[1] == 1:
@@ -450,6 +454,24 @@ def _in_target_units(values: np.ndarray, bias: np.ndarray) -> tuple[np.ndarray, 
     return values * scale[..., None], np.expm1(bias)
 
 
+def _calibrated(
+    phi: np.ndarray, bias: np.ndarray, temperature: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Contributions (n, k, f) and bias (n, k) of probabilities, after the temperature scaling
+    of the model: the bias is scaled like a probability, and what the scaled prediction differs
+    from it is shared among the columns in proportion to the size of their contributions, so
+    that they still add up (an approximation, as the scaling is not linear)."""
+    before = bias + phi.sum(-1)
+    after = apply_temperature(np.clip(before, 0.0, None), temperature)
+    base = apply_temperature(np.clip(bias, 0.0, None), temperature)
+    size = np.abs(phi)
+    total = size.sum(-1, keepdims=True)
+    share = size / np.where(total > 0, total, 1.0)
+    values = phi + (after - base - phi.sum(-1))[..., None] * share
+    # a row no column moves keeps its whole prediction in the bias
+    return values, after - values.sum(-1)
+
+
 def contributions(model: TrainedModel, df: pd.DataFrame) -> Contributions:
     """The contributions of ``model.columns`` to ``model``'s output on each row of ``df``."""
     # The views come first, so that missing columns raise even for an empty frame.
@@ -467,6 +489,8 @@ def contributions(model: TrainedModel, df: pd.DataFrame) -> Contributions:
                 one_phi = pad_features(one_phi, phi.shape[2])  # a view without derived features
                 phi += member.weight / len(member.models) * one_phi
                 bias += member.weight / len(member.models) * one_bias
+    if model.temperature != 1.0 and model.task == "classification":
+        phi, bias = _calibrated(phi, bias, model.temperature)
     if len(outputs) < k:  # binary: the positive class
         phi, bias = phi[:, 1:], bias[:, 1:]
     values = phi @ attribution(model.prep).T  # features -> input columns (model.columns order)

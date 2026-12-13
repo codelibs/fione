@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 import httpx
 import numpy as np
 import pandas as pd
@@ -65,3 +67,14 @@ def test_url_and_timeout_come_from_the_environment_and_arguments(monkeypatch):
     assert str(own.http.base_url) == "http://fione.test"
     assert own.http.timeout == httpx.Timeout(60.0)
     assert Client(url="http://other.test", timeout=5).http.timeout == httpx.Timeout(5.0)
+
+
+def test_tokens_have_scopes_expiry_and_last_use(api, sdk):
+    made = sdk.create_token("reader", scopes=[], expires_at=datetime(2999, 1, 1, tzinfo=UTC))
+    assert made["scopes"] == ["read"] and made["expires_at"] == "2999-01-01 00:00:00"
+    reader = Client(token=made["token"], http=api)
+    with pytest.raises(FioneError) as denied:
+        reader.create_project("p")
+    assert denied.value.status == 403 and denied.value.code == "insufficient_scope"
+    listed = {t["name"]: t for t in sdk.tokens()}
+    assert listed["reader"]["last_used_at"] and "token" not in listed["reader"]

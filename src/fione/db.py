@@ -250,6 +250,74 @@ MIGRATIONS: list[str] = [
         expires_at REAL NOT NULL
     );
     """,
+    """
+    ALTER TABLE api_tokens ADD COLUMN scopes TEXT NOT NULL DEFAULT 'read write train';
+    ALTER TABLE api_tokens ADD COLUMN expires_at TEXT;
+    ALTER TABLE api_tokens ADD COLUMN last_used_at TEXT;
+    """,
+    """
+    CREATE TABLE oauth_clients (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        redirect_uris TEXT NOT NULL,
+        approved INTEGER NOT NULL DEFAULT 0 CHECK (approved IN (0, 1)),
+        created_at REAL NOT NULL
+    );
+    CREATE TABLE oauth_grants (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        client_id TEXT NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        resource TEXT NOT NULL,
+        scopes TEXT NOT NULL,
+        redirect_uri TEXT NOT NULL,
+        code_sha256 TEXT NOT NULL UNIQUE,
+        code_challenge TEXT NOT NULL,
+        code_expires_at REAL NOT NULL,
+        code_used INTEGER NOT NULL DEFAULT 0 CHECK (code_used IN (0, 1)),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        last_used_at TEXT
+    );
+    CREATE INDEX oauth_grants_user_id ON oauth_grants(user_id);
+    CREATE TABLE oauth_tokens (
+        token_sha256 TEXT PRIMARY KEY,
+        grant_id INTEGER NOT NULL REFERENCES oauth_grants(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('access', 'refresh')),
+        expires_at REAL NOT NULL,
+        used INTEGER NOT NULL DEFAULT 0 CHECK (used IN (0, 1))
+    );
+    CREATE INDEX oauth_tokens_grant_id ON oauth_tokens(grant_id);
+    """,
+    """
+    ALTER TABLE models ADD COLUMN description TEXT NOT NULL DEFAULT '';
+    CREATE TABLE model_aliases (
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        model_id INTEGER NOT NULL REFERENCES models(id) ON DELETE CASCADE,
+        previous_model_id INTEGER REFERENCES models(id) ON DELETE SET NULL,
+        updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        updated_at REAL NOT NULL,
+        PRIMARY KEY (project_id, name)
+    );
+    CREATE INDEX model_aliases_model_id ON model_aliases(model_id);
+    """,
+    """
+    ALTER TABLE models ADD COLUMN parent_model_id INTEGER
+        REFERENCES models(id) ON DELETE SET NULL;
+    """,
+    """
+    CREATE TABLE operation_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts REAL NOT NULL,
+        user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        username TEXT NOT NULL,
+        via TEXT NOT NULL CHECK (via IN ('api', 'web', 'mcp')),
+        action TEXT NOT NULL,
+        project_id TEXT,
+        detail TEXT NOT NULL,
+        outcome TEXT NOT NULL
+    );
+    CREATE INDEX operation_history_ts ON operation_history(ts);
+    """,
 ]
 
 

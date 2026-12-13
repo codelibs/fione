@@ -20,18 +20,33 @@ from fione.api.deps import (
     ProjectContext,
     authorize,
     project_access,
+    token_scopes,
 )
 from fione.api.downloads import attachment, content_disposition, tmp_dir
 from fione.api.errors import ApiError, not_found, service_errors
 from fione.api.routes_jobs import EXPORT_KIND, export_key
-from fione.api.schemas import IdPath, model_out
-from fione.auth.roles import User
+from fione.api.schemas import (
+    AliasIn,
+    IdPath,
+    ModelUpdateIn,
+    RetrainIn,
+    alias_out,
+    job_out,
+    model_out,
+)
+from fione.auth.roles import ALL_SCOPES, Role, Scope, User
 from fione.config import load_secret
 from fione.engine.artifact import UntrustedArtifactError
 from fione.jobs import store
 from fione.jobs.store import JobStatus
-from fione.models import service
+from fione.models import aliases, service
 from fione.models.bundle import BUNDLE_FILES, Bundle, BundleError, make_serving_bundle
+from fione.models.mlflow_export import (
+    NotExportable,
+    check_exportable,
+    export_mlflow,
+    folder_name,
+)
 from fione.models.service import ModelRecord
 from fione.models.transfer import MAX_ARCHIVE_BYTES, export_model, import_model
 from fione.projects.service import require_project
@@ -39,6 +54,7 @@ from fione.projects.service import require_project
 router = APIRouter(tags=["models"])
 
 Reader = Annotated[ProjectContext, Depends(project_access("read"))]
+Writer = Annotated[ProjectContext, Depends(project_access("write"))]
 
 ZIP = "application/zip"
 CHUNK = 1 << 20
@@ -80,6 +96,65 @@ def get_model(model_id: IdPath, user: CurrentUser, conn: Conn) -> dict:
     return model_out(_model(conn, user, model_id, "read"), detail=True)
 
 
+@router.patch("/models/{model_id}")
+def update_model(model_id: IdPath, body: ModelUpdateIn, user: CurrentUser, conn: Conn) -> dict:
+    """Rename or describe the model; a field left out stays as it is."""
+    _model(conn, user, model_id, "write")
+    with service_errors():
+        record = service.update_model(
+            conn, user, model_id, name=body.name, description=body.description
+        )
+    return model_out(record)
+
+
+@router.post("/models/{model_id}/retrain", status_code=201)
+@token_scopes(Scope.TRAIN)
+def retrain(
+    model_id: IdPath, body: RetrainIn, user: CurrentUser, conn: Conn, request: Request
+) -> dict:
+    """Queue a training on another train dataset of the project with the settings of this
+    model; the model it makes records this one as ``parent_model_id``. Names stay where they
+    are."""
+    _model(conn, user, model_id, "write")
+    with service_errors():
+        job = service.submit_retrain(
+            conn, request.app.state.storage, user, model_id, body.dataset_id, name=body.name
+        )
+    return job_out(job, admin=user.role == Role.ADMIN)
+
+
+@router.get("/projects/{project_id}/model-aliases")
+def list_aliases(ctx: Reader, conn: Conn) -> list[dict]:
+    """The project's model names, such as ``production``, and the model each points at."""
+    return [alias_out(a) for a in aliases.list_aliases(conn, ctx.project.id)]
+
+
+@router.put("/projects/{project_id}/model-aliases/{name}")
+def set_alias(name: str, body: AliasIn, ctx: Writer, conn: Conn) -> dict:
+    """Point the name at a model of the project; the model it left is kept to go back to."""
+    with service_errors():
+        return alias_out(aliases.set_alias(conn, ctx.user, ctx.project.id, name, body.model_id))
+
+
+@router.post("/projects/{project_id}/model-aliases/{name}/revert")
+def revert_alias(name: str, ctx: Writer, conn: Conn) -> dict:
+    """Point the name back at the model it pointed at before (409 when there is none)."""
+    try:
+        return alias_out(aliases.revert_alias(conn, ctx.user, ctx.project.id, name))
+    except aliases.AliasNotFound:
+        raise not_found("no model has this name") from None
+    except aliases.NoPreviousModel as e:
+        raise ApiError(409, "conflict", str(e)) from e
+
+
+@router.delete("/projects/{project_id}/model-aliases/{name}", status_code=204)
+def delete_alias(name: str, ctx: Writer, conn: Conn) -> None:
+    try:
+        aliases.delete_alias(conn, ctx.user, ctx.project.id, name)
+    except aliases.AliasNotFound:
+        raise not_found("no model has this name") from None
+
+
 @router.get("/models/{model_id}/export")
 def export(model_id: IdPath, user: CurrentUser, conn: Conn, request: Request):
     """The model as a zip that ``POST /projects/{project_id}/models/import`` takes."""
@@ -93,6 +168,29 @@ def export_response(request: Request, record: ModelRecord):
         request.app.state.storage, record, tmp_dir=tmp_dir(request.app.state.settings)
     )
     return attachment(chunks, ZIP, content_disposition(record.name, ".zip", "model"))
+
+
+@router.get("/models/{model_id}/export/mlflow")
+def export_mlflow_model(model_id: IdPath, user: CurrentUser, conn: Conn, request: Request):
+    """The model as a zip holding an MLflow model directory, to serve it with other tools."""
+    try:
+        return mlflow_response(request, _model(conn, user, model_id, "read"))
+    except (NotExportable, UntrustedArtifactError) as e:
+        raise ApiError(409, "conflict", str(e)) from e
+
+
+def mlflow_response(request: Request, record: ModelRecord):
+    """That zip as a download (the caller has checked read access). Built before the headers
+    are sent: a missing file raises ``ModelNotFound``, a model that cannot be exported
+    ``NotExportable``, and files that fail verification ``UntrustedArtifactError``."""
+    check_exportable(record)
+    chunks = export_mlflow(
+        request.app.state.storage,
+        record,
+        request.app.state.secret,
+        tmp_dir=tmp_dir(request.app.state.settings),
+    )
+    return attachment(chunks, ZIP, content_disposition(folder_name(record), ".zip", "model"))
 
 
 def _bundle(conn, user: User, model_id: int, request: Request) -> Bundle:
@@ -154,6 +252,7 @@ def _too_large() -> ApiError:
 
 
 @router.post("/projects/{project_id}/models/import", status_code=201, openapi_extra=_IMPORT_SCHEMA)
+@token_scopes(*ALL_SCOPES)  # a trusted model file runs code with the server's rights
 async def import_(project_id: str, admin: AdminUser, request: Request, conn: Conn) -> dict:
     """Import a model export zip (multipart ``file``). Admin only: the file holds a pickle.
 

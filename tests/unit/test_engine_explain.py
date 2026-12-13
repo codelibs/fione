@@ -38,9 +38,11 @@ TARGETS = {"binary": "good", "multiclass": "判定", "regression": "value"}
 
 
 # Every family, heaviest first, summing to 1.
-# (the L1 variants of the boosting families explain like the families they vary)
+# (the L1 and Tweedie variants of the boosting families are for regression only)
 FAMILY_NAMES = [
-    name for name in FAMILIES if not FAMILIES[name].median and not FAMILIES[name].opt_in
+    name
+    for name in FAMILIES
+    if not (FAMILIES[name].median or FAMILIES[name].log_link or FAMILIES[name].opt_in)
 ]
 MIXED_WEIGHTS = {
     name: (len(FAMILY_NAMES) - i) / (len(FAMILY_NAMES) * (len(FAMILY_NAMES) + 1) / 2)
@@ -105,6 +107,7 @@ def _fit(task: str) -> TrainedModel:
         max_models=len(FAMILY_ORDER),
         nfolds=3,
         keep_cv_models=True,
+        calibrate_probabilities=False,  # the members alone; see test_engine_calibration
     )
     frame = _task_frame(task, _frame())
     model = AutoML(config).fit(frame)

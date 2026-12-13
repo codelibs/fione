@@ -10,7 +10,7 @@ Documentation: [fione.codelibs.org](https://fione.codelibs.org/) (English) and
 
 ## Features
 
-- **Use it from AI tools**: with an API token, MCP clients such as Claude Code, Claude Desktop
+- **Use it from AI tools**: with an API token or an OAuth sign-in, MCP clients such as Claude Code, Claude Desktop
   or Codex can create a project, upload a CSV, train, wait for the job, read the leaderboard and
   predict on your Fione server. They bring their own language model: Fione needs none for
   this. See [MCP](docs/mcp.md) and the [guide](https://fione.codelibs.org/guide/mcp.html).
@@ -20,9 +20,11 @@ Documentation: [fione.codelibs.org](https://fione.codelibs.org/) (English) and
   predictions as a CSV; the result page also shows the reasons for the first rows.
 - **AutoML screens** for experts (the detailed view): column statistics and charts,
   correlations, leak warnings, every training setting, the job list, leaderboards, variable
-  importance, score history, CV metrics, model export and import.
+  importance, score history, CV metrics, model export and import, and export as an MLflow model
+  directory.
 - **Model explanations**: diagnostics from the cross-validation predictions (confusion matrix,
-  per-class metrics, ROC and precision-recall curves, calibration, residuals), importance from
+  per-class metrics, ROC and precision-recall curves, calibration, residuals, and for two classes
+  the counts and profit at each decision threshold), importance from
   each column's contributions, partial dependence curves, and each prediction's contributions
   in the UI, the API, batch predictions and Fione Serving. Columns that predict the answer
   suspiciously well are flagged as possible leaks.
@@ -37,7 +39,8 @@ Documentation: [fione.codelibs.org](https://fione.codelibs.org/) (English) and
 - **Users and sharing**: administrators, editors and viewers; projects are shared per user.
   API tokens and a REST API (`/api/v1`) for scripts.
 - **Python modules** for data operations (built-in frame operations, k-means, Gaussian
-  mixture clustering, low-rank factorization; administrators can upload their own).
+  mixture clustering, low-rank factorization; administrators can upload their own), run from a
+  dataset's page with a form built from each module's parameters, or through the API and MCP.
 - **Python client** `fione-sdk` for scripts and notebooks of your own.
 - **Storage** on SeaweedFS or any S3-compatible service; metadata in SQLite.
 - English and Japanese, light and dark themes, usable on phones.
@@ -62,7 +65,8 @@ pandas frames, with an API token. See [sdk/README.md](sdk/README.md).
 
 ## MCP and the assistant
 
-MCP clients such as Claude Code or Codex use Fione at `/mcp` with an API token: they read your
+MCP clients such as Claude Code or Codex use Fione at `/mcp` with an API token or, where
+`FIONE_PUBLIC_URL` is set, [an OAuth sign-in](docs/mcp.md#connecting-with-oauth): they read your
 projects, create projects, upload datasets, queue training, prediction and module jobs, follow
 them and predict rows. MCP is on by default; an administrator switches it, or the tools that
 change things, off on the System page. See [MCP](docs/mcp.md).

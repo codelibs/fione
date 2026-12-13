@@ -3,6 +3,7 @@ import io
 import os
 import secrets
 from collections.abc import Iterator
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
@@ -102,6 +103,29 @@ class Client:
         except ValueError:
             raise FioneError(response.status_code, "http", "response is not JSON") from None
 
+    def tokens(self) -> list[dict]:
+        """Your API tokens (never the token itself): ``scopes``, ``expires_at``,
+        ``last_used_at`` (UTC; None: not used, or no expiry), ``expired`` and ``revoked``."""
+        return self._json("GET", "/tokens")
+
+    def create_token(
+        self,
+        name: str,
+        *,
+        scopes: list[Literal["read", "write", "train"]] | None = None,
+        expires_at: datetime | None = None,
+    ) -> dict:
+        """Create an API token; ``token`` in the result is shown only here. It has ``read``
+        and ``scopes`` (``write``: change data, ``train``: start a training) and works until
+        ``expires_at``, a datetime with a time zone. A token made with a token gets at most its
+        scopes and expiry, which are the default."""
+        body: dict[str, Any] = {"name": name}
+        if scopes is not None:
+            body["scopes"] = list(scopes)
+        if expires_at is not None:
+            body["expires_at"] = expires_at.isoformat()
+        return self._json("POST", "/tokens", json=body)
+
     def projects(self) -> list[dict]:
         return self._json("GET", "/projects")
 
@@ -120,7 +144,7 @@ class Client:
     def upload(
         self,
         project_id: str,
-        data: pd.DataFrame | str | os.PathLike,
+        df: pd.DataFrame | str | os.PathLike,
         name: str,
         type: Literal["train", "test", "predict"] = "train",
     ) -> dict:
@@ -131,11 +155,11 @@ class Client:
         (``JobFailed`` if it fails)."""
         fields = {"name": name, "type": type}
         path = f"/projects/{project_id}/datasets"
-        if isinstance(data, pd.DataFrame):
-            sent = (f"{name}.csv", data.to_csv(index=False).encode(), "text/csv")
+        if isinstance(df, pd.DataFrame):
+            sent = (f"{name}.csv", df.to_csv(index=False).encode(), "text/csv")
             return self._json("POST", path, data=fields, files={"file": sent})
-        with open(data, "rb") as f:
-            sent = (Path(data).name, f, "application/octet-stream")
+        with open(df, "rb") as f:
+            sent = (Path(df).name, f, "application/octet-stream")
             made = self._json("POST", path, data=fields, files={"file": sent})
         if not (isinstance(made, dict) and "job_id" in made):
             return made
@@ -195,6 +219,14 @@ class Client:
             body["extra_dataset_ids"] = list(extra_dataset_ids)
         return Job(self, self._json("POST", f"/projects/{project_id}/jobs/automl", json=body))
 
+    def retrain(self, model_id: int, dataset_id: int, *, name: str | None = None) -> Job:
+        """Queue training on another ``train`` dataset with the settings of a model; the new
+        model records it as ``parent_model_id``. Returns the job."""
+        body: dict[str, Any] = {"dataset_id": dataset_id}
+        if name is not None:
+            body["name"] = name
+        return Job(self, self._json("POST", f"/models/{model_id}/retrain", json=body))
+
     def job(self, job_id: int) -> Job:
         return Job(self, self._json("GET", f"/jobs/{job_id}"))
 
@@ -205,6 +237,29 @@ class Client:
     def model(self, model_id: int) -> dict:
         return self._json("GET", f"/models/{model_id}")
 
+    def update_model(
+        self, model_id: int, *, name: str | None = None, description: str | None = None
+    ) -> dict:
+        """Rename or describe a model; an argument left out stays as it is."""
+        body = {"name": name, "description": description}
+        return self._json("PATCH", f"/models/{model_id}", json=body)
+
+    def model_aliases(self, project_id: str) -> list[dict]:
+        """The project's model names, such as ``production``, and the model each points at."""
+        return self._json("GET", f"/projects/{project_id}/model-aliases")
+
+    def set_model_alias(self, project_id: str, name: str, model_id: int) -> dict:
+        """Point ``name`` at a model; the one it left is kept as ``previous_model_id``."""
+        path = f"/projects/{project_id}/model-aliases/{name}"
+        return self._json("PUT", path, json={"model_id": model_id})
+
+    def revert_model_alias(self, project_id: str, name: str) -> dict:
+        """Point ``name`` back at the model it pointed at before."""
+        return self._json("POST", f"/projects/{project_id}/model-aliases/{name}/revert")
+
+    def delete_model_alias(self, project_id: str, name: str) -> None:
+        self._request("DELETE", f"/projects/{project_id}/model-aliases/{name}")
+
     def leaderboard(self, model_id: int) -> pd.DataFrame:
         """The models AutoML tried for this model, best first."""
         return pd.DataFrame(self.model(model_id).get("leaderboard") or [])
@@ -212,14 +267,15 @@ class Client:
     def predict(
         self,
         project_id: str,
-        model_id: int,
+        model_id: int | str,
         df: pd.DataFrame,
         *,
         include_columns: list[str] | None = None,
         timeout: float | None = None,
     ) -> pd.DataFrame:
         """Predict the rows of ``df`` with the model on the server and return them, in order,
-        with a ``predict`` column. ``df`` is uploaded as a temporary ``predict`` dataset that
+        with a ``predict`` column. ``model_id`` may be a name such as
+        ``"production"``. ``df`` is uploaded as a temporary ``predict`` dataset that
         is removed afterwards; the result dataset stays in the project. ``include_columns``
         names the input columns to copy to the result. After ``timeout`` seconds the job is
         cancelled and ``TimeoutError`` raised."""
@@ -232,7 +288,7 @@ class Client:
                     "POST",
                     f"/projects/{project_id}/jobs/batch-predict",
                     json={
-                        "model_id": model_id,
+                        "model_alias" if isinstance(model_id, str) else "model_id": model_id,
                         "dataset_id": uploaded["id"],
                         "include_columns": include_columns,
                     },

@@ -119,6 +119,18 @@ This writes `iris.csv`: 150 rows, four measurements and the `species` column.
    **Prediction summary** opens: the best model, a rating from 1 to 5 stars, what the score
    means in plain words (and a short comment from the assistant when it is on).
 
+**Try other values.** **Change one row's values and see the prediction** on the summary opens a
+form that starts with a row of the training data (**Start from row** picks another). Change some
+values and press **Predict**: the page shows the prediction of the row as it is beside the one of
+your values, with the class probabilities. An empty field is a gap. It tells what the model does
+with those values, not what changing them in the world would cause.
+
+**See the model as rules.** **See roughly how the model decides** on the summary shows a small
+tree of at most three questions, fitted to what the model predicts for up to 2,000 rows of its
+training data. It says how often the tree agrees with the model (for a number, how much of the
+difference between predictions it explains), measured on rows the tree was not made from. Dates and
+columns of over 20 different values that are not numbers are left out and named.
+
 ## 6. Make predictions
 
 On the summary, press **Make predictions**, choose a CSV with the same input columns (the
@@ -126,11 +138,26 @@ column to predict is not needed; `iris.csv` works) and press **Upload**, or choo
 the project that has every input column (one a module made, say) and press **Use this dataset**. Then choose the
 columns to keep next to the prediction and press **Predict**. The result page shows the first rows and offers the file,
 `predict_<name>.csv`, with a `predict` column (the predicted class) and one `p_<class>`
-probability column per class. The result page warns when a number column of the rows to predict
+probability column per class. With **Explain each prediction** ticked, the file also has each
+input's contribution to every row (`contrib_<column>`) and names the three inputs that moved the
+row most (`reason_1` to `reason_3`, each with `reason_<i>_effect`). The result page warns when a number column of the rows to predict
 lies outside the range of the training rows (below their least or above their greatest value) on
 5% of the rows or more: there the model extrapolates, which its validation could not test. It
 names each such column, the share of rows and the training range; the time column of a time split,
-whose later rows lie beyond by design, is not checked.
+whose later rows lie beyond by design, is not checked. It also warns when a text column holds, on
+5% of the rows or more, values that the training rows never held (checked in columns whose values
+repeat, not in names or free text).
+
+When the data to predict holds the column to predict too, the prediction is also scored: the
+result page shows each metric on these rows next to the one of the cross-validation (in the API,
+`scores` of the job's result: the rows compared, the rows left out for having no usable value, and
+the metrics). Use rows the model did not learn from; scores on training rows are far too good. No scores are
+given for a dataset the model was trained on.
+A model trained with a weight column weights the scores by that column when the data holds it
+with a number of 0 or more on every row.
+Where the cross-validation measured a metric in another way (weighted rows and data without the
+weight column, or a rating given by cut points), its value is not shown next to it
+(`not_comparable` in `scores`).
 
 ## 7. Serve the model
 
@@ -164,13 +191,22 @@ before the `docker run` (see [API key](serving.md#api-key)), and `-p 8081:8080` 
 network interface of this machine; to keep it on this machine only, use
 `-p 127.0.0.1:8081:8080`. See [Fione Serving](serving.md) for the API.
 
+**Keep a report.** **Download a report** at the foot of the summary saves one HTML file about the
+model: the columns of the training data and how each was used, the metrics and how they were
+measured, the training settings, the leaderboard, the importance of the inputs and the warnings of
+the training. It opens in a browser without the server.
+
 ## Beyond the wizard
 
 Choose **View: Detailed** in the account menu (your name, top right) for the AutoML screens: every
 column's statistics and charts, the full training settings (which start with the run time
 recommended for the size of the data and show the same warnings and tips as **Data analysis**),
-the job list, the models with their leaderboard, variable importance and score history, model
-export and import, and project sharing. Administrators also manage users, Python modules and the
+the job list, the models with their leaderboard, variable importance and score history, a
+side-by-side comparison of two models' scores, settings and input columns, model export and
+import, and project sharing. On a model's page you can give it a name such as `production`
+that programs predict with (and later go back to the model that had it), rename it, describe it
+and train it again on new data with the same settings. Administrators also
+manage users, Python modules and the
 system status from that menu.
 
 To drive Fione from Python, use `fione-sdk` (see [sdk/README.md](../sdk/README.md)). To use it
@@ -198,6 +234,11 @@ in the target's own units, so that the ensemble is never worse on it than its be
 ranking metric ranks the models and is reported; whether the search still improves is judged by
 the stopping metric. Every metric that fits the data is listed on the model's Metrics tab, in the
 target's own units.
+For two classes the tab also has **Decision threshold and profit**: enter what one row of each
+outcome is worth (a loss is negative) to see the most profitable threshold on `p_<class>`, or
+enter a threshold to see its correct, false, missed and rejected rows. The counts come from the
+cross-validation predictions at the points of the stored ROC curve. It does not change what the
+model predicts: to act at a threshold, compare `p_<class>` with it.
 A relative error (`mape`, `rmspe`) goes further: each row then counts by its share of
 that error (weight 1 / |y| or 1 / y², capped at the 99th percentile; with `target_transform`
 `log1p`, the weight allows for the log), in the training and in the blend, so the models fit the
@@ -214,6 +255,14 @@ LightGBM_L1, XGBoost_L1 and CatBoost_L1, the boosting models trained to predict 
 instead of the mean, which suits a target with large outliers. They run after the other
 models, in the search time left for them, and the blend gives them weight only where they
 improve it on the ranking metric.
+
+With a regression target of 0 or more that is exactly 0 in at least 30 % of the rows (claim
+amounts, spend, usage), ranked by anything but `mae`, `medae` or `smape`, the search also tries
+LightGBM_Tweedie, XGBoost_Tweedie and CatBoost_Tweedie: the boosting models with a Tweedie
+objective, which suits many zeros and a long tail above them. Their predictions are never
+negative. They are not tried with a quantile, an event column, a base column,
+`monotone_constraints` or `target_transform` `log1p`. Their contributions are shared out in the target's own units in
+proportion to their log-scale values, an approximation, and still add up to the prediction.
 
 - Classification: log loss, AUC, accuracy, average precision (`aucpr`), Gini, lift of the top 10%
   (`lift_top_group`), balanced accuracy, error rate (`misclassification`), mean error per class
@@ -260,6 +309,21 @@ predictions to the nearest whole number lowers their error, `predict` returns wh
 notice of the training says so. The scores of the model are those of the rounded predictions; the
 explanation of a row shows the prediction before rounding. A quantile model and one that learns the
 difference from a column are not rounded.
+
+## Calibrated probabilities
+
+A model's probabilities can be more, or less, certain than the data supports. After the search,
+a classification tries one temperature on the ensemble's validation predictions: above 1 it pulls
+every probability towards equal, below 1 towards certainty. It is kept only where it lowers the
+log loss by at least 1 % on rows it was not fitted on (each fold at the temperature of the other
+folds), with at least 200 validation rows, and a notice gives its value. It is not tried with a
+`time_column` or with `decision: "balanced"`. The most probable class of a row does not change
+(with `balanced_logloss`, whose probabilities are shifted to equal class priors afterwards, it
+can). The scores, the diagnostics, the thresholds below, batch prediction, Fione Serving and the
+explanation use the calibrated probabilities, and the rows of the single models on the leaderboard
+are scored at the same temperature. It is chosen on the same validation predictions the scores
+are reported on, so they are very slightly optimistic. Set `calibrate_probabilities` to `false`
+(in the training form or the API) to have the probabilities as the models give them.
 
 ## Choosing the predicted class
 
@@ -369,6 +433,23 @@ Models read texts differently, and the ensemble gains from more than one. `embed
 
 Fione's core does not load a model. A *backend* turns texts into vectors, and every vector is kept in a cache keyed by the backend, the model, the layer, the length and the text, so a text is embedded once, however many trials and folds read it. Two environment variables say where things are: `FIONE_EMBEDDING_CACHE_DIR` is the cache (unset, the vectors stay in memory for the process), and `FIONE_EMBEDDING_MODEL_DIR` is the model's directory for the `torch_lm` backend (with several models, a directory that holds one subdirectory per model, named by the model's label), which reads a Hugging Face model (its weights in safetensors files) with torch and transformers (where there is a GPU, in a notebook or on a server). With several GPUs, a model that fits on each is copied to every one and they embed at once; a larger model is spread over them. `fione.engine.embedding.extract` fills the cache there; a fit elsewhere reads it. Texts the cache lacks are embedded by the backend, at the start of the fit and at prediction; where the backend cannot run (no torch, no model), training stops at the start and a prediction for texts that are not in the cache fails, saying so. A trained model holds the fingerprint of what it read and no path.
 
+## Running a module
+
+A module takes a dataset and makes a new one: preparing data (slicing, sorting, joining, adding
+columns) or grouping rows. A person who can edit the project presses **Run a module** on a
+dataset's page and chooses one, or presses **Run** on the **Python modules** page (in the account
+menu in the Detailed view, and always for administrators) and then chooses the dataset. The form has one field for each of the module's parameters,
+named as in the sections below and in the API. It offers the dataset's columns where a parameter
+names columns, the project's datasets for a second dataset, and the trained models for a module
+that applies one. A list takes one value per line, and a field left empty takes the module's
+default. Running it starts a job; when the job is done, **See the result** opens the new dataset's
+rows. If the job fails, **Back to the module settings** shows the form as it was filled in, with
+the job's message.
+
+A module an administrator uploaded has the same form, built from its `params`. To have the form
+offer columns for a text or list parameter, give the parameter `"column_of": "dataset"`, or
+`"other_dataset"` for the columns of the dataset that `other_dataset_id` names.
+
 ## Joining datasets
 
 When a project holds two or more training datasets (upload another table as training data), the
@@ -399,6 +480,17 @@ columns (a column added with **Calc**, say) is joined in place of it, so what yo
 along, and the one it replaces does not count among the datasets the search reads; when the fuller
 dataset links to nothing a join can follow, the one it was made from is joined. Join only what is
 known when the model predicts.
+
+When the other table holds dated records (orders, visits, readings), a plain summary also counts
+what happened after the moment each row is predicted, which the model will not know. Give the
+module `time` (the column of the base dataset that says when each row is predicted) and
+`other_time` (the column of the other dataset that dates its records), with `summarize`: each row
+is then summarized from the records of its key that are **earlier** than its own `time` (one at
+the same time is left out), and with `span`, not more than that far back (days between dates,
+else the columns' own units). Both columns hold dates, or both numbers. A row with no earlier
+record gets empty values, and the job says how many; a row with no `time` gets them too. The
+records are summarized in the order of their time, so `last` is the latest one. The rows to
+predict need their own `time` column, joined the same way.
 
 The search reads the 8 oldest datasets of the project, whose columns the list offers (for the
 proposal, the training datasets with the column to predict first, the newest first, the test and
@@ -632,6 +724,26 @@ the BIC of the fit: lower is better between runs with another `n_components` on 
 but it does not choose the number of groups for you. A mixture is fitted on at most 200,000 rows
 (all are assigned), and one with full covariances over very many columns is refused (use `diag`).
 
+## Filling missing numbers
+
+Training reads missing values as they are, so a dataset needs no filling before it. To fill them
+for another use (an export, a clustering or projection that would otherwise take the column's
+mean, a calculated column), use **Fill missing numbers (train)** (`impute_train`). With the default
+`method`, `iterative`, each number column is learned from the other chosen columns (a penalised
+linear regression, repeated for up to `max_iterations` rounds), so a gap in a related column gets
+a value that fits the row; `mean` and `median` fill with the column's statistic. A filled value
+stays within the range seen in training, and the other columns and values are kept as they are.
+A filled column of whole numbers can hold fractions.
+**Fill missing numbers (apply)** fills other rows with the same rule, so the data a model will
+predict is filled as its training data was.
+
+`columns` names the number columns to fill and learn from; by default every number column but an
+id or one that holds one value. Name them when the dataset holds the value you want to predict:
+leave it out, or its value shapes the fills. `iterative` takes at most 200 columns and is fitted
+on at most 50,000 rows.
+
+To fill gaps from the rows next to them (a series), use **Fill missing values** (`fillna`).
+
 ## Finding unusual rows
 
 To rank rows by how unusual they are when no column says which ones are (frauds, faults, odd
@@ -654,6 +766,36 @@ other rows, with `error` too.
 `method` `nmf` (columns of 0 or more) learns parts that add up instead of directions; its error is
 read the same way. When some rows are labelled as unusual, a classification learned from them is
 usually far better.
+
+**Isolation forest (train)** (`isolation_train`) finds unusual rows without assuming that most rows
+follow a few directions: it splits the number columns (`columns`) at random and adds
+`anomaly_score`, from 0 to 1, higher for a row that fewer splits single out. Most ordinary rows are
+near 0.5 or below; what score is unusual enough is yours to choose. `n_estimators` is the number of
+random trees and `sample_size` the rows each is built on (at most all of them). **Isolation forest (score)**
+(`isolation_predict`) scores other rows with the same trees; a gap counts as the column's mean.
+
+## Mining a text column
+
+Four built-in modules read the words of a text column (`target_column`):
+
+- **Term frequency and TF-IDF** (`term_frequency`) makes a table of `term`, `count`, the number of
+  rows holding it (`documents`) and `tfidf` (the count times a weight that is larger for a word in
+  few rows), for the whole column or for each value of `group_column`.
+- **Word co-occurrence** (`cooccurrence`) pairs words found in the same rows, with the number of
+  rows and the Jaccard similarity.
+- **Topics (train)** (`topics_train`) finds `n_topics` groups of words that go together (NMF on
+  TF-IDF weights). It adds to every row its main `topic`, that topic's `topic_words` and a weight
+  per topic, and the job lists the top words of each topic. **Topics (assign)** (`topics_predict`)
+  applies the model to other rows.
+- **Tokenize text** (`tokenize`) makes one row per word, with an empty row after each text.
+
+The default `mode`, `auto`, reads a column as Japanese when at least one text in ten holds
+hiragana or katakana, and as `word` otherwise; set `mode` to choose yourself. In `japanese` mode
+the text is split into words with
+[SudachiPy](https://github.com/WorksApplications/SudachiPy), verbs and adjectives in their
+dictionary form, and `content_words` keeps only nouns, verbs, adjectives and adverbs. For
+languages written with spaces, use `word` or `whitespace`. `stop_words` lists words to leave out;
+`use_stop_words` also leaves out common English words.
 
 ## Learning a skewed target
 
@@ -826,8 +968,30 @@ mostly missed; a threshold picked on the rows you score makes their score look b
 
 To find whom an action changes most (the customers an e-mail makes buy, the patients a treatment
 helps), rather than who will respond anyway, you need rows from a test where the action was given
-to some and not to others (at random, ideally), with the outcome of each. Fione has no task of its
-own for this; one training and two predictions do it:
+to some and not to others (at random, ideally), with the outcome of each.
+
+With number and text columns, the built-in uplift modules do it in one job:
+
+- **Uplift (train)** (`uplift_train`) takes the outcome (`target`: 1 and 0, or a number) and the
+  column saying who got the action (`treatment`: 1 and 0). It learns one model from the rows with
+  the action and one from the others, and gives each row `uplift`, `outcome_if_treated` and
+  `outcome_if_not`. A training row is scored by models that did not learn from it. `columns` are
+  the inputs (when empty, all the others that can be read; the job names those left out): leave
+  out identifiers and every column recorded after the action. Inputs are numbers, or text with at
+  most 1,000 values. Each group needs 20 rows or
+  more. To measure the ranking afterwards, keep the
+  `treatment` and `target` columns in the result with `output_columns`.
+- **Uplift (predict)** (`uplift_predict`) scores other rows with those models.
+- **Uplift curve** (`uplift_curve`) measures a ranking on rows of the test: `score` is the column
+  to rank by (`uplift`, or one made another way), with `treatment` and `target`. For each 1 % of the rows ranked first it gives `uplift` (the mean outcome
+  with the action less the one without), `qini` (the outcomes gained over the untreated rate) and
+  `qini_random`. The job's notice gives the AUUC (the area under `uplift` times the share of rows)
+  and the Qini coefficient (the area between `qini` and `qini_random`, per treated row): 0 for
+  random order, higher for a better ranking. Both assume the action was given at random. Each
+  group needs 20 rows or more here too, and `uplift` and `qini` are 0 while the rows ranked first
+  hold none of one group.
+
+Without the modules, one training and two predictions do it, with any kind of input column:
 
 1. Mark who got the action with **Add a calculated column**: `treated` as
    `group == "email"` (1 for those rows, 0 for the others), or the column you already have.
@@ -850,6 +1014,29 @@ one model on the treated rows and another on the others (**Slice rows**), predic
 target with each and subtracting works as well. The validation scores of these models rank them by
 how well they predict the outcome, not the effect: check the effect itself on rows held out of the
 test, comparing the outcome of treated and untreated rows among those ranked first.
+
+## Comparing predictions between groups
+
+To see whether predictions differ between groups (by sex, age band or region, say), run the
+built-in module **Fairness by group** (`fairness`) on a file of predictions. A batch prediction
+keeps the input columns, so the column to compare by can be one the model was never given; keep
+the column of true answers in the rows you predict to compare errors too, and use rows the model
+did not learn from.
+
+`group` is the column to compare by, `prediction` the column of predictions (`predict`), `target`
+the true answers (optional) and `positive` the class to look at; without `positive` the columns
+are read as numbers. Each group gets one row, with its `rows` and their `share` of all rows, and:
+
+- For a class: `selection_rate` (the share predicted `positive`) and `ratio_to_highest` (that rate
+  divided by the highest group's). With `target`, also `actual_rate`, `true_positive_rate`,
+  `false_positive_rate` and `accuracy`.
+- For a number: `mean_prediction`, and with `target` `mean_actual`, `mean_error` (prediction less
+  truth) and `rmse`.
+
+Rows without a group form a group of their own, and a group of fewer than 30 rows is marked
+`few_rows`: its figures may well be chance. A column of more than 100 groups (an age, say) has to
+be put into fewer classes first. A difference between groups is a reason to look closer, not proof
+of unfair treatment, and similar figures do not prove fair treatment either.
 
 ## A time that may be cut short
 
@@ -1101,6 +1288,46 @@ to an event) does not tell its rows' labels; the model's own cross-validation sc
 counts of all the training rows, and a notice says so when such a group is kept.
 
 A group column and a time column can be used together (see "Data that follows time").
+
+## Choosing the algorithms, weighting rows, constraining the model
+
+The training form, `start_training` and the REST API take these settings.
+
+- **Algorithms to leave out** (`exclude_algorithms`), or only those to search (`algorithms`, not on
+  the form; one of the two at most): `Linear`, `LightGBM`, `XGBoost`, `CatBoost`, `RandomForest`,
+  `ExtraTrees`, `DeepLearning`, `TextEmbedding`.
+- **Row weight column** (`weight_column`): numbers of 0 or more that say how much each row counts
+  (2: as two rows; 0: not at all). It is not an input. Rows are weighted in training, and a
+  validation row counts in the scores about as often as its weight over the mean weight (a row
+  of far less than the mean may count in none, and then has no kept prediction). It cannot be
+  used with extra training data.
+- **Monotone constraints** (`monotone_constraints`, such as `{"price": -1, "quality": 1}`): with 1
+  the prediction never falls when the column rises, with -1 it never rises. For number columns, in
+  a regression or with two classes; with two classes it is the probability of the class that
+  comes second when the two names are sorted (of `stay` for `churn` and `stay`, of `yes` for
+  `no` and `yes`). Only the boosting models that hold to them are searched, and no derived
+  feature is added, so the score can be lower.
+- **Each input on its own** (`additive`): no two inputs meet in the model, so it is a sum of one
+  curve per input (in log-odds for classes, in log(1 + value) with a log target), and no input
+  changes how another acts on that sum. The **Explain** tab draws predictions, not the sum: for
+  classes, for a log target, or where a prediction is kept from going below 0 or rounded, the
+  curve of an input can still differ from row to row. Only LightGBM is searched, no derived
+  feature is added, and with classes the one best model is kept in place of an ensemble, so the
+  score can be lower.
+
+## Predicting several columns
+
+In the training form (**View: Detailed**), choose more columns under **Also predict** to train up
+to 10 columns at once. Each column gets its own training job and model with the same settings (the
+run time is per job), and the columns to predict are left out of one another's inputs. The
+prediction type and the score, when left automatic, are decided for each column. A time order,
+group column or row weight column applies to every job and cannot be a column to predict.
+**Learn the difference from**, the monotone constraints and the logarithm of the target are
+offered with one column to predict only. All jobs are checked first: if one column cannot be
+trained, no job is queued. The inputs the form leaves unchecked, and its notes and tips, are for
+the first column chosen: a checked input may give away another column to predict, and that
+column's training run warns of the inputs it finds doing so. With `start_training` or the REST API, queue one job per column and
+name the other columns to predict in `ignored_columns`.
 
 ## Extra training data
 
