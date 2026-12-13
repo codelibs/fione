@@ -8,12 +8,14 @@ import pandas as pd
 from fione.engine import explain
 from fione.engine.config import ConfigError
 from fione.engine.model import TrainedModel
+from fione.engine.prep import MIN_ROWS, OUTSIDE_SHARE
 from fione.projects.ingest import THOUSANDS_NUMBER, marked_numbers
 
 PREDICT = "predict"
 CHUNK_ROWS = 50_000
 MAX_CONTRIBUTION_ROWS = 100_000  # contributions cost 30-300x a prediction
 CONTRIBUTION_CHUNK_ROWS = 5_000
+REASONS = 3  # inputs named for each row, the largest contributions first
 _SHOWN_VALUES = 3
 _SHOWN_COLUMNS = 5
 
@@ -60,6 +62,13 @@ def contribution_columns(model: TrainedModel) -> list[str]:
     return [*names, bias]
 
 
+def reason_columns(model: TrainedModel) -> list[str]:
+    """``reason_<i>``, an input's name, and ``reason_<i>_effect``, its contribution, for the
+    ``REASONS`` inputs that moved a row's prediction most."""
+    found = range(1, min(REASONS, len(model.columns)) + 1)
+    return [name for i in found for name in (f"reason_{i}", f"reason_{i}_effect")]
+
+
 def check_contribution_rows(n_rows: int) -> None:
     if n_rows > MAX_CONTRIBUTION_ROWS:
         raise PredictInputError(f"contributions are limited to {MAX_CONTRIBUTION_ROWS:,} rows")
@@ -91,7 +100,7 @@ def included_columns(
     chosen = list(columns if include_columns is None else include_columns)
     reserved = set(prediction_columns(model))
     if contributions:
-        reserved |= set(contribution_columns(model))
+        reserved |= set(contribution_columns(model)) | set(reason_columns(model))
     taken = reserved | {c for c in chosen if c not in reserved}
     out: dict[str, str] = {}
     for column in chosen:
@@ -169,9 +178,8 @@ def check_inputs(model: TrainedModel, df: pd.DataFrame) -> None:
             and levels.str.fullmatch(THOUSANDS_NUMBER).all()
         ):
             raise PredictInputError(
-                f"column {column!r} was learned as text with thousands separators (such as "
-                f"{separated.iloc[0]!r}), but the file now reads it as numbers: train the model "
-                "again on the current upload"
+                f"column {column!r} was learned as text with thousands separators, but the file "
+                "now reads it as numbers: train the model again on the current upload"
             )
         if pd.api.types.is_numeric_dtype(df[column].dtype) and len(
             marked := marked_numbers(levels)
@@ -185,11 +193,7 @@ def check_inputs(model: TrainedModel, df: pd.DataFrame) -> None:
                 and not df[column].isna().any()
             ):
                 continue
-            how = (
-                "? among its numbers"
-                if first == "?"
-                else f"blanks around its numbers (such as {first!r})"
-            )
+            how = "? among its numbers" if first == "?" else "blanks around its numbers"
             raise PredictInputError(
                 f"column {column!r} was learned as text with {how}, but the file now reads it "
                 "as numbers: train the model again on the current upload"
@@ -252,6 +256,45 @@ def outside_notice(model: TrainedModel, df: pd.DataFrame) -> dict | None:
         {"column": c, "share": share, "low": low, "high": high} for c, share, low, high in found
     ]
     return {"message": message, "kind": "inputs_outside", "columns": columns}
+
+
+def unseen_notice(model: TrainedModel, df: pd.DataFrame) -> dict | None:
+    """The data of a notice for the text inputs whose values in the rows to predict are often
+    ones the training rows never held, or None. Predictions do not stop: the model cannot tell
+    such values apart, so it predicts those rows without what the column says."""
+    if len(df) < MIN_ROWS:
+        return None
+    found = [
+        (column, float(rows.mean()))
+        for column, problem, rows in model.prep.unfamiliar(df)
+        if problem == "unseen_value" and rows.mean() >= OUTSIDE_SHARE
+    ]
+    if not found:
+        return None
+    found.sort(key=lambda item: -item[1])
+    shown = ", ".join(
+        f"{column} ({share:.0%} of the rows)" for column, share in found[:_SHOWN_COLUMNS]
+    )
+    more = len(found) - _SHOWN_COLUMNS
+    if more > 0:
+        shown += f" and {more} more"
+    message = (
+        f"the rows to predict have values that the training rows never held in {shown}. The "
+        "model cannot tell them apart: check for another spelling of a known value, or train "
+        "again on rows that hold these values"
+    )
+    columns = [{"column": c, "share": share} for c, share in found]
+    return {"message": message, "kind": "categories_unseen", "columns": columns}
+
+
+def row_warnings(model: TrainedModel, df: pd.DataFrame) -> list[list[dict]]:
+    """Per row of ``df``, ``{"column", "problem"}`` for each input unlike the training rows (see
+    ``Prep.unfamiliar``). No value of the row or of the training rows is named."""
+    found: list[list[dict]] = [[] for _ in range(len(df))]
+    for column, problem, rows in model.prep.unfamiliar(df):
+        for at in np.flatnonzero(rows):
+            found[at].append({"column": column, "problem": problem})
+    return found
 
 
 def _number(value: float) -> str:
@@ -321,11 +364,19 @@ def _predict(
 
 
 def _contributions(model: TrainedModel, part: pd.DataFrame, slots: np.ndarray) -> pd.DataFrame:
-    """Each row's contributions to its explained output, then that output's bias."""
+    """Each row's contributions to its explained output, then that output's bias and reasons."""
     c = explain.contributions(model, part)
     rows = np.arange(len(part))
-    values = np.column_stack([c.values[rows, slots], c.bias[rows, slots]])
-    return pd.DataFrame(values, columns=contribution_columns(model))
+    effects = c.values[rows, slots]
+    values = np.column_stack([effects, c.bias[rows, slots]])
+    out = pd.DataFrame(values, columns=contribution_columns(model))
+    order = np.argsort(-np.abs(effects), axis=1, kind="stable")
+    inputs = np.asarray(model.columns, dtype=object)
+    names = reason_columns(model)
+    for i, (name, effect) in enumerate(zip(names[::2], names[1::2], strict=True)):
+        out[name] = inputs[order[:, i]]
+        out[effect] = effects[rows, order[:, i]]
+    return out
 
 
 def batch_predict(
@@ -342,10 +393,10 @@ def batch_predict(
     the ``contribution_columns`` (to ``p_<classes_[1]>`` for binary, to the predicted class's
     ``p_`` for multiclass, to ``predict`` for regression; they and the bias add up to it, before
     any rounding or floor of the prediction), then
-    the input columns chosen by ``include_columns`` (all of them by default; see
-    ``included_columns`` for renames). Raises ``PredictInputError`` for missing columns,
-    unknown ``include_columns`` or text in a column the model reads as numeric. Rows are
-    predicted ``chunk_rows`` at a time.
+    the ``reason_columns``, then the input columns chosen by ``include_columns`` (all of them
+    by default; see ``included_columns`` for renames). Raises ``PredictInputError`` for missing
+    columns, unknown ``include_columns`` or text in a column the model reads as numeric. Rows
+    are predicted ``chunk_rows`` at a time.
     """
     return pd.concat(
         predict_chunks(

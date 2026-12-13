@@ -90,6 +90,18 @@ This writes `iris.csv`: 150 rows, four measurements and the `species` column.
    **Prediction summary** opens: the best model, a rating from 1 to 5 stars, what the score
    means in plain words (and a short comment from the assistant when it is on).
 
+**Try other values.** **Change one row's values and see the prediction** on the summary opens a
+form that starts with a row of the training data (**Start from row** picks another). Change some
+values and press **Predict**: the page shows the prediction of the row as it is beside the one of
+your values, with the class probabilities. An empty field is a gap. It tells what the model does
+with those values, not what changing them in the world would cause.
+
+**See the model as rules.** **See roughly how the model decides** on the summary shows a small
+tree of at most three questions, fitted to what the model predicts for up to 2,000 rows of its
+training data. It says how often the tree agrees with the model (for a number, how much of the
+difference between predictions it explains), measured on rows the tree was not made from. Dates and
+columns of over 20 different values that are not numbers are left out and named.
+
 ## 6. Make predictions
 
 On the summary, press **Make predictions**, choose a CSV with the same input columns (the
@@ -97,11 +109,15 @@ column to predict is not needed; `iris.csv` works) and press **Upload**, or choo
 the project that has every input column (one a module made, say) and press **Use this dataset**. Then choose the
 columns to keep next to the prediction and press **Predict**. The result page shows the first rows and offers the file,
 `predict_<name>.csv`, with a `predict` column (the predicted class) and one `p_<class>`
-probability column per class. The result page warns when a number column of the rows to predict
+probability column per class. With **Explain each prediction** ticked, the file also has each
+input's contribution to every row (`contrib_<column>`) and names the three inputs that moved the
+row most (`reason_1` to `reason_3`, each with `reason_<i>_effect`). The result page warns when a number column of the rows to predict
 lies outside the range of the training rows (below their least or above their greatest value) on
 5% of the rows or more: there the model extrapolates, which its validation could not test. It
 names each such column, the share of rows and the training range; the time column of a time split,
-whose later rows lie beyond by design, is not checked.
+whose later rows lie beyond by design, is not checked. It also warns when a text column holds, on
+5% of the rows or more, values that the training rows never held (checked in columns whose values
+repeat, not in names or free text).
 
 ## 7. Serve the model
 
@@ -117,21 +133,22 @@ Then, in the directory where you downloaded the bundle:
 
 ```sh
 unzip fione-serving-*.zip
-docker run --rm -p 8081:8080 -v "$PWD/model:/model:ro" ghcr.io/codelibs/fione-serving:dev
+docker run --rm -p 8081:8080 -e FIONE_SERVING_API_KEY -v "$PWD/model:/model:ro" ghcr.io/codelibs/fione-serving:dev
 ```
 
 In another terminal:
 
 ```sh
-curl -s -X POST localhost:8081/invocations -H 'Content-Type: application/json' -d '{"instances":[{"sepal length (cm)":5.1,"sepal width (cm)":3.5,"petal length (cm)":1.4,"petal width (cm)":0.2}]}'
+curl -s -X POST localhost:8081/invocations -H "Authorization: Bearer $FIONE_SERVING_API_KEY" -H 'Content-Type: application/json' -d '{"instances":[{"sepal length (cm)":5.1,"sepal width (cm)":3.5,"petal length (cm)":1.4,"petal width (cm)":0.2}]}'
 ```
 
 ```json
 {"predictions":[{"label":"setosa","index":0,"class_probabilities":[0.9934803442259019,0.003455065889847104,0.0030645898842508773]}]}
 ```
 
-Press Ctrl+C to stop it. The prediction API has no authentication, and `-p 8081:8080` opens it on
-every network interface of this machine; to keep it on this machine only, use
+Press Ctrl+C to stop it. The prediction API asks for no key unless you `export FIONE_SERVING_API_KEY`
+before the `docker run` (see [API key](serving.md#api-key)), and `-p 8081:8080` opens it on every
+network interface of this machine; to keep it on this machine only, use
 `-p 127.0.0.1:8081:8080`. See [Fione Serving](serving.md) for the API.
 
 **Keep a report.** **Download a report** at the foot of the summary saves one HTML file about the
@@ -144,8 +161,9 @@ the training. It opens in a browser without the server.
 Choose **View: Detailed** in the account menu (your name, top right) for the AutoML screens: every
 column's statistics and charts, the full training settings (which start with the run time
 recommended for the size of the data and show the same warnings and tips as **Data analysis**),
-the job list, the models with their leaderboard, variable importance and score history, model
-export and import, and project sharing. Administrators also manage users, Python modules and the
+the job list, the models with their leaderboard, variable importance and score history, a
+side-by-side comparison of two models' scores, settings and input columns, model export and
+import, and project sharing. Administrators also manage users, Python modules and the
 system status from that menu.
 
 To drive Fione from Python, use `fione-sdk` (see [sdk/README.md](../sdk/README.md)). To use it
@@ -173,6 +191,11 @@ in the target's own units, so that the ensemble is never worse on it than its be
 ranking metric ranks the models and is reported; whether the search still improves is judged by
 the stopping metric. Every metric that fits the data is listed on the model's Metrics tab, in the
 target's own units.
+For two classes the tab also has **Decision threshold and profit**: enter what one row of each
+outcome is worth (a loss is negative) to see the most profitable threshold on `p_<class>`, or
+enter a threshold to see its correct, false, missed and rejected rows. The counts come from the
+cross-validation predictions at the points of the stored ROC curve. It does not change what the
+model predicts: to act at a threshold, compare `p_<class>` with it.
 A relative error (`mape`, `rmspe`) goes further: each row then counts by its share of
 that error (weight 1 / |y| or 1 / y², capped at the 99th percentile; with `target_transform`
 `log1p`, the weight allows for the log), in the training and in the blend, so the models fit the
@@ -344,6 +367,23 @@ Models read texts differently, and the ensemble gains from more than one. `embed
 
 Fione's core does not load a model. A *backend* turns texts into vectors, and every vector is kept in a cache keyed by the backend, the model, the layer, the length and the text, so a text is embedded once, however many trials and folds read it. Two environment variables say where things are: `FIONE_EMBEDDING_CACHE_DIR` is the cache (unset, the vectors stay in memory for the process), and `FIONE_EMBEDDING_MODEL_DIR` is the model's directory for the `torch_lm` backend (with several models, a directory that holds one subdirectory per model, named by the model's label), which reads a Hugging Face model (its weights in safetensors files) with torch and transformers (where there is a GPU, in a notebook or on a server). With several GPUs, a model that fits on each is copied to every one and they embed at once; a larger model is spread over them. `fione.engine.embedding.extract` fills the cache there; a fit elsewhere reads it. Texts the cache lacks are embedded by the backend, at the start of the fit and at prediction; where the backend cannot run (no torch, no model), training stops at the start and a prediction for texts that are not in the cache fails, saying so. A trained model holds the fingerprint of what it read and no path.
 
+## Running a module
+
+A module takes a dataset and makes a new one: preparing data (slicing, sorting, joining, adding
+columns) or grouping rows. A person who can edit the project presses **Run a module** on a
+dataset's page and chooses one, or presses **Run** on the **Python modules** page (in the account
+menu in the Detailed view, and always for administrators) and then chooses the dataset. The form has one field for each of the module's parameters,
+named as in the sections below and in the API. It offers the dataset's columns where a parameter
+names columns, the project's datasets for a second dataset, and the trained models for a module
+that applies one. A list takes one value per line, and a field left empty takes the module's
+default. Running it starts a job; when the job is done, **See the result** opens the new dataset's
+rows. If the job fails, **Back to the module settings** shows the form as it was filled in, with
+the job's message.
+
+A module an administrator uploaded has the same form, built from its `params`. To have the form
+offer columns for a text or list parameter, give the parameter `"column_of": "dataset"`, or
+`"other_dataset"` for the columns of the dataset that `other_dataset_id` names.
+
 ## Joining datasets
 
 When a project holds two or more training datasets (upload another table as training data), the
@@ -374,6 +414,17 @@ columns (a column added with **Calc**, say) is joined in place of it, so what yo
 along, and the one it replaces does not count among the datasets the search reads; when the fuller
 dataset links to nothing a join can follow, the one it was made from is joined. Join only what is
 known when the model predicts.
+
+When the other table holds dated records (orders, visits, readings), a plain summary also counts
+what happened after the moment each row is predicted, which the model will not know. Give the
+module `time` (the column of the base dataset that says when each row is predicted) and
+`other_time` (the column of the other dataset that dates its records), with `summarize`: each row
+is then summarized from the records of its key that are **earlier** than its own `time` (one at
+the same time is left out), and with `span`, not more than that far back (days between dates,
+else the columns' own units). Both columns hold dates, or both numbers. A row with no earlier
+record gets empty values, and the job says how many; a row with no `time` gets them too. The
+records are summarized in the order of their time, so `last` is the latest one. The rows to
+predict need their own `time` column, joined the same way.
 
 The search reads the 8 oldest datasets of the project, whose columns the list offers (for the
 proposal, the training datasets with the column to predict first, the newest first, the test and
@@ -629,6 +680,29 @@ other rows, with `error` too.
 `method` `nmf` (columns of 0 or more) learns parts that add up instead of directions; its error is
 read the same way. When some rows are labelled as unusual, a classification learned from them is
 usually far better.
+
+## Mining a text column
+
+Four built-in modules read the words of a text column (`target_column`):
+
+- **Term frequency and TF-IDF** (`term_frequency`) makes a table of `term`, `count`, the number of
+  rows holding it (`documents`) and `tfidf` (the count times a weight that is larger for a word in
+  few rows), for the whole column or for each value of `group_column`.
+- **Word co-occurrence** (`cooccurrence`) pairs words found in the same rows, with the number of
+  rows and the Jaccard similarity.
+- **Topics (train)** (`topics_train`) finds `n_topics` groups of words that go together (NMF on
+  TF-IDF weights). It adds to every row its main `topic`, that topic's `topic_words` and a weight
+  per topic, and the job lists the top words of each topic. **Topics (assign)** (`topics_predict`)
+  applies the model to other rows.
+- **Tokenize text** (`tokenize`) makes one row per word, with an empty row after each text.
+
+The default `mode`, `auto`, reads a column as Japanese when at least one text in ten holds
+hiragana or katakana, and as `word` otherwise; set `mode` to choose yourself. In `japanese` mode
+the text is split into words with
+[SudachiPy](https://github.com/WorksApplications/SudachiPy), verbs and adjectives in their
+dictionary form, and `content_words` keeps only nouns, verbs, adjectives and adverbs. For
+languages written with spaces, use `word` or `whitespace`. `stop_words` lists words to leave out;
+`use_stop_words` also leaves out common English words.
 
 ## Learning a skewed target
 

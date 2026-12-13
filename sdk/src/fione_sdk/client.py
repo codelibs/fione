@@ -3,6 +3,7 @@ import io
 import os
 import secrets
 from collections.abc import Iterator
+from datetime import datetime
 from typing import Any, Literal
 from urllib.parse import quote
 
@@ -100,6 +101,29 @@ class Client:
             return response.json()
         except ValueError:
             raise FioneError(response.status_code, "http", "response is not JSON") from None
+
+    def tokens(self) -> list[dict]:
+        """Your API tokens (never the token itself): ``scopes``, ``expires_at``,
+        ``last_used_at`` (UTC; None: not used, or no expiry), ``expired`` and ``revoked``."""
+        return self._json("GET", "/tokens")
+
+    def create_token(
+        self,
+        name: str,
+        *,
+        scopes: list[Literal["read", "write", "train"]] | None = None,
+        expires_at: datetime | None = None,
+    ) -> dict:
+        """Create an API token; ``token`` in the result is shown only here. It has ``read``
+        and ``scopes`` (``write``: change data, ``train``: start a training) and works until
+        ``expires_at``, a datetime with a time zone. A token made with a token gets at most its
+        scopes and expiry, which are the default."""
+        body: dict[str, Any] = {"name": name}
+        if scopes is not None:
+            body["scopes"] = list(scopes)
+        if expires_at is not None:
+            body["expires_at"] = expires_at.isoformat()
+        return self._json("POST", "/tokens", json=body)
 
     def projects(self) -> list[dict]:
         return self._json("GET", "/projects")
