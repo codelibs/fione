@@ -44,6 +44,7 @@ def database_import(ctx: JobContext) -> None:
                     f,
                     max_bytes=max_bytes,
                     tmp_dir=Path(work),
+                    source={"kind": "database", "connection": name},
                 )
         except (databases.ImportRefused, databases.QueryError) as e:
             raise JobUserError(str(e)) from None

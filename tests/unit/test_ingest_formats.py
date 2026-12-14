@@ -224,6 +224,12 @@ def test_workbook_over_the_limit(conn, storage, project):
         load(conn, storage, project, book, max_bytes=200_000)
 
 
+def test_the_workbook_limit_counts_bytes_not_characters():
+    # 1,000 characters are 3,000 bytes: the sheet stops before its CSV takes more than the limit
+    with pytest.raises(ingest._TooLarge):
+        list(ingest._filled_rows([("\u3042" * 1000,)], max_bytes=2_000))
+
+
 def test_other_binary_files_are_refused(conn, storage, project):
     with pytest.raises(IngestError, match="save it as .xlsx"):
         load(conn, storage, project, bytes.fromhex("d0cf11e0a1b11ae1") + b"\0" * 100)

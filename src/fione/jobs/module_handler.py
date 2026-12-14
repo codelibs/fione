@@ -225,9 +225,11 @@ def module(ctx: JobContext) -> None:
                 ctx.emit(Event("notice", data=note))
             name = payload.get("name") or f"{mod.id}_{dataset.name}"
             kind = DatasetType.PREDICT if mod.kind == "predict" else DatasetType.TRAIN
+            read_from = [dataset.id, *([other_id] if other_id else [])]
+            source = {"kind": "module", "module": mod.id, "dataset_ids": read_from}
             try:
                 created = ingest.ingest_batches(
-                    ctx.storage, ctx.conn, project_id, name, kind, [result]
+                    ctx.storage, ctx.conn, project_id, name, kind, [result], source=source
                 )
             except ingest.IngestError as e:
                 raise JobUserError(str(e)) from e

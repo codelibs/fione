@@ -9,11 +9,16 @@ find the one that fails.
 With ``FIONE_SERVING_API_KEY`` set, ``/invocations`` and ``/model`` answer only requests that
 send it as ``Authorization: Bearer <key>``; ``/ping`` stays open for health checks.
 
+``/invocations`` takes only so many requests at once, running or waiting for the model (503
+beyond it, before the body is read), which bounds the memory their bodies take. A body that has
+not arrived within ``BODY_SECS`` gets 408, so a slow sender cannot keep its place.
+
 With ``"contributions": true`` each predicted row also gets its contributions, computed in the
 same call as its prediction. Such requests have their own instance cap and a cap on how many
 run at once (503 beyond it); without the key, or with ``false``, nothing changes.
 """
 
+import asyncio
 import hmac
 import json
 import logging
@@ -37,6 +42,8 @@ log = logging.getLogger(__name__)
 
 DEFAULT_MAX_BODY = 10 << 20
 DEFAULT_MAX_INSTANCES = 10_000
+DEFAULT_MAX_REQUESTS = 16  # /invocations in flight, running or waiting for the model
+BODY_SECS = 30  # for a whole body to arrive: its request holds one of those places meanwhile
 DEFAULT_MAX_CONTRIBUTION_INSTANCES = 100  # as the Fione API; plain predictions wait on them
 DEFAULT_MAX_CONTRIBUTION_REQUESTS = 2  # contribution requests in flight; more get 503
 MAX_DOMAIN = 1000  # categories listed per feature by /model
@@ -332,13 +339,15 @@ def create_app(model_dir: Path | None = None, *, image_tag: str | None = None) -
     ``image_tag`` (default ``$FIONE_IMAGE_TAG``, else ``dev``) is the running image's tag.
     Raises ``ModelLoadError`` if the model cannot be served. Limits come from
     ``FIONE_SERVING_MAX_BODY`` (bytes), ``FIONE_SERVING_MAX_INSTANCES``,
-    ``FIONE_SERVING_MAX_CONTRIBUTION_INSTANCES`` and ``FIONE_SERVING_MAX_CONTRIBUTION_REQUESTS``
-    (in flight), read here, as is ``FIONE_SERVING_API_KEY``.
+    ``FIONE_SERVING_MAX_REQUESTS`` (in flight), ``FIONE_SERVING_MAX_CONTRIBUTION_INSTANCES`` and
+    ``FIONE_SERVING_MAX_CONTRIBUTION_REQUESTS`` (in flight), read here, as is
+    ``FIONE_SERVING_API_KEY``.
     """
     model_dir = Path(model_dir or os.environ.get("FIONE_MODEL_DIR") or "/model")
     image_tag = image_tag or os.environ.get("FIONE_IMAGE_TAG") or "dev"
     max_body = _env_int("FIONE_SERVING_MAX_BODY", DEFAULT_MAX_BODY)
     max_instances = _env_int("FIONE_SERVING_MAX_INSTANCES", DEFAULT_MAX_INSTANCES)
+    max_requests = _env_int("FIONE_SERVING_MAX_REQUESTS", DEFAULT_MAX_REQUESTS)
     max_contribution_instances = _env_int(
         "FIONE_SERVING_MAX_CONTRIBUTION_INSTANCES", DEFAULT_MAX_CONTRIBUTION_INSTANCES
     )
@@ -353,6 +362,7 @@ def create_app(model_dir: Path | None = None, *, image_tag: str | None = None) -
 
     app = FastAPI(title="Fione Serving", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.loaded = loaded
+    app.state.requests = threading.BoundedSemaphore(max_requests)
     app.state.contribution_requests = threading.BoundedSemaphore(max_contribution_requests)
 
     @app.exception_handler(Rejected)
@@ -372,7 +382,20 @@ def create_app(model_dir: Path | None = None, *, image_tag: str | None = None) -
     @app.post("/invocations")
     async def invocations(request: Request) -> JSONResponse:
         _check_api_key(request, api_key)  # before the body is read
-        body = await _read_body(request, max_body)
+        if not app.state.requests.acquire(blocking=False):
+            raise Rejected(503, "too many requests at once; retry shortly", {"Retry-After": "1"})
+        try:
+            return await _answer(request)
+        finally:
+            app.state.requests.release()
+
+    async def _answer(request: Request) -> JSONResponse:
+        try:
+            async with asyncio.timeout(BODY_SECS):
+                body = await _read_body(request, max_body)
+        except TimeoutError:
+            message = f"the request body did not arrive within {BODY_SECS} seconds"
+            raise Rejected(408, message) from None
         instances, contributions = _request(body, max_instances, max_contribution_instances)
         if not contributions:
             predictions = await run_in_threadpool(predictor.predict, instances)

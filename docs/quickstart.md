@@ -163,7 +163,8 @@ When the data to predict holds the column to predict too, the prediction is also
 result page shows each metric on these rows next to the one of the cross-validation (in the API,
 `scores` of the job's result: the rows compared, the rows left out for having no usable value, and
 the metrics). Use rows the model did not learn from; scores on training rows are far too good. No scores are
-given for a dataset the model was trained on.
+given for a dataset the model was trained on, extra training data included; the result page says
+so, and the job's result has `scores_withheld`.
 A model trained with a weight column weights the scores by that column when the data holds it
 with a number of 0 or more on every row.
 Where the cross-validation measured a metric in another way (weighted rows and data without the
@@ -487,7 +488,10 @@ shows the key,
 whether the rows are summarized, the columns added and what to check (a key that repeats, few
 matching keys, a result over the limit). Anyone who can read the project sees it; a person who
 can edit the project presses **Create the joined dataset**, which starts a Join job and opens
-it. Fione checks the proposal again before the job starts. The result is a new dataset, and the
+it. Where the rows are summarized and both datasets have a date or number column, the proposal
+also offers **Only records from before each row's time (optional)**: choose the time column of each dataset,
+and, if you want, how far back to look (see below). Fione does not choose these columns for you.
+Fione checks the proposal again before the job starts. The result is a new dataset, and the
 base dataset stays as it is. Press **Propose a join** again to join the next table: the proposal
 starts from the joined dataset and does not add a dataset joined into it again, and says when
 every link is joined. A table joined only into the test data is still offered for the training
@@ -498,8 +502,8 @@ dataset links to nothing a join can follow, the one it was made from is joined. 
 known when the model predicts.
 
 When the other table holds dated records (orders, visits, readings), a plain summary also counts
-what happened after the moment each row is predicted, which the model will not know. Give the
-module `time` (the column of the base dataset that says when each row is predicted) and
+what happened after the moment each row is predicted, which the model will not know. Choose the
+time columns on the proposal, or give the module `time` (the column of the base dataset that says when each row is predicted) and
 `other_time` (the column of the other dataset that dates its records), with `summarize`: each row
 is then summarized from the records of its key that are **earlier** than its own `time` (one at
 the same time is left out), and with `span`, not more than that far back (days between dates,
@@ -616,7 +620,11 @@ months, say), use the built-in **Rows to forecast several periods ahead** module
 (`forecast_rows`). It reads a table with one row per date of each series: name the column of
 dates (`time`, a date column or text such as `2015-07-01`), the number to forecast (`target`),
 the columns that identify a series (`by`, such as the shop; none for a single series) and the
-number of periods to forecast (`horizon`). Other columns are left out.
+number of periods to forecast (`horizon`). Name in `known` the columns whose value for a date is
+settled before that date, such as a price, a planned promotion or a holiday: each row then holds
+the value at the date forecast, not at the date it is forecast from. An attribute of a series that
+never changes (the region of a shop) can be named in `by` with the series columns, and is then on
+every row. Other columns are left out.
 
 1. Run it with `mode` `train`. Each row of the result is what was known of a series at one date,
    a number of periods ahead (`steps_ahead`), the date so reached (under the name of the date
@@ -633,6 +641,9 @@ number of periods to forecast (`horizon`). Other columns are left out.
    earlier values, and the screen leaves it checked.
 3. Run the module on the same history again, with `mode` `forecast` and every other setting as
    before. The result has one row for each period to forecast of each series, without the target.
+   With `known` columns, first add to the history one row for each period to forecast of each
+   series, with those values and an empty target; a period without such a row is forecast with the
+   values empty, and the job says how many.
 4. Press **Make predictions** on the model, choose that dataset (**Use this dataset**), keep the
    series and date columns, and press **Predict**.
 

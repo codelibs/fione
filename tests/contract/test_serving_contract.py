@@ -28,6 +28,7 @@ from fione.storage import LocalStorage
 from fione_serving.app import (
     DEFAULT_MAX_CONTRIBUTION_INSTANCES,
     DEFAULT_MAX_CONTRIBUTION_REQUESTS,
+    DEFAULT_MAX_REQUESTS,
     Predictor,
     create_app,
 )
@@ -462,13 +463,20 @@ def test_a_body_over_the_cap_without_a_length_is_413(small_body_app):
     assert r.status_code == 413
 
 
-def asgi_post(app, chunks: list[bytes], declared: int | str) -> tuple[int, bytes]:
-    """POST ``chunks`` with a Content-Length that says ``declared`` (no server to police it)."""
+def asgi_post(
+    app, chunks: list[bytes], declared: int | str, *, stall: float = 0
+) -> tuple[int, bytes]:
+    """POST ``chunks`` with a Content-Length that says ``declared`` (no server to police it).
+
+    With ``stall``, the sender pauses that long before it ends the body.
+    """
     sent: list[dict] = []
     pending = [{"type": "http.request", "body": c, "more_body": True} for c in chunks]
     pending.append({"type": "http.request", "body": b"", "more_body": False})
 
     async def receive():
+        if len(pending) == 1:
+            await asyncio.sleep(stall)
         return pending.pop(0) if pending else {"type": "http.disconnect"}
 
     async def send(message):
@@ -759,10 +767,84 @@ def test_rejected_and_failed_contribution_requests_free_their_slot(iris_model, s
     assert _hold_every_slot(app) == 1
 
 
+def _hold_every_request_slot(app) -> int:
+    held = 0
+    while app.state.requests.acquire(blocking=False):
+        held += 1
+    return held
+
+
+def _free_requests(app, held: int) -> None:
+    for _ in range(held):
+        app.state.requests.release()
+
+
+def test_requests_beyond_the_limit_get_503(iris):
+    held = _hold_every_request_slot(iris.app)
+    try:
+        assert held == DEFAULT_MAX_REQUESTS == 16
+        for r in (invoke(iris, [SETOSA]), invoke(iris, [SETOSA], contributions=True)):
+            assert r.status_code == 503 and r.headers["retry-after"] == "1"
+            assert list(r.json()) == ["error"]
+        assert iris.get("/ping").status_code == 200
+        assert iris.get("/model").status_code == 200
+    finally:
+        _free_requests(iris.app, held)
+    assert invoke(iris, [SETOSA]).status_code == 200
+
+
+def test_a_request_beyond_the_limit_is_refused_before_its_body_is_read(small_body_app):
+    held = _hold_every_request_slot(small_body_app)
+    try:
+        r = TestClient(small_body_app).post("/invocations", content=big_body())
+        assert r.status_code == 503
+    finally:
+        _free_requests(small_body_app, held)
+
+
+def test_every_request_frees_its_slot_however_it_ends(iris_model, stored, monkeypatch):
+    monkeypatch.setenv("FIONE_SERVING_MAX_REQUESTS", "1")
+    monkeypatch.setenv("FIONE_SERVING_MAX_BODY", "1000")
+    app = create_app(stored(iris_model)[1], image_tag=TAG)
+    client = TestClient(app, raise_server_exceptions=False)
+    assert invoke(client, [SETOSA]).status_code == 200
+    assert client.post("/invocations", content=b"{").status_code == 400
+    assert client.post("/invocations", content=big_body()).status_code == 413
+    with monkeypatch.context() as m:
+        m.setattr(Predictor, "predict", lambda *a, **k: 1 / 0)
+        assert invoke(client, [SETOSA]).status_code == 500
+        assert invoke(client, [SETOSA], contributions=True).status_code == 500
+    assert _hold_every_request_slot(app) == 1
+
+
+def test_a_body_that_does_not_arrive_in_time_is_408_and_frees_its_slot(
+    iris_model, stored, monkeypatch
+):
+    monkeypatch.setattr("fione_serving.app.BODY_SECS", 0.1)
+    app = create_app(stored(iris_model)[1], image_tag=TAG)
+    status, body = asgi_post(app, [b'{"instances": ['], 100, stall=2)
+    assert status == 408 and list(json.loads(body)) == ["error"]
+    assert _hold_every_request_slot(app) == DEFAULT_MAX_REQUESTS
+
+
+def test_a_request_without_the_key_is_401_even_when_the_server_is_full(
+    iris_model, stored, monkeypatch
+):
+    monkeypatch.setenv("FIONE_SERVING_API_KEY", "a-key")
+    app = create_app(stored(iris_model)[1], image_tag=TAG)
+    _hold_every_request_slot(app)
+    assert invoke(TestClient(app), [SETOSA]).status_code == 401
+
+
 @pytest.mark.parametrize(
-    "name", ["FIONE_SERVING_MAX_CONTRIBUTION_INSTANCES", "FIONE_SERVING_MAX_CONTRIBUTION_REQUESTS"]
+    "name",
+    [
+        "FIONE_SERVING_MAX_REQUESTS",
+        "FIONE_SERVING_MAX_CONTRIBUTION_INSTANCES",
+        "FIONE_SERVING_MAX_CONTRIBUTION_REQUESTS",
+    ],
 )
-def test_a_bad_contribution_limit_setting_is_refused(iris_model, stored, monkeypatch, name):
+def test_a_bad_limit_setting_is_refused(iris_model, stored, monkeypatch, name):
     _, model_dir = stored(iris_model)
     for raw in ("0", "lots"):
         monkeypatch.setenv(name, raw)

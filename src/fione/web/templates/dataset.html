@@ -50,6 +50,7 @@
       </ul>
       {% if sample_rows < dataset.n_rows %}<p class="text-muted text-sm">{{ t('analysis.sampled', n="{:,}".format(sample_rows)) }}</p>{% endif %}
       {% if target %}<p class="text-muted text-sm">{{ t('dataset.leak_target', target=target) }}</p>{% endif %}
+      {% include "_dataset_lineage.html" %}
     </div>
 
     <div class="tabs__panel stack-tight" role="tabpanel" id="panel-columns" aria-labelledby="tab-columns" tabindex="0"{% if tab != "columns" %} hidden{% endif %}>

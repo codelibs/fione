@@ -254,3 +254,93 @@ def test_a_stray_date_does_not_change_the_period_of_a_table():
     frame = dated([*dates, pd.Timestamp("2024-01-02")])
     with pytest.raises(ModuleError, match="stray"):
         run(frame)
+
+
+def planned(n=30, future=3) -> pd.DataFrame:
+    """A daily history with a price for each day, and for ``future`` days whose value is empty."""
+    price = [100 + d for d in range(n + future)]
+    return daily([float(v) for v in range(n)] + [np.nan] * future, price=price)
+
+
+def test_a_known_column_holds_its_value_at_the_date_forecast():
+    out, _ = run(planned(), known=["price"])
+    assert list(out.columns) == ["date", "steps_ahead", *FEATURES, "price", "y"]
+    assert len(out) and (out["price"] == 100 + out["y"]).all()
+
+
+def test_the_rows_to_forecast_take_known_values_from_the_periods_without_a_target():
+    frame = planned()
+    ahead, notes = run(frame, known=["price"], mode="forecast")
+    assert ahead["date"].tolist() == [day("2024-01-31"), day("2024-02-01"), day("2024-02-02")]
+    assert ahead["price"].tolist() == [130, 131, 132]
+    assert [n["kind"] for n in notes] == ["forecast_rows"]  # the planned periods are no gaps
+    train, _ = run(frame, known=["price"])
+    assert str(train["price"].dtype) == str(ahead["price"].dtype) == "Int64"
+
+
+def test_known_values_that_are_missing_stay_empty_and_are_told():
+    frame = planned(future=1).astype({"price": "Int64"})
+    ahead, notes = run(frame, known=["price"], mode="forecast")
+    assert ahead["price"].tolist() == [130, pd.NA, pd.NA]
+    told = [n for n in notes if n["kind"] == "forecast_unknown"]
+    assert told[0]["message"].startswith("2 rows")
+
+
+def test_known_columns_keep_text_and_true_or_false_per_series():
+    frames = []
+    for shop, offset in (("a", 0), ("b", 1)):
+        days = 12
+        frames.append(
+            daily(
+                [1.0] * 10 + [np.nan] * 2,
+                shop=[shop] * days,
+                promo=[(d + offset) % 2 == 0 for d in range(days)],
+                event=[f"{shop}{d}" for d in range(days)],
+            )
+        )
+    ahead, _ = run(
+        pd.concat(frames, ignore_index=True),
+        by=["shop"],
+        known=["promo", "event"],
+        horizon=2,
+        mode="forecast",
+    )
+    assert ahead["event"].tolist() == ["a10", "a11", "b10", "b11"]
+    assert ahead["promo"].tolist() == [True, False, False, True]
+
+
+def test_an_attribute_named_in_by_is_on_every_row():
+    frame = two_series(20)
+    frame["region"] = frame["shop"].map({"a": "north", "b": "south"})
+    ahead, _ = run(frame, by=["shop", "region"], mode="forecast")
+    pairs = ahead[["shop", "region"]].drop_duplicates().values.tolist()
+    assert pairs == [["a", "north"], ["b", "south"]]
+
+
+@pytest.mark.parametrize(
+    "params, message",
+    [
+        ({"known": ["y"]}, "different"),
+        ({"known": ["date"]}, "different"),
+        ({"known": ["price"], "by": ["price"]}, "different"),
+        ({"known": ["nothing"]}, "unknown column"),
+    ],
+)
+def test_known_columns_are_refused(params, message):
+    with pytest.raises(ModuleError, match=message):
+        run(planned(), **params)
+
+
+def test_an_empty_value_in_a_given_period_is_not_told_as_a_missing_row():
+    frame = planned()
+    frame["holiday"] = None
+    frame.loc[31, "holiday"] = "newyear"  # empty on ordinary days
+    ahead, notes = run(frame, known=["holiday"], mode="forecast")
+    assert ahead["holiday"].notna().tolist() == [False, True, False]
+    assert [n["kind"] for n in notes] == ["forecast_rows"]
+
+
+@pytest.mark.parametrize("name", ["steps_ahead", "y_last1", "y_season7"])
+def test_a_known_column_named_like_a_column_of_the_module_is_refused(name):
+    with pytest.raises(ModuleError, match="rename it"):
+        run(planned().rename(columns={"price": name}), known=[name])

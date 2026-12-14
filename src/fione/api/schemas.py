@@ -233,6 +233,8 @@ def dataset_out(dataset: Dataset, *, schema: bool = False) -> dict:
         "n_rows": dataset.n_rows,
         "n_cols": dataset.n_cols,
         "created_at": dataset.created_at,
+        "digest": dataset.digest,
+        "source": dataset.source,
     }
     if schema:
         out["schema"] = [{"name": name, "type": dtype} for name, dtype in dataset.schema]
@@ -297,6 +299,7 @@ def model_out(record: ModelRecord, *, detail: bool = False) -> dict:
         "description": record.description,
         "aliases": list(record.aliases),
         "parent_model_id": record.parent_model_id,
+        "dataset_digest": record.dataset_digest,
         "task": record.task,
         "target": record.target,
         "best_model": record.best_model,
