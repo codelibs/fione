@@ -31,14 +31,14 @@ from fione.jobs import store
 from fione.jobs.store import TERMINAL, Job, JobStatus
 from fione.models import service as models
 from fione.modules import service as modules
-from fione.modules.registry import redact
+from fione.modules.registry import DATE_TEXT, redact
 from fione.projects import databases
 from fione.projects import service as projects
 from fione.projects.ingest import read_dataset_rows, skipped_documents
 from fione.projects.service import Dataset, DatasetNotFound, DatasetType, ProjectNotFound
 from fione.tools import ToolContext, ToolError, call_tool
 from fione.tools.builtin import class_count
-from fione.tools.registry import NOT_ALLOWED
+from fione.tools.registry import NOT_ALLOWED, clean_text
 from fione.web.access import (
     Ctx,
     SmallForm,
@@ -308,6 +308,7 @@ JOIN_REFUSALS = {
     "joined": "join.error.joined",
 }
 JOIN_FIELDS = ("dataset_id", "other_dataset_id", "key", "other_key", "summarize", "columns")
+DATE_SAMPLE_ROWS = 200  # the first rows that say whether a text column holds dates
 
 
 def _tool_context(request: Request, conn, ctx: Ctx) -> ToolContext:
@@ -335,6 +336,55 @@ def _join_fields(base_id: int, config: dict) -> dict[str, str]:
     }
 
 
+def _order_columns(storage, dataset: Dataset, without: str = "") -> dict[str, str]:
+    """The columns of ``dataset`` that can say when a row is, but ``without``, dates first: its
+    dates, its text that the Join module reads as dates (judged on its first rows) and its
+    numbers, each with which of the two it holds (a cutoff compares like with like). A column
+    whose name cannot be proposed is left out."""
+    schema = {
+        name: kind
+        for name, kind in dataset.schema
+        if name.lower() != without.lower() and clean_text(name, len(name) + 1) == name
+    }
+    text = [name for name, kind in schema.items() if kind == "string"]
+    dated = set()
+    if text:
+        head = read_dataset_rows(storage, dataset, 0, DATE_SAMPLE_ROWS, text)
+        for name in text:
+            values = head[name].dropna().astype(str)
+            if len(values) and values.map(DATE_TEXT.fullmatch).notna().all():
+                dated.add(name)
+    found = {}
+    for name, kind in schema.items():
+        if name in dated or kind.startswith(("date", "timestamp")):
+            found[name] = "date"
+        elif kind.startswith(("int", "uint")) or kind in ("halffloat", "float", "double"):
+            found[name] = "number"
+    return dict(sorted(found.items(), key=lambda item: item[1] != "date"))
+
+
+def _cutoff(storage, conn, ctx: Ctx, form, base_id: int, other_id: int) -> dict:
+    """The tool arguments for the cutoff chosen on the proposal (``time``, ``other_time`` and
+    ``span``), empty when none was. One the Join job could not run is refused here."""
+    time, other_time = field(form, "time"), field(form, "other_time")
+    span = field(form, "span").strip()
+    if not (time or other_time or span):
+        return {}
+    by_id = {d.id: d for d in projects.list_datasets(conn, ctx.project.id)}
+    base, other = by_id.get(base_id), by_id.get(other_id)
+    if base is None or other is None:
+        raise UiError(409, "assistant.proposal.dataset_gone")
+    holds = _order_columns(storage, base).get(time)
+    try:
+        back = float(span or 0)
+    except ValueError:
+        back = -1
+    other_holds = _order_columns(storage, other).get(other_time)
+    if holds is None or other_holds != holds or not 0 <= back <= 1e12:
+        raise UiError(422, "join.error.cutoff")
+    return {"time": time, "other_time": other_time, "span": back}
+
+
 def _first_join(request: Request, conn, ctx: Ctx, target: str) -> dict:
     """The first join for the column ``target``, or the message that says why there is none.
     At most ``app.JOIN_MAX_CONCURRENT_SEARCHES`` searches run at once; another is told to wait."""
@@ -355,11 +405,19 @@ def _first_join(request: Request, conn, ctx: Ctx, target: str) -> dict:
     finally:
         slots.release()
     config, base_id = found["config"], found["dataset_id"]
-    names = {d.id: d.name for d in projects.list_datasets(conn, ctx.project.id)}
+    by_id = {d.id: d for d in projects.list_datasets(conn, ctx.project.id)}
+    base, other = by_id.get(base_id), by_id.get(config["other_dataset_id"])
+    times = other_times = []
+    if config["summarize"] and base and other:  # a cutoff picks the rows that are summarized
+        storage = request.app.state.storage
+        times = list(_order_columns(storage, base, without=target))
+        other_times = list(_order_columns(storage, other))
     return {
         "config": config,
-        "base_name": names.get(base_id),
-        "other_name": names.get(config["other_dataset_id"]),
+        "base_name": base and base.name,
+        "other_name": other and other.name,
+        "times": times,
+        "other_times": other_times,
         "warnings": warning_texts(found.get("warnings"), language(request)),
         "fields": _join_fields(base_id, config),
     }
@@ -406,6 +464,8 @@ def create_join(request: Request, conn: Conn, pid: str, form: SmallForm) -> Resp
         "summarize": posted["summarize"] == "true",
         "columns": posted["columns"],
     }
+    ids = args["dataset_id"], args["other_dataset_id"]
+    args |= _cutoff(request.app.state.storage, conn, ctx, form, *ids)
     try:
         checked = call_tool("propose_join", args, _tool_context(request, conn, ctx))
     except ToolError as e:
