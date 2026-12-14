@@ -1,10 +1,11 @@
 import html
 import re
+from contextlib import closing
 
 import numpy as np
 import pandas as pd
 import pytest
-from test_whatif import added, opened, t
+from test_whatif import added, connect, opened, t
 
 from fione import i18n
 
@@ -33,6 +34,7 @@ def test_the_form_has_the_columns_and_the_training_range(make_client):
     assert page.status_code == 200
     assert 'name="min.2" inputmode="decimal" value="1.0"' in page.text
     assert '<option value="setosa"' in page.text and 'id="results"' not in page.text
+    assert '<option value="versicolor" selected' not in page.text  # only two classes have a preset
     model = world.path("/projects/{p}/models/{model}")
     assert f'href="{model}/input-search"' in world.client.get(model).text
 
@@ -148,6 +150,12 @@ def test_whole_number_columns_and_the_positive_class_are_preset(make_client):
     assert page.status_code == 200, page.text
     assert '<option value="no" selected' in page.text  # the choice posted stays
     assert not re.search(r'name="int\.0" value="1" checked', page.text)  # so does the unticked box
+
+    with closing(connect(world.client)) as conn, conn:
+        conn.execute("UPDATE models SET dataset_id = NULL WHERE name = 'based'")
+    page = world.client.get(url)  # without the training data, no column is known to be whole
+    assert page.status_code == 200
+    assert 'name="max.0" inputmode="decimal" value="48.0"' in page.text
 
 
 def test_bad_numbers_and_rows_are_named(make_client):
