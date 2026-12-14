@@ -35,6 +35,7 @@ from fione.web import (
     automl,
     databases_ui,
     easyml,
+    input_search_ui,
     models_ui,
     module_run,
     modules_ui,
@@ -88,6 +89,8 @@ EASYML_ROUTES = {
     ("POST", P + "/models/{model}/predict/run"): (401, 303, 303, 403, 404),
     ("GET", P + "/models/{model}/what-if"): (303, 200, 200, 200, 404),
     ("POST", P + "/models/{model}/what-if"): (401, 200, 200, 200, 404),
+    ("GET", P + "/models/{model}/input-search"): (303, 200, 200, 200, 404),
+    ("POST", P + "/models/{model}/input-search"): (401, 200, 200, 200, 404),
     ("GET", P + "/models/{model}/rules"): (303, 422, 422, 422, 404),  # the test model has no data
 }
 PERSONAS = {"anonymous": None, "owner": "ed", "editor": "co", "viewer": "vi", "stranger": "st"}
@@ -105,6 +108,7 @@ ROUTE_PATHS = {  # the router's path -> the table's template
     "/projects/{pid}/models/{mid}/predict": P + "/models/{model}/predict",
     "/projects/{pid}/models/{mid}/predict/run": P + "/models/{model}/predict/run",
     "/projects/{pid}/models/{mid}/what-if": P + "/models/{model}/what-if",
+    "/projects/{pid}/models/{mid}/input-search": P + "/models/{model}/input-search",
     "/projects/{pid}/models/{mid}/rules": P + "/models/{model}/rules",
 }
 
@@ -128,6 +132,8 @@ def easyml_request(world, method, template, csrf, project=None, objects=None):
         | {"runtime": "1"},
         "/cancel": {},
         "/what-if": {"row": "1"},
+        "/input-search": {"goal": "maximize", "class_name": "setosa", "use.0": "range"}
+        | {"min.0": "5", "max.0": "6"},
     }
     form = next(f for suffix, f in forms.items() if path.endswith(suffix))
     return client.post(path, data=token | form, follow_redirects=False)
@@ -476,7 +482,12 @@ def test_table_covers_every_ui_route():
     assert routes == set(UI_ROUTES)
     routes = {
         (m, ROUTE_PATHS[r.path])
-        for r in (*easyml.router.routes, *whatif.router.routes, *surrogate_ui.router.routes)
+        for r in [
+            *easyml.router.routes,
+            *whatif.router.routes,
+            *surrogate_ui.router.routes,
+            *input_search_ui.router.routes,
+        ]
         for m in r.methods - {"HEAD"}
     }
     assert routes == set(EASYML_ROUTES)

@@ -132,6 +132,17 @@ values and press **Predict**: the page shows the prediction of the row as it is 
 your values, with the class probabilities. An empty field is a gap. It tells what the model does
 with those values, not what changing them in the world would cause.
 
+**Search inputs.** **Search inputs** on a model's page (**Open advanced details** on the summary
+leads there) looks for the inputs that make the prediction as high or as low as possible, or close to
+a value; for a classification, the probability of the class you pick. For each column choose **Keep**, **Vary in a range** (a number
+column, with **Whole numbers** for integers), **Vary among choices** (one per line) or **Fix to a
+value** (empty is a gap). At least one column is varied, at most 50, with at most 100 choices each.
+A kept column holds the value of the training row given in **Start from row (optional)**, else a
+typical value of the training rows (the most frequent category, else the median). The page tries up
+to 200 rows within 10 seconds and shows up to 5 distinct inputs, the best first, with warnings for
+values outside the training rows. One search runs at a time. It tells what the model predicts for
+those values, not what setting them would cause. The page takes models of up to 200 columns.
+
 **See the model as rules.** **See roughly how the model decides** on the summary shows a small
 tree of at most three questions, fitted to what the model predicts for up to 2,000 rows of its
 training data. It says how often the tree agrees with the model (for a number, how much of the

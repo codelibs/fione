@@ -33,8 +33,14 @@ def based(world, make_dataset=True):
     world's model; its path under ``/projects/{pid}/models/``."""
     x = np.random.default_rng(0).normal(size=120)
     frame = pd.DataFrame({"x": x, "base": 100.0, "y": 100 + 3 * x})
+    return added(world, frame, base_column="base")
+
+
+def added(world, frame, **config):
+    """A model of ``frame``'s ``y`` in the world's first project; its path under
+    ``/projects/{pid}/models/``."""
     model = AutoML(
-        TrainConfig(target="y", base_column="base", max_models=1, nfolds=2, max_runtime_secs=30)
+        TrainConfig(target="y", max_models=1, nfolds=2, max_runtime_secs=30, **config)
     ).fit(frame)
     state = world.client.app.state
     prefix = f"projects/{world.p}/models/based/"

@@ -487,6 +487,7 @@ def install(app: FastAPI) -> None:
         automl,
         databases_ui,
         easyml,
+        input_search_ui,
         models_ui,
         module_run,
         modules_ui,
@@ -502,6 +503,7 @@ def install(app: FastAPI) -> None:
     app.include_router(router)
     app.include_router(easyml.router)
     app.include_router(whatif.router)
+    app.include_router(input_search_ui.router)
     app.include_router(surrogate_ui.router)
     app.include_router(automl.router)
     app.include_router(models_ui.router)
