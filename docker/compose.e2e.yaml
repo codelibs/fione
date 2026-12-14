@@ -41,7 +41,7 @@ services:
   # A stand-in for Ollama (tests/fake_llm.py, stdlib only, read-only mount): starts without the
   # model, which Fione pulls. Not published. Raise --pull-delay to watch the progress by hand.
   fake-llm:
-    image: python:3.12.15-slim-trixie
+    image: python:3.12.16-slim-trixie
     command:
       - python
       - /fake/fake_llm.py

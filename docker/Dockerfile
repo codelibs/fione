@@ -7,9 +7,12 @@
 # FIONE_IMAGE_TAG is recorded in every trained model; the serving image
 # (docker/Dockerfile.serving) must be built with the same value to load those models.
 
-FROM python:3.12.15-slim-trixie AS build
+# A stage of its own, not COPY --from=<image>: Dependabot updates FROM lines only.
+FROM ghcr.io/astral-sh/uv:0.13.15 AS uv
 
-COPY --from=ghcr.io/astral-sh/uv:0.13.1 /uv /usr/local/bin/uv
+FROM python:3.12.16-slim-trixie AS build
+
+COPY --from=uv /uv /usr/local/bin/uv
 
 WORKDIR /app
 ENV UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1 UV_NO_CACHE=1
@@ -26,13 +29,15 @@ COPY src/ src/
 RUN chmod -R u=rwX,go=rX pyproject.toml uv.lock src && python -m compileall -q src
 
 
-FROM python:3.12.15-slim-trixie
+FROM python:3.12.16-slim-trixie
 
 ARG FIONE_IMAGE_TAG=dev
 
 # procps: `ps`, which the job runner uses to tell its own orphaned workers from other
-# processes. libgomp1: the OpenMP runtime LightGBM and XGBoost need.
+# processes. libgomp1: the OpenMP runtime LightGBM and XGBoost need. upgrade: the Debian
+# fixes released since the base image was built.
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends procps libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
