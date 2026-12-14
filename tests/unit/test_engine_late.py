@@ -853,6 +853,32 @@ def test_search_time_left_buys_more_passes_with_other_seeds(monkeypatch):
     assert len(seeds["LightGBM"]) == 3 and len(seeds["Linear"]) == 1
 
 
+def test_no_further_pass_when_the_folds_keep_groups_apart(monkeypatch):
+    class Stop(Exception):
+        pass
+
+    def search(self, *args, **kwargs):
+        seen.append(self.passes)
+        raise Stop
+
+    seen = []
+    monkeypatch.setattr(automl_module, "SEARCH_PASSES", 3)
+    monkeypatch.setattr(AutoML, "_search", search)
+    rng = np.random.default_rng(0)
+    frame = pd.DataFrame(
+        {
+            "x": rng.normal(size=120),
+            "person": np.repeat(np.arange(30), 4),
+            "y": rng.normal(size=120),
+        }
+    )
+    for group in (None, "person"):
+        config = TrainConfig(target="y", cv_group_column=group, ignored_columns=["person"])
+        with pytest.raises(Stop):
+            AutoML(config).fit(frame)
+    assert seen == [3, 0]
+
+
 def test_a_further_pass_adds_candidates_under_new_names_and_trial_numbers(monkeypatch):
     kept = {}
     _schedule(
