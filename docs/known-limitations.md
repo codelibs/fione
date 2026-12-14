@@ -104,6 +104,9 @@ What this release does not do, or does with a catch. Japanese summary at the end
   texts stored as `DELTA_BYTE_ARRAY` is refused unless it is small, as its size cannot be told
   before it is read. A file of many large `DELTA_BYTE_ARRAY` text columns is read a few rows at a
   time and can take about a minute for a million rows.
+- **The upload limit also bounds the table an upload becomes.** The empty cells that fill out a
+  short CSV or Excel row count toward it, so a very wide table with mostly short rows can be
+  refused although its file is far smaller than the limit.
 - **A ZIP of documents** gives the text of each document and nothing else. PDF: the text layer
   only (no OCR, so a scanned page gives nothing), in the order the file stores it, which in a layout
   of several columns or a table may not be the reading order. Word: the body of a `.docx` only (no
@@ -554,6 +557,7 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - 操作履歴に残るのは、サインインしたユーザーの変更操作と、MCP クライアントのツール呼び出しです。画面・REST API・一度だけの URL での閲覧とダウンロード、失敗したサインインなど認証のない要求、Fione Serving の予測、ジョブを積んだ後の処理は残りません。データベースのファイルを扱える人は書き換えられます。
 - Fione Serving は `FIONE_SERVING_API_KEY` を設定しない限りキーを求めません（キーは共有の 1 つだけで、呼び出し元ごとのキーや期限はありません）。予測のリクエストは同時に 16 件まで（それ以上は 503）ですが、1 秒あたりや呼び出し元ごとの制限はないので、必要ならリバースプロキシで設定してください。本文が 30 秒以内に届ききらないリクエストは 408 になります。寄与度を求めるリクエストだけは同時に 2 件まで（それ以上は 503）ですが、計算中はモデルを占有するので、通常の予測はその間待たされます。最大のリクエストでは約 100 MiB のメモリを使います。画面に出る `-p 8081:8080` はすべてのネットワークインターフェースで公開するので、このマシンだけで使うなら `-p 127.0.0.1:8081:8080` にしてください。サーバーは平文の HTTP なので、他のマシンに提供するときは TLS のリバースプロキシを前に置いてください。
 - Excel のアップロードは先頭のシートだけを読み、数式は保存されている値として読みます（値を保存しないプログラムが書いたブックでは空のセルになります）。ブックの読み込みは Web プロセスで行い、同じ表の CSV よりずっと時間がかかります。Parquet の文字列の列は、すべての値が数でも文字列のままです（ファイルがそう宣言しているためです）。`DELTA_BYTE_ARRAY` で保存した文字列のリストの列は、読むまで大きさが分からないため、小さいもの以外は受け付けません。大きな `DELTA_BYTE_ARRAY` の文字列の列が多いファイルは数行ずつ読むため、100 万行で 1 分ほどかかることがあります。
+- アップロードの上限は、アップロードから作られる表の大きさにも適用されます。短い CSV や Excel の行を埋める空のセルも数えるため、列がとても多く、ほとんどの行が短い表は、ファイルが上限よりずっと小さくても受け付けないことがあります。
 - 文書の ZIP から取り出すのは各文書のテキストだけです。PDF はテキスト層のみ（OCR はしないので、スキャンしたページからは何も取れません）で、順序はファイルに保存されたとおりです。Word は `.docx` の本文のみ（ヘッダー・フッター・脚注・コメントは読まず、`.doc` は読めません）。画像は読みません。読まなかったファイルは理由ごとの件数だけを示し、名前は示しません。OS やエディターが加えるファイル（`__MACOSX`、`.` で始まる名前、`~$` のロックファイル、`Thumbs.db`、`desktop.ini`）は数えずに除きます。上限は、1 万ファイル、PDF と Word は 1 ファイル 100 MiB（Word 本文の XML は 20 MiB）、1 文書のテキストは 10 MiB、PDF は 1 ファイル 2,000 ページ・60 秒、ZIP 全体で 4 分、展開した文書とそのテキストはそれぞれアップロードの上限までです。展開するのは無圧縮と Deflate の項目だけです。開くのにパスワードが必要な PDF は読みません（印刷やコピーだけを制限したものは読みます）。PDF の行は他の文書の行の後に並びます。読み取りの間はアップロードのリクエストが開いたままなので、リバースプロキシが先に打ち切ることがあります（読み取りのタイムアウトを延ばしてください）。
 - PDF は別のプロセスで解析し、1 ファイルごとの時間の上限と、Linux では 2 GiB のアドレス空間の上限を設けます（macOS は上限を適用しないため、細工した PDF がそれ以上のメモリを使うことがあります）。ZIP の展開、テキストと Word の読み取りは Web プロセスで行います。文書の ZIP は同時に 2 つまで読み込み、3 つ目はどれかが終わるまで受け付けません。
 - 画像の ZIP（`.jpg`・`.jpeg`・`.png`。文書が 1 つでもあれば文書の ZIP として読み、画像は除きます）は、1 枚を 1 行にし、学習済みのネットワーク（DINOv2 ViT-S/14）が読み取る 384 個の数値だけを列にします。画像は中央の正方形だけを見るため（短辺を 256 ピクセルにして中央の 224×224）、横長や縦長の画像の端は見ません。上限は 1 枚 30 MiB と 5,000 万画素、ZIP あたり 1 万ファイルです。読み込みは CPU の 2 スレッドで行うジョブです。一度きりのアップロード URL、実行用 URL（`train_and_predict`）、`upload_dataset` は画像を受け付けません。Fione Serving は画像を読まず、特徴量の列を受け取ります。Intel Mac では ONNX Runtime がないため画像を読めません。

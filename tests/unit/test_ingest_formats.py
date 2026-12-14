@@ -2,6 +2,7 @@ import datetime
 import decimal
 import gzip
 import io
+import time
 import uuid
 import zipfile
 
@@ -14,7 +15,7 @@ import pytest
 from fione import db
 from fione.auth import service as auth
 from fione.auth.roles import Role
-from fione.projects import ingest, service
+from fione.projects import ingest, service, workbook
 from fione.projects.ingest import IngestError
 from fione.projects.service import DatasetType
 from fione.storage import LocalStorage
@@ -556,3 +557,144 @@ def test_parquet_rows_read_a_few_at_a_time_are_joined(conn, storage, project, mo
     assert df["word"].tolist() == [f"w{i // 700}" for i in range(n)] and df["n"].sum() == sum(
         range(n)
     )
+
+
+# What a small upload may make the reader hold
+
+
+def with_parts(data: bytes, parts: dict[str, bytes]) -> bytes:
+    """``data`` with the ``parts`` written over its own, or added."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as source, zipfile.ZipFile(out, "w") as target:
+        for info in source.infolist():
+            if info.filename not in parts:
+                target.writestr(info.filename, source.read(info))
+        for name, content in parts.items():
+            target.writestr(name, content)
+    return out.getvalue()
+
+
+_MAIN = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+_HEADER_ROW = '<row r="1"><c t="inlineStr"><is><t>a</t></is></c></row>'
+
+
+def sheet_xml(rows: str, before: str = "") -> bytes:
+    return f"<worksheet {_MAIN}>{before}<sheetData>{rows}</sheetData></worksheet>".encode()
+
+
+def book_with_sheet(xml: bytes, **kw) -> bytes:
+    return with_parts(xlsx_bytes(["a"], [1], **kw), {"xl/worksheets/sheet1.xml": xml})
+
+
+@pytest.mark.parametrize("part", ["xl/worksheets/sheet1.xml", "xl/styles.xml", "xl/workbook.xml"])
+def test_workbook_part_with_a_dtd_is_refused(conn, storage, project, part):
+    book = xlsx_bytes(["a"], [1])
+    with zipfile.ZipFile(io.BytesIO(book)) as archive:
+        xml = archive.read(part)
+    body = xml.split(b"?>", 1)[-1] if xml.startswith(b"<?xml") else xml
+    book = with_parts(book, {part: b'<!DOCTYPE x [<!ENTITY e "v">]>' + body})
+    with pytest.raises(IngestError, match="declares a DTD"):
+        load(conn, storage, project, book)
+
+
+def test_workbook_row_wider_than_a_sheet_is_refused(conn, storage, project):
+    book = book_with_sheet(sheet_xml(_HEADER_ROW + "<row>" + "<c/>" * 16_385 + "</row>"))
+    with pytest.raises(IngestError, match="more cells than a sheet"):
+        load(conn, storage, project, book)
+
+
+def test_workbook_row_as_wide_as_a_sheet_is_read(conn, storage, project):
+    cells = "".join(f"<c><v>{i}</v></c>" for i in range(16_384))
+    book = book_with_sheet(sheet_xml(f"<row>{cells}</row><row>{cells}</row>"))
+    ds, _ = load(conn, storage, project, book)
+    assert (ds.n_rows, ds.n_cols) == (1, 16_384)
+
+
+@pytest.mark.parametrize(
+    "xml",
+    [
+        sheet_xml(_HEADER_ROW, before="<x/>" * 60),
+        sheet_xml(_HEADER_ROW + "<x/>" * 60),
+        sheet_xml(_HEADER_ROW, before="<x>" + "<y/>" * 60 + "</x>"),
+    ],
+    ids=["before-the-rows", "among-the-rows", "nested"],
+)
+def test_workbook_sheet_with_too_much_besides_its_rows_is_refused(
+    conn, storage, project, monkeypatch, xml
+):
+    monkeypatch.setattr(workbook, "OTHER_ELEMENTS", 50)
+    with pytest.raises(IngestError, match="too much besides its rows"):
+        load(conn, storage, project, book_with_sheet(xml))
+
+
+def test_workbook_row_holding_too_much_is_refused(conn, storage, project, monkeypatch):
+    monkeypatch.setattr(workbook, "ROW_ELEMENTS", 20)
+    cell = '<c t="inlineStr"><is>' + "<r><t>x</t></r>" * 30 + "</is></c>"
+    book = book_with_sheet(sheet_xml(_HEADER_ROW + f"<row>{cell}</row>"))
+    with pytest.raises(IngestError, match="a row holds too much"):
+        load(conn, storage, project, book)
+
+
+def test_workbook_row_with_too_much_text_is_refused(conn, storage, project, monkeypatch):
+    monkeypatch.setattr(workbook, "ROW_TEXT", 100)
+    book = xlsx_bytes(["a"], ["x" * 101])
+    cell = '<c t="inlineStr"><is><t>' + "x" * 101 + "</t></is></c>"
+    book = book_with_sheet(sheet_xml(_HEADER_ROW + f"<row>{cell}</row>"))
+    with pytest.raises(IngestError, match="a row holds too much"):
+        load(conn, storage, project, book)
+
+
+def test_workbook_parts_are_bounded_whatever_their_name(conn, storage, project, monkeypatch):
+    # The reader takes the shared texts from the part the content types name.
+    monkeypatch.setattr(workbook, "TEXTS_PART_BYTES", 1000)
+    strings = f"<sst {_MAIN}>" + "<si><t>x</t></si>" * 100 + "</sst>"
+    override = (
+        b'<Override PartName="/xl/strings.bin" ContentType="application/'
+        b'vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/></Types>'
+    )
+    book = xlsx_bytes(["a"], [1])
+    with zipfile.ZipFile(io.BytesIO(book)) as archive:
+        types = archive.read("[Content_Types].xml")
+    assert b"sharedStrings" not in types
+    book = with_parts(
+        book,
+        {
+            "[Content_Types].xml": types.replace(b"</Types>", override),
+            "xl/strings.bin": strings.encode(),
+        },
+    )
+    with pytest.raises(IngestError, match="styles or other parts are too large"):
+        load(conn, storage, project, book)
+
+
+def test_workbook_rows_padded_to_the_header_count_toward_the_limit(conn, storage, project):
+    book = xlsx_bytes([f"c{i}" for i in range(1000)], *[[1]] * 1000)
+    with pytest.raises(ValueError, match="too large once unpacked"):
+        load(conn, storage, project, book, max_bytes=500_000)
+
+
+def test_csv_rows_padded_to_the_header_count_toward_the_limit(conn, storage, project):
+    data = (",".join(f"c{i}" for i in range(1000)) + "\n" + "1\n" * 1000).encode()
+    with pytest.raises(ValueError, match="too large once unpacked"):
+        load(conn, storage, project, data, max_bytes=500_000)
+    assert storage.list("projects/") == []
+
+
+def test_unique_names_keeps_its_suffixes():
+    names = ["a", "a_2", "a", "a", "", "column_5", "a_2"]
+    assert ingest.unique_names(names) == [
+        "a",
+        "a_2",
+        "a_3",
+        "a_4",
+        "column_5",
+        "column_5_2",
+        "a_2_2",
+    ]
+
+
+def test_unique_names_stays_quick_for_one_name_repeated():
+    started = time.perf_counter()
+    names = ingest.unique_names(["a"] * 40_000)
+    assert time.perf_counter() - started < 5
+    assert len(set(names)) == 40_000 and names[-1] == "a_40000"
