@@ -1410,8 +1410,8 @@ def new_values_column(
     are about new values of it (job titles no training row has, say; patients that are not in
     the training rows), which shuffled validation never shows it, so its score looks better than
     the predictions. A column named like an id whose values are on two rows or more is
-    ``repeated_id_choice``'s. Of the candidates, the ones with the most values first, at most
-    ``REPEATED_ID_CANDIDATES`` are compared; else None."""
+    ``repeated_id_choice``'s. Of the categories and texts, then of the numbers, the ones with the
+    most values first, at most ``REPEATED_ID_CANDIDATES`` of each are compared; else None."""
     candidates = sorted(
         (
             col
@@ -1427,11 +1427,19 @@ def new_values_column(
             and col.n_unique >= REPEATED_ID_GROUPS
             and col.n_unique <= 0.9 * profile.n_rows  # (a fifth of the rows share a value)
         ),
-        # the categories and texts first, as they were the only candidates: the numbers of a
-        # table (amounts, counts) have more values and must not push them out of the few compared
-        key=lambda col: (col.kind == "numeric", -col.n_unique),
+        key=lambda col: -col.n_unique,
     )
-    for col in candidates[:REPEATED_ID_CANDIDATES]:
+    # A few of each kind are compared, the categories and texts first: the numbers of a table
+    # (amounts, counts) and its categories each have many values, and neither must push the
+    # other out of the columns compared.
+    compared = [
+        col
+        for numeric in (False, True)
+        for col in [c for c in candidates if (c.kind == "numeric") is numeric][
+            :REPEATED_ID_CANDIDATES
+        ]
+    ]
+    for col in compared:
         if not other_values_in_test(storage, conn, dataset, col.name, sample_rows):
             continue
         values = ingest.read_dataset(storage, dataset, [col.name])[col.name]
