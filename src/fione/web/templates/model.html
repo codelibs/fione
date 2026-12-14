@@ -23,6 +23,7 @@
   <div class="cluster">
     {% if ctx.can_write %}<a class="btn btn-primary" href="{{ base }}/predict">{{ icon("play") }}{{ t('summary.predict') }}</a>{% endif %}
     <a class="btn btn-secondary" href="{{ base }}/summary">{{ t('summary.title') }}</a>
+    <a class="btn btn-ghost" href="{{ base }}/input-search">{{ t('input_search.title') }}</a>
     <a class="btn btn-ghost" href="{{ base }}/export">{{ icon("download") }}{{ t('model.export') }}</a>
     {% if not record.config.get('embedding_backend') %}<a class="btn btn-ghost" href="{{ base }}/export/mlflow">{{ icon("download") }}{{ t('model.export_mlflow') }}</a>{% endif %}
     {% if assistant_on %}<a class="btn btn-ghost" href="/projects/{{ pid }}/assistant?ask=model:{{ record.id }}">{{ t('assistant.ask_link') }}</a>{% endif %}

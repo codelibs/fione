@@ -8,6 +8,7 @@
   </header>
   {% if can_create %}
   {% include "_project_form.html" %}
+  {% include "_sample_data.html" %}
   {% else %}
   <div class="alert alert-info" role="note">{{ t('home.viewer_note') }}</div>
   {% endif %}

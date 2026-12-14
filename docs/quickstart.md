@@ -105,6 +105,13 @@ docker compose -f docker/compose.yaml --env-file docker/.env exec -T fione pytho
 
 This writes `iris.csv`: 150 rows, four measurements and the `species` column.
 
+No file at hand? Under **Try with sample data** on **Projects**, two buttons each create a project
+with made-up data: one predicts yes or no (will a member leave?), one a number (the drinks a
+shop sells in a day). Each project holds 400 rows of training data and 20 rows to predict, with
+column names in the language of the screen. In the project press **Continue to data analysis**
+and go on from item 3 of *Train a model* below; in *Make predictions*, choose the dataset of rows
+to predict and press **Use this dataset**.
+
 ## 5. Train a model (EasyML)
 
 1. On **Projects**, type a name under **New project** (for example `Iris`) and press
@@ -127,6 +134,17 @@ form that starts with a row of the training data (**Start from row** picks anoth
 values and press **Predict**: the page shows the prediction of the row as it is beside the one of
 your values, with the class probabilities. An empty field is a gap. It tells what the model does
 with those values, not what changing them in the world would cause.
+
+**Search inputs.** **Search inputs** on a model's page (**Open advanced details** on the summary
+leads there) looks for the inputs that make the prediction as high or as low as possible, or close to
+a value; for a classification, the probability of the class you pick. For each column choose **Keep**, **Vary in a range** (a number
+column, with **Whole numbers** for integers), **Vary among choices** (one per line) or **Fix to a
+value** (empty is a gap). At least one column is varied, at most 50, with at most 100 choices each.
+A kept column holds the value of the training row given in **Start from row (optional)**, else a
+typical value of the training rows (the most frequent category, else the median). The page tries up
+to 200 rows within 10 seconds and shows up to 5 distinct inputs, the best first, with warnings for
+values outside the training rows. One search runs at a time. It tells what the model predicts for
+those values, not what setting them would cause. The page takes models of up to 200 columns.
 
 **See the model as rules.** **See roughly how the model decides** on the summary shows a small
 tree of at most three questions, fitted to what the model predicts for up to 2,000 rows of its

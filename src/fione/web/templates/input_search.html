@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, breadcrumb, guide with context %}
+{% block title %}{{ t('input_search.title') }} · {{ record.name }}{% endblock %}
+{% block content %}
+{% set pid = ctx.project.id %}
+{% set base = "/projects/" ~ pid ~ "/models/" ~ record.id %}
+<div class="container page">
+  {{ breadcrumb(t, ctx.project, t('input_search.title')) }}
+  <header class="page-header">
+    <h1 class="page-header__title">{{ t('input_search.title') }}</h1>
+    <p class="page-header__lead text-muted">{{ t('input_search.lead', name=record.name, target=record.target) }}</p>
+  </header>
+  {{ guide(t, t('input_search.guide')) }}
+  {% if error %}
+  <div class="alert alert-danger" role="alert">{{ icon("alert") }}<span>{{ t(error[0]) }}{% if error[1] %} {{ error[1] }}{% endif %}</span></div>
+  {% endif %}
+  {% if found %}
+  <section class="card card-padded stack-tight" id="results" aria-labelledby="results-title">
+    <h2 class="section-header__title" id="results-title">{{ t('input_search.results') }}</h2>
+    <p class="text-muted text-sm">{{ t('input_search.tried', n=found.trials) }}{% if found.stopped == "time" %} {{ t('input_search.stopped_time') }}{% endif %}</p>
+    {% for warning in found.warnings %}
+    <div class="alert alert-warning" role="note">{{ icon("alert") }}<span>{{ t('input_search.warning.' ~ warning.kind, column=warning.column) }}</span></div>
+    {% endfor %}
+    {% if found.candidates %}
+    <div class="table-wrap" tabindex="0" role="region" aria-labelledby="results-title">
+      <table class="table table-compact">
+        <thead><tr>
+          <th scope="col" class="num">{{ t('input_search.col.rank') }}</th>
+          <th scope="col" class="num">{% if classes %}{{ t('input_search.col.probability', name=class_name) }}{% else %}{{ t('input_search.col.prediction') }}{% endif %}</th>
+          {% for name in found.candidates[0].inputs %}<th scope="col" class="cell-name">{{ name }}</th>{% endfor %}
+        </tr></thead>
+        <tbody>
+          {% for candidate in found.candidates %}
+          <tr>
+            <th scope="row" class="num">{{ loop.index }}</th>
+            <td class="num"><strong>{{ "{:.1%}".format(candidate.prediction) if classes else candidate.prediction|cellnum }}</strong></td>
+            {% for name, x in candidate.inputs.items() %}<td class="cell-value">{{ x|cellnum }}</td>{% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="empty-line text-muted">{{ t('input_search.none') }}</p>
+    {% endif %}
+    {% if found.held %}
+    <details class="details">
+      <summary>{{ t('input_search.held') }}</summary>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="{{ t('input_search.held') }}">
+        <table class="table table-compact">
+          <thead><tr><th scope="col">{{ t('input_search.col.column') }}</th><th scope="col">{{ t('input_search.col.value') }}</th></tr></thead>
+          <tbody>
+            {% for name, x in found.held.items() %}
+            <tr>
+              <th scope="row" class="cell-name">{{ name }}</th>
+              <td class="cell-value">{{ t('input_search.empty') if x is none else x|cellnum }}{% if name in found.typical_columns %} <span class="text-muted text-sm">{{ t('input_search.typical') }}</span>{% endif %}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </details>
+    {% endif %}
+  </section>
+  {% endif %}
+  {% if fields %}
+  <form class="card card-padded stack" method="post" action="{{ base }}/input-search" data-busy-form>
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <div class="filters">
+      <div class="field">
+        <label class="field__label" for="f-goal">{{ t('input_search.goal') }}</label>
+        <select class="input input-md" id="f-goal" name="goal">
+          {% for key in goals %}<option value="{{ key }}"{% if key == goal %} selected{% endif %}>{{ t('input_search.goal.' ~ key) }}</option>{% endfor %}
+        </select>
+      </div>
+      {% if classes %}
+      <div class="field">
+        <label class="field__label" for="f-class">{{ t('input_search.class') }}</label>
+        <select class="input input-md input-limited" id="f-class" name="class_name">
+          {% for name in classes %}<option value="{{ name }}"{% if name == class_name %} selected{% endif %}>{{ name|truncate(80) }}</option>{% endfor %}
+        </select>
+      </div>
+      {% endif %}
+      <div class="field">
+        <label class="field__label" for="f-value">{{ t('input_search.probability_value' if classes else 'input_search.value') }}</label>
+        <input class="input input-md" id="f-value" name="value" inputmode="decimal" value="{{ value }}">
+      </div>
+      {% if rows %}
+      <div class="field">
+        <label class="field__label" for="f-row">{{ t('input_search.row') }}</label>
+        <input class="input input-md" id="f-row" name="row" type="number" min="1" max="{{ rows }}" value="{{ row }}">
+      </div>
+      {% endif %}
+    </div>
+    <p class="text-muted text-sm" id="columns-hint">{{ t('input_search.columns_hint') }}</p>
+    <div class="table-wrap" tabindex="0" role="region" aria-describedby="columns-hint" aria-label="{{ t('input_search.columns') }}">
+      <table class="table table-compact">
+        <thead><tr>
+          {% for key in ("column", "use", "min", "max", "integer", "choices", "fixed") %}<th scope="col">{{ t('input_search.col.' ~ key) }}</th>{% endfor %}
+        </tr></thead>
+        <tbody>
+          {% for f in fields %}
+          <tr>
+            <th scope="row" class="cell-name">{{ f.name }}</th>
+            <td>
+              <select class="input input-md" name="use.{{ f.index }}" aria-label="{{ t('input_search.col.use') }}: {{ f.name }}">
+                {% for key in ("hold", "range", "choices", "fixed") if key != "range" or f.numeric %}<option value="{{ key }}"{% if key == f.use %} selected{% endif %}>{{ t('input_search.use.' ~ key) }}</option>{% endfor %}
+              </select>
+            </td>
+            {% for key in ("min", "max") %}
+            <td>{% if f.numeric %}<input class="input input-md" name="{{ key }}.{{ f.index }}" inputmode="decimal" value="{{ f[key] }}" aria-label="{{ t('input_search.col.' ~ key) }}: {{ f.name }}">{% endif %}</td>
+            {% endfor %}
+            <td>{% if f.numeric %}<input type="checkbox" name="int.{{ f.index }}" value="1"{% if f.int %} checked{% endif %} aria-label="{{ t('input_search.col.integer') }}: {{ f.name }}">{% endif %}</td>
+            <td><textarea class="input input-md" name="choices.{{ f.index }}" rows="2" aria-label="{{ t('input_search.col.choices') }}: {{ f.name }}">
+{{ f.choices }}</textarea></td>
+            <td><input class="input input-md" name="fixed.{{ f.index }}" value="{{ f.fixed }}" aria-label="{{ t('input_search.col.fixed') }}: {{ f.name }}"></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p><button class="btn btn-primary btn-lg" type="submit"><span class="spinner" aria-hidden="true"></span>{{ t('input_search.run') }}</button></p>
+  </form>
+  {% endif %}
+  <p><a class="btn btn-ghost" href="{{ base }}">{{ t('job.back.explain') }}</a></p>
+</div>
+{% endblock %}
