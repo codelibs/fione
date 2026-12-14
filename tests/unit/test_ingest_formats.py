@@ -1,6 +1,8 @@
 import datetime
 import decimal
 import gzip
+import importlib
+import inspect
 import io
 import re
 import time
@@ -978,3 +980,16 @@ def test_workbook_row_within_a_row_is_refused(conn, storage, project):
     book = book_with_sheet(sheet_xml(_HEADER_ROW + "<row><row><c/></row></row>"))
     with pytest.raises(IngestError, match="a row holds what only a sheet may"):
         load(conn, storage, project, book)
+
+
+@pytest.mark.parametrize(
+    ("module", "method"),
+    [
+        ("openpyxl.worksheet._read_only", "_get_size"),
+        ("openpyxl.reader.excel", "read_chartsheet"),
+    ],
+)
+def test_openpyxl_still_has_what_the_workbook_check_switches_off(module, method):
+    # a rename would leave the replacement unused without any error
+    source = inspect.getsource(importlib.import_module(module))
+    assert f"def {method}(self" in source and f"self.{method}(" in source
