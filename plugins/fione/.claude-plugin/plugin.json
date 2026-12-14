@@ -1,0 +1,29 @@
+{
+  "name": "fione",
+  "description": "Predict from tables with your own Fione server",
+  "author": {"name": "CodeLibs"},
+  "repository": "https://github.com/codelibs/fione",
+  "license": "Apache-2.0",
+  "userConfig": {
+    "url": {
+      "type": "string",
+      "title": "Fione MCP URL",
+      "description": "The address of your Fione server, ending in /mcp",
+      "default": "http://127.0.0.1:8080/mcp"
+    },
+    "api_token": {
+      "type": "string",
+      "title": "Fione API token",
+      "description": "Create one on the Account page of Fione",
+      "sensitive": true,
+      "required": true
+    }
+  },
+  "mcpServers": {
+    "fione": {
+      "type": "http",
+      "url": "${user_config.url}",
+      "headers": {"Authorization": "Bearer ${user_config.api_token}"}
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "name": "fione",
+  "description": "Plugins for Fione",
+  "owner": {
+    "name": "CodeLibs"
+  },
+  "plugins": [
+    {
+      "name": "fione",
+      "source": "./plugins/fione",
+      "description": "Predict from tables with your own Fione server"
+    }
+  ]
+}
