@@ -113,13 +113,16 @@ def _check_named_parts(archive: zipfile.ZipFile) -> None:
         _cap(archive.getinfo(name), WHOLE_PART_BYTES)
     parser = WorkbookParser(archive, book, keep_links=False)
     parser.parse()
+    names, seen = set(archive.namelist()), set()
     first = True
     for _, rel in parser.find_sheets():
         if rel.Type.endswith("chartsheet"):
             _cap(archive.getinfo(rel.target), WHOLE_PART_BYTES)
-        elif rel.target in archive.namelist():
+        elif rel.target in names:
             # Every sheet is read up to its rows, the first one whole.
-            _check_sheet(archive, rel.target, whole=first)
+            if rel.target not in seen:  # many sheets may name one part
+                _check_sheet(archive, rel.target, whole=first)
+                seen.add(rel.target)
             first = False
 
 
