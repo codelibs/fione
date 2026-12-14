@@ -3751,3 +3751,34 @@ def test_join_with_a_time_refuses_too_many_earlier_rows(monkeypatch):
     monkeypatch.setattr(registry, "MAX_OUTPUT_CELLS", 4)
     with pytest.raises(ModuleError, match="span"):
         _join_before(base, other)
+
+
+def test_a_long_run_of_blanks_after_a_date_is_refused_quickly():
+    text = "2015-01-01 " + " " * 100_000 + "\nx"
+    started = time.perf_counter()
+    with pytest.raises(registry.ModuleError, match="not a date"):
+        registry.read_dates(pd.Series([text]), "column 'd'")
+    assert time.perf_counter() - started < 5
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["2015-07-01", "  2015/7/1  ", "2015-07-01T10:00:00", "2015-07-01 10:00  ", "20150701 "],
+)
+def test_text_read_as_a_date(text):
+    assert registry.DATE_TEXT.fullmatch(text)
+
+
+@pytest.mark.parametrize("text", ["2015-07", "01/07/2015", "2015-07-01x", "2015-07-01 \nx"])
+def test_text_not_read_as_a_date(text):
+    assert not registry.DATE_TEXT.fullmatch(text)
+
+
+def test_kmeans_assigns_a_few_rows_at_a_time(monkeypatch):
+    df = blobs()
+    _, state = run_op("kmeans_train", df, {"columns": ["a", "b"], "k": 3, "seed": 1})
+    whole, _ = run_op("kmeans_predict", df, {"module_model_id": 1}, state=state)
+    monkeypatch.setattr(unsupervised, "NEAREST_CELLS", 7)  # two rows at a time for 3 clusters
+    parts, _ = run_op("kmeans_predict", df, {"module_model_id": 1}, state=state)
+    assert list(parts["cluster"]) == list(whole["cluster"])
+    assert sorted(np.bincount(parts["cluster"])) == [20, 20, 20]
