@@ -41,10 +41,11 @@ What this release does not do, or does with a catch. Japanese summary at the end
   valid sign-in or token, predictions of Fione Serving, or what a job does after it is queued.
   Administrators can read it, not edit it; anyone with access to the database file can.
 - **Fione Serving asks for no key unless you set `FIONE_SERVING_API_KEY`** (one shared key, no
-  per-caller keys or expiry). It has no rate or concurrency limit for predictions
-  (only the request size limits). Requests for contributions are capped (2 at once by default,
-  then 503), but each one holds the model while it runs, so plain predictions wait for it, and
-  can take about 100 MiB of memory at the largest request body. The
+  per-caller keys or expiry). It takes at most 16 prediction requests at once (503 beyond that)
+  but has no limit per second or per caller; set those on a reverse proxy. A body that has not
+  fully arrived within 30 seconds gets 408. Requests for contributions are capped
+  (2 at once by default, then 503), but each one holds the model while it runs, so plain
+  predictions wait for it, and can take about 100 MiB of memory at the largest request body. The
   command the UI shows, `docker run --rm -p 8081:8080 …`, publishes it on every network
   interface of the host; use `-p 127.0.0.1:8081:8080` to keep it on that machine, and a reverse
   proxy with TLS to serve others, since the server speaks plain HTTP.
@@ -551,7 +552,7 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - 負荷の高いマシンでは、同じ時間予算で学習できるブースティングの回数が減ります。いちばん影響を受けるのは CatBoost です。
 - API トークンは、有効期限を指定しない限り期限切れにならず、スコープを外さない限りすべてのスコープを持ちます。最後に使われた日時は 1 分単位の精度で記録します。不要なトークンは無効にしてください。スコープは大まかで、`write` はユーザーのロールで行えるすべての変更を対象にします。トークンを 1 つのプロジェクトに限定することはできません。
 - 操作履歴に残るのは、サインインしたユーザーの変更操作と、MCP クライアントのツール呼び出しです。画面・REST API・一度だけの URL での閲覧とダウンロード、失敗したサインインなど認証のない要求、Fione Serving の予測、ジョブを積んだ後の処理は残りません。データベースのファイルを扱える人は書き換えられます。
-- Fione Serving は `FIONE_SERVING_API_KEY` を設定しない限りキーを求めません（キーは共有の 1 つだけで、呼び出し元ごとのキーや期限はありません）。予測のリクエスト数・同時実行数の制限はありません。寄与度を求めるリクエストだけは同時に 2 件まで（それ以上は 503）ですが、計算中はモデルを占有するので、通常の予測はその間待たされます。最大のリクエストでは約 100 MiB のメモリを使います。画面に出る `-p 8081:8080` はすべてのネットワークインターフェースで公開するので、このマシンだけで使うなら `-p 127.0.0.1:8081:8080` にしてください。サーバーは平文の HTTP なので、他のマシンに提供するときは TLS のリバースプロキシを前に置いてください。
+- Fione Serving は `FIONE_SERVING_API_KEY` を設定しない限りキーを求めません（キーは共有の 1 つだけで、呼び出し元ごとのキーや期限はありません）。予測のリクエストは同時に 16 件まで（それ以上は 503）ですが、1 秒あたりや呼び出し元ごとの制限はないので、必要ならリバースプロキシで設定してください。本文が 30 秒以内に届ききらないリクエストは 408 になります。寄与度を求めるリクエストだけは同時に 2 件まで（それ以上は 503）ですが、計算中はモデルを占有するので、通常の予測はその間待たされます。最大のリクエストでは約 100 MiB のメモリを使います。画面に出る `-p 8081:8080` はすべてのネットワークインターフェースで公開するので、このマシンだけで使うなら `-p 127.0.0.1:8081:8080` にしてください。サーバーは平文の HTTP なので、他のマシンに提供するときは TLS のリバースプロキシを前に置いてください。
 - Excel のアップロードは先頭のシートだけを読み、数式は保存されている値として読みます（値を保存しないプログラムが書いたブックでは空のセルになります）。ブックの読み込みは Web プロセスで行い、同じ表の CSV よりずっと時間がかかります。Parquet の文字列の列は、すべての値が数でも文字列のままです（ファイルがそう宣言しているためです）。`DELTA_BYTE_ARRAY` で保存した文字列のリストの列は、読むまで大きさが分からないため、小さいもの以外は受け付けません。大きな `DELTA_BYTE_ARRAY` の文字列の列が多いファイルは数行ずつ読むため、100 万行で 1 分ほどかかることがあります。
 - 文書の ZIP から取り出すのは各文書のテキストだけです。PDF はテキスト層のみ（OCR はしないので、スキャンしたページからは何も取れません）で、順序はファイルに保存されたとおりです。Word は `.docx` の本文のみ（ヘッダー・フッター・脚注・コメントは読まず、`.doc` は読めません）。画像は読みません。読まなかったファイルは理由ごとの件数だけを示し、名前は示しません。OS やエディターが加えるファイル（`__MACOSX`、`.` で始まる名前、`~$` のロックファイル、`Thumbs.db`、`desktop.ini`）は数えずに除きます。上限は、1 万ファイル、PDF と Word は 1 ファイル 100 MiB（Word 本文の XML は 20 MiB）、1 文書のテキストは 10 MiB、PDF は 1 ファイル 2,000 ページ・60 秒、ZIP 全体で 4 分、展開した文書とそのテキストはそれぞれアップロードの上限までです。展開するのは無圧縮と Deflate の項目だけです。開くのにパスワードが必要な PDF は読みません（印刷やコピーだけを制限したものは読みます）。PDF の行は他の文書の行の後に並びます。読み取りの間はアップロードのリクエストが開いたままなので、リバースプロキシが先に打ち切ることがあります（読み取りのタイムアウトを延ばしてください）。
 - PDF は別のプロセスで解析し、1 ファイルごとの時間の上限と、Linux では 2 GiB のアドレス空間の上限を設けます（macOS は上限を適用しないため、細工した PDF がそれ以上のメモリを使うことがあります）。ZIP の展開、テキストと Word の読み取りは Web プロセスで行います。文書の ZIP は同時に 2 つまで読み込み、3 つ目はどれかが終わるまで受け付けません。
