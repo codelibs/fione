@@ -618,7 +618,7 @@ def _utf8_lines(path: Path) -> Iterator[tuple[int, str]]:
                 if len(line) > JSON_ARRAY_MAX_BYTES:
                     raise IngestError(
                         f"could not parse the JSON: line {number} is over "
-                        f"{JSON_ARRAY_MAX_BYTES // 2**20} MB; write one object per line"
+                        f"{JSON_ARRAY_MAX_BYTES:,} characters; write one object per line"
                     )
                 yield number, line
         except UnicodeDecodeError:

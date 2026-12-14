@@ -182,10 +182,12 @@ class _Reply:
 
 
 def _reply_key(messages: list[dict], ids: list[str]) -> tuple:
-    """What a reply is kept under: the question of its turn and the ids of its tool calls. One
-    client serves every user, and a server may repeat ids from one conversation to another."""
+    """What a reply is kept under: the system prompt and the question of its turn, and the ids
+    of its tool calls. One client serves every user, and a server may repeat ids from one
+    conversation to another."""
+    system = [m.get("content") for m in messages if m.get("role") == "system"]
     asked = [m.get("content") for m in messages if m.get("role") == "user"]
-    return (asked[-1] if asked else None, *ids)
+    return (tuple(system), asked[-1] if asked else None, *ids)
 
 
 class ClaudeClient(HttpClient):
