@@ -54,9 +54,14 @@ def _error(response: httpx.Response) -> FioneError:
         )
 
 
-def _segment(name: str) -> str:
+def _segment(name: str | int) -> str:
     """``name`` as one URL path segment (``quote`` leaves dots, which a URL normalizes away)."""
+    name = str(name)
     return name.replace(".", "%2E") if name in {".", ".."} else quote(name, safe="")
+
+
+def _project(project_id: str) -> str:
+    return f"/projects/{_segment(project_id)}"
 
 
 class Client:
@@ -130,16 +135,16 @@ class Client:
         return self._json("GET", "/projects")
 
     def project(self, project_id: str) -> dict:
-        return self._json("GET", f"/projects/{project_id}")
+        return self._json("GET", _project(project_id))
 
     def create_project(self, name: str) -> dict:
         return self._json("POST", "/projects", json={"name": name})
 
     def datasets(self, project_id: str) -> list[dict]:
-        return self._json("GET", f"/projects/{project_id}/datasets")
+        return self._json("GET", f"{_project(project_id)}/datasets")
 
     def dataset(self, project_id: str, dataset_id: int) -> dict:
-        return self._json("GET", f"/projects/{project_id}/datasets/{dataset_id}")
+        return self._json("GET", f"{_project(project_id)}/datasets/{_segment(dataset_id)}")
 
     def upload(
         self,
@@ -154,7 +159,7 @@ class Client:
         answer. A ZIP of images is read by a job on the server, which this waits for
         (``JobFailed`` if it fails)."""
         fields = {"name": name, "type": type}
-        path = f"/projects/{project_id}/datasets"
+        path = f"{_project(project_id)}/datasets"
         if isinstance(df, pd.DataFrame):
             sent = (f"{name}.csv", df.to_csv(index=False).encode(), "text/csv")
             return self._json("POST", path, data=fields, files={"file": sent})
@@ -170,7 +175,7 @@ class Client:
         return dataset
 
     def read(self, project_id: str, dataset_id: int) -> pd.DataFrame:
-        path = f"{API}/projects/{project_id}/datasets/{dataset_id}/download"
+        path = f"{API}{_project(project_id)}/datasets/{_segment(dataset_id)}/download"
         with self.http.stream(
             "GET", path, headers=self._headers, follow_redirects=False
         ) as response:
@@ -181,20 +186,22 @@ class Client:
 
     def preview(self, project_id: str, dataset_id: int, **params: Any) -> dict:
         return self._json(
-            "GET", f"/projects/{project_id}/datasets/{dataset_id}/preview", params=params
+            "GET",
+            f"{_project(project_id)}/datasets/{_segment(dataset_id)}/preview",
+            params=params,
         )
 
     def profile(self, project_id: str, dataset_id: int) -> dict:
-        return self._json("GET", f"/projects/{project_id}/datasets/{dataset_id}/profile")
+        return self._json("GET", f"{_project(project_id)}/datasets/{_segment(dataset_id)}/profile")
 
     def column_profile(self, project_id: str, dataset_id: int, column: str) -> dict:
         return self._json(
             "GET",
-            f"/projects/{project_id}/datasets/{dataset_id}/columns/{_segment(column)}",
+            f"{_project(project_id)}/datasets/{_segment(dataset_id)}/columns/{_segment(column)}",
         )
 
     def delete_dataset(self, project_id: str, dataset_id: int) -> None:
-        self._request("DELETE", f"/projects/{project_id}/datasets/{dataset_id}")
+        self._request("DELETE", f"{_project(project_id)}/datasets/{_segment(dataset_id)}")
 
     def train(
         self,
@@ -217,7 +224,7 @@ class Client:
             body["name"] = name
         if extra_dataset_ids:
             body["extra_dataset_ids"] = list(extra_dataset_ids)
-        return Job(self, self._json("POST", f"/projects/{project_id}/jobs/automl", json=body))
+        return Job(self, self._json("POST", f"{_project(project_id)}/jobs/automl", json=body))
 
     def retrain(self, model_id: int, dataset_id: int, *, name: str | None = None) -> Job:
         """Queue training on another ``train`` dataset with the settings of a model; the new
@@ -225,40 +232,40 @@ class Client:
         body: dict[str, Any] = {"dataset_id": dataset_id}
         if name is not None:
             body["name"] = name
-        return Job(self, self._json("POST", f"/models/{model_id}/retrain", json=body))
+        return Job(self, self._json("POST", f"/models/{_segment(model_id)}/retrain", json=body))
 
     def job(self, job_id: int) -> Job:
-        return Job(self, self._json("GET", f"/jobs/{job_id}"))
+        return Job(self, self._json("GET", f"/jobs/{_segment(job_id)}"))
 
     def models(self, project_id: str) -> pd.DataFrame:
         """The project's models, one row each."""
-        return pd.DataFrame(self._json("GET", f"/projects/{project_id}/models"))
+        return pd.DataFrame(self._json("GET", f"{_project(project_id)}/models"))
 
     def model(self, model_id: int) -> dict:
-        return self._json("GET", f"/models/{model_id}")
+        return self._json("GET", f"/models/{_segment(model_id)}")
 
     def update_model(
         self, model_id: int, *, name: str | None = None, description: str | None = None
     ) -> dict:
         """Rename or describe a model; an argument left out stays as it is."""
         body = {"name": name, "description": description}
-        return self._json("PATCH", f"/models/{model_id}", json=body)
+        return self._json("PATCH", f"/models/{_segment(model_id)}", json=body)
 
     def model_aliases(self, project_id: str) -> list[dict]:
         """The project's model names, such as ``production``, and the model each points at."""
-        return self._json("GET", f"/projects/{project_id}/model-aliases")
+        return self._json("GET", f"{_project(project_id)}/model-aliases")
 
     def set_model_alias(self, project_id: str, name: str, model_id: int) -> dict:
         """Point ``name`` at a model; the one it left is kept as ``previous_model_id``."""
-        path = f"/projects/{project_id}/model-aliases/{name}"
+        path = f"{_project(project_id)}/model-aliases/{_segment(name)}"
         return self._json("PUT", path, json={"model_id": model_id})
 
     def revert_model_alias(self, project_id: str, name: str) -> dict:
         """Point ``name`` back at the model it pointed at before."""
-        return self._json("POST", f"/projects/{project_id}/model-aliases/{name}/revert")
+        return self._json("POST", f"{_project(project_id)}/model-aliases/{_segment(name)}/revert")
 
     def delete_model_alias(self, project_id: str, name: str) -> None:
-        self._request("DELETE", f"/projects/{project_id}/model-aliases/{name}")
+        self._request("DELETE", f"{_project(project_id)}/model-aliases/{_segment(name)}")
 
     def leaderboard(self, model_id: int) -> pd.DataFrame:
         """The models AutoML tried for this model, best first."""
@@ -286,7 +293,7 @@ class Client:
                 self,
                 self._json(
                     "POST",
-                    f"/projects/{project_id}/jobs/batch-predict",
+                    f"{_project(project_id)}/jobs/batch-predict",
                     json={
                         "model_alias" if isinstance(model_id, str) else "model_id": model_id,
                         "dataset_id": uploaded["id"],
@@ -333,4 +340,4 @@ class Client:
         }
         if name is not None:
             body["name"] = name
-        return Job(self, self._json("POST", f"/projects/{project_id}/jobs/module", json=body))
+        return Job(self, self._json("POST", f"{_project(project_id)}/jobs/module", json=body))
