@@ -1351,8 +1351,12 @@ def compare_models(request: Request, conn: Conn, pid: str) -> Response:
             "sides": [{"record": r, "dataset": _dataset_name(conn, r)} for r in sides],
             "other_task": a.task != b.task,
             "other_target": a.target != b.target,
-            # a missing dataset id says nothing about the data being the same
-            "other_data": a.dataset_id is None or a.dataset_id != b.dataset_id,
+            # equal fingerprints are the same data; a missing dataset id says nothing
+            "other_data": sorted(a.extra_dataset_ids) != sorted(b.extra_dataset_ids)
+            or (
+                not (a.dataset_digest and a.dataset_digest == b.dataset_digest)
+                and (a.dataset_id is None or a.dataset_id != b.dataset_id)
+            ),
             "metric_rows": _metric_rows(a, b) if (a.task, a.target) == (b.task, b.target) else [],
             "differences": _differences(a, b),
             "columns": [

@@ -329,6 +329,28 @@ def test_the_training_screens_keep_the_inputs_of_forecast_rows(running):
         assert box and "checked" in box[0], (page, box and box[0])
 
 
+def test_a_known_column_that_repeats_the_target_is_left_out_on_the_training_screens(running):
+    dates = pd.date_range("2024-01-01", periods=200, freq="D").strftime("%Y-%m-%d")
+    rng = np.random.default_rng(0)
+    sales = rng.integers(0, 1000, 200)
+    history = pd.DataFrame(
+        {"day": dates, "sales": sales, "price": rng.integers(1, 9, 200), "actual": sales}
+    )
+    running.points = ingest(running.client, running.pid, "history", history)
+    job = running.run(
+        "forecast_rows", time="day", target="sales", by="", known="price\nactual",
+        horizon="3", mode="train", lags="2", season="0",
+    )  # fmt: skip
+    assert job["status"] == "done", job
+    base = f"/projects/{running.pid}/datasets/{job['result']['dataset_id']}"
+    for page in ("analyze", "train"):
+        r = running.client.get(f"{base}/{page}?target=sales")
+        assert r.status_code == 200, r.text
+        for name, kept in (("price", True), ("actual", False), ("sales_season7", True)):
+            box = re.search(rf'<input[^>]*name="inputs" value="{name}"[^>]*>', r.text)
+            assert box and ("checked" in box[0]) is kept, (page, name, box and box[0])
+
+
 def test_forecast_rows_run_from_its_form(running):
     dates = pd.date_range("2024-01-01", periods=20, freq="D").strftime("%Y-%m-%d")
     history = pd.DataFrame({"day": dates, "sales": range(20)})

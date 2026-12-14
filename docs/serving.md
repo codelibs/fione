@@ -114,6 +114,11 @@ Whole-request errors answer `{"error": "..."}`: status 400 for a body that is no
 holds `NaN`/`Infinity`) or has no `instances` list, 413 for a body over 10 MiB or more than
 10,000 instances. Both limits can be changed (see below).
 
+At most 16 requests to `/invocations` are taken at once, running or waiting for the model;
+another one gets 503 with `Retry-After: 1` before its body is read. `/ping` and `/model` are not
+counted. A body that has not fully arrived within 30 seconds gets 408. There is no limit on
+requests per second and no limit per caller; set those on a reverse proxy.
+
 #### Warnings
 
 A predicted row that is unlike the training rows also has `warnings`; other rows do not have the
@@ -183,6 +188,10 @@ training (so its probabilities differ from the example above):
 - Memory: a contribution request at the 10 MiB body limit can take about 100 MiB while its
   response is built, so two in flight can need about 0.5 GB with their bodies and contribution
   arrays. Leave room for it when you size the container.
+  A plain request of 10,000 rows of 60 numbers takes about 40 MiB while it waits for the model,
+  but every key of every instance is parsed, so a 10 MiB body built to be large (many small lists
+  or objects) takes about 200 MiB, and 16 of them about 3.5 GB. A lower
+  `FIONE_SERVING_MAX_REQUESTS` lowers that.
 - `"contributions"` must be `true`, `false` or `null` (400 otherwise). Without it, or with
   `false` or `null`, the response is exactly the same as before contributions existed.
 
@@ -239,6 +248,7 @@ file"; the model is then shown as of unverified origin.
 | `FIONE_IMAGE_TAG` | the image's tag | Must equal the model's tag (set at build time). |
 | `FIONE_SERVING_MAX_BODY` | `10485760` | The largest request body in bytes. |
 | `FIONE_SERVING_MAX_INSTANCES` | `10000` | The most instances per request. |
+| `FIONE_SERVING_MAX_REQUESTS` | `16` | How many requests to `/invocations` may run or wait at once; more get 503. |
 | `FIONE_SERVING_MAX_CONTRIBUTION_INSTANCES` | `100` | The most instances per request with `"contributions": true`. |
 | `FIONE_SERVING_MAX_CONTRIBUTION_REQUESTS` | `2` | How many requests with contributions may run at once; more get 503. |
 | `PORT` | `8080` | The port inside the container. |

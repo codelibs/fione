@@ -2,6 +2,7 @@ import codecs
 import csv
 import datetime
 import gzip
+import hashlib
 import io
 import itertools
 import json
@@ -1035,7 +1036,8 @@ def _filled_rows(rows: Iterable[tuple], max_bytes: int) -> Iterator[tuple[int, l
         if number > _SHEET_MAX_ROWS:
             raise IngestError("could not read the Excel file: more rows than a sheet holds")
         cells = [_cell_text(value) for value in row]
-        size += sum(map(len, cells)) + len(cells)
+        # the bytes of the CSV, not its characters: Japanese text takes three each
+        size += sum(len(c) if c.isascii() else len(c.encode()) for c in cells) + len(cells)
         if size > max_bytes:
             raise _TooLarge
         while cells and not cells[-1].strip():
@@ -1166,6 +1168,7 @@ def ingest_csv[T](
     tmp_dir: Path | None = None,
     block_size: int = _BLOCK_SIZE,
     on_images: Callable[[Path], T] | None = None,
+    source: dict | None = None,
 ) -> Dataset | T:
     """Convert an uploaded CSV, JSON array of objects, JSON Lines, Parquet or Excel file, or a
     ZIP of documents, as it is or compressed with gzip, to Parquet in storage and record it as a
@@ -1195,7 +1198,7 @@ def ingest_csv[T](
             return on_images(raw)
         if kind == "documents":
             n_rows, schema = _convert_documents(raw, parquet, Path(work), max_bytes)
-            return _register(storage, conn, project_id, name, type, parquet, n_rows, schema)
+            return _register(storage, conn, project_id, name, type, parquet, n_rows, schema, source)
         if kind == "parquet" or (kind is None and (form := _json_form(raw)) is not None):
             if kind == "parquet":
                 n_rows, schema = _convert_parquet(raw, parquet, max_bytes)
@@ -1203,7 +1206,7 @@ def ingest_csv[T](
                 n_rows, schema = _convert_json(raw, parquet, form)
             if n_rows == 0 or not len(schema):
                 raise IngestError("no data rows")
-            return _register(storage, conn, project_id, name, type, parquet, n_rows, schema)
+            return _register(storage, conn, project_id, name, type, parquet, n_rows, schema, source)
         if kind == "excel":  # read as the CSV of its first sheet
             sheet = Path(work) / "sheet.csv"
             multiline = _sheet_to_csv(raw, sheet, max_bytes)
@@ -1233,7 +1236,7 @@ def ingest_csv[T](
             raise IngestError(f"could not parse the CSV: {e}") from e
         if n_rows == 0:
             raise IngestError("no data rows")
-        return _register(storage, conn, project_id, name, type, parquet, n_rows, schema)
+        return _register(storage, conn, project_id, name, type, parquet, n_rows, schema, source)
 
 
 def _register(
@@ -1245,11 +1248,14 @@ def _register(
     parquet: Path,
     n_rows: int,
     schema: pa.Schema,
+    source: dict | None = None,
 ) -> Dataset:
     """Store the Parquet file, then record the dataset; the object is removed if that fails."""
     dataset_id = service.reserve_dataset_id(conn)
     key = f"projects/{project_id}/datasets/{dataset_id}/data.parquet"
     with parquet.open("rb") as f:
+        digest = hashlib.file_digest(f, "sha256").hexdigest()
+        f.seek(0)
         storage.put(key, f)
     try:
         return service.add_dataset(
@@ -1262,6 +1268,8 @@ def _register(
             [(field.name, str(field.type)) for field in schema],
             key,
             dataset_id,
+            digest=digest,
+            source=source,
         )
     except BaseException:
         try:
@@ -1279,11 +1287,13 @@ def register_table(
     name: str,
     type: DatasetType,
     parquet: Path,
+    *,
+    source: dict | None = None,
 ) -> Dataset:
     """Store a Parquet file made by a job as a dataset (all or nothing, as an upload)."""
     meta = pq.read_metadata(parquet)
     schema = meta.schema.to_arrow_schema()
-    return _register(storage, conn, project_id, name, type, parquet, meta.num_rows, schema)
+    return _register(storage, conn, project_id, name, type, parquet, meta.num_rows, schema, source)
 
 
 def _frame_schema(frame: pd.DataFrame, fallback_types: dict[str, pa.DataType]) -> pa.Schema:
@@ -1343,6 +1353,7 @@ def ingest_batches(
     *,
     fallback_types: dict[str, pa.DataType] | None = None,
     tmp_dir: Path | None = None,
+    source: dict | None = None,
 ) -> Dataset:
     """Record frames, written one at a time to a Parquet file, as a dataset.
 
@@ -1375,7 +1386,7 @@ def ingest_batches(
                 writer.close()
         if n_rows == 0:
             raise IngestError("no data rows")
-        return _register(storage, conn, project_id, name, type, parquet, n_rows, schema)
+        return _register(storage, conn, project_id, name, type, parquet, n_rows, schema, source)
 
 
 def read_schema(storage: Storage, dataset: Dataset) -> pa.Schema:

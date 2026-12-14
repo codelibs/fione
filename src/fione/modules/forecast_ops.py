@@ -5,7 +5,8 @@ row per series, origin (the last period the forecast knows) and step ahead: what
 origin, the step and the date of the period forecast. With ``mode`` train the row also holds the
 value of that period, so one model learns every step; with ``mode`` forecast the rows are those of
 the last origin of each series, to predict. Both come from the same rows, and no value after the
-origin reaches any of them.
+origin reaches any of them. The columns named in ``known`` (a price, a holiday) are the
+exception: their values are settled beforehand, and a row holds those of the date forecast.
 """
 
 import numpy as np
@@ -110,11 +111,22 @@ def _spacing(df, by, time, codes, days, rows) -> tuple[str, int, np.ndarray, np.
     return unit, step, numbers, anchors
 
 
+def _at_rows(column: pd.Series, rows: np.ndarray) -> pd.Series:
+    """The values of ``column`` at input ``rows``, empty where a row is -1."""
+    values = column.reset_index(drop=True)
+    if values.dtype.kind == "b":  # keep the type where a value is missing
+        values = values.astype("boolean")
+    elif values.dtype.kind in "iu":
+        values = values.astype("Int64" if values.dtype.kind == "i" else "UInt64")
+    return values.reindex(rows).reset_index(drop=True)
+
+
 def forecast_rows(df, params, ctx):
     time, target = require_column(df, params["time"]), require_column(df, params["target"])
     by = pick_columns(df, params["by"]) if params["by"] else []
-    if len({time, target, *by}) != len(by) + 2:
-        raise ModuleError("time, target and the by columns must all be different")
+    settled = pick_columns(df, params["known"]) if params["known"] else []
+    if len({time, target, *by, *settled}) != len(by) + len(settled) + 2:
+        raise ModuleError("time, target, the by and the known columns must all be different")
     values = df[target]
     if not pd.api.types.is_numeric_dtype(values) or pd.api.types.is_bool_dtype(values):
         raise ModuleError(f"column '{target}' is not numeric")
@@ -146,6 +158,13 @@ def forecast_rows(df, params, ctx):
     names += [f"{target}_last{k}" for k in range(1, lags + 1)]
     names += [f"{target}_mean{w}" for w in windows]
     names += [f"{target}_season{season}"] if season > 1 else []
+    for column in settled:  # a renamed column would not be the one "known" names
+        if column in names[len(by) :]:
+            raise ModuleError(
+                f"the known column '{column}' has the name of a column this module makes; "
+                "rename it (Rename columns does this)"
+            )
+    names += settled
     names += [target] if mode == "train" else []
     total = int(periods.sum())
     _check_size(total, len(names))
@@ -153,7 +172,7 @@ def forecast_rows(df, params, ctx):
     places = begin[codes] + (numbers - numbers[first][codes]) // step
     grid = np.full(total, np.nan)
     grid[places] = values
-    row_at = np.zeros(total, dtype=np.int64)  # the input row of each place that has one
+    row_at = np.full(total, -1, dtype=np.int64)  # the input row of each place, -1 without one
     row_at[places] = rows
     series = np.repeat(np.arange(len(first)), periods)
     start, end = begin[series], (begin + periods)[series]
@@ -163,6 +182,7 @@ def forecast_rows(df, params, ctx):
         name = _series_name(df, by, rows[first[np.argmin(seen)]])
         raise ModuleError(f"{name} has no value in '{target}'")
 
+    latest = np.maximum.reduceat(np.where(observed, np.arange(total), -1), begin)
     if mode == "train":
         origins = np.flatnonzero(observed & (np.arange(total) - start >= lags - 1))
         before = np.r_[0, np.cumsum(observed)]  # values before each place of the grid
@@ -184,7 +204,6 @@ def forecast_rows(df, params, ctx):
         origin, ahead = origin[order], ahead[order]
     else:
         _check_size(len(first) * horizon, len(names))
-        latest = np.maximum.reduceat(np.where(observed, np.arange(total), -1), begin)
         origin = np.repeat(latest, horizon)
         ahead = np.tile(np.arange(1, horizon + 1), len(first))
 
@@ -210,11 +229,19 @@ def forecast_rows(df, params, ctx):
         # the latest value at or before the origin that is whole seasons before the date
         back = (ahead + season - 1) // season * season
         columns.append(pd.Series(known(origin + ahead - back)))
+    absent = 0  # rows to make whose period has no input row to take the known values from
+    if settled:
+        place = origin + ahead  # past the last date of the series there is no row
+        held = np.where(place < end[origin], row_at[np.minimum(place, total - 1)], -1)
+        for column in settled:
+            columns.append(_at_rows(df[column], held))
+        absent = int((held < 0).sum())
     if mode == "train":
         columns.append(df[target].iloc[row_at[origin + ahead]].reset_index(drop=True))
     out = pd.concat(columns, axis=1).set_axis(unique_names(names), axis=1)
     notes = [_advice(mode, len(out), len(first), time, target)]
-    empty = int(total - observed.sum())
+    # periods after the last value of a series are those to forecast, not gaps
+    empty = int((latest - begin + 1).sum() - observed.sum())
     if empty:
         notes.append(
             _note(
@@ -234,6 +261,14 @@ def forecast_rows(df, params, ctx):
             _note(
                 "forecast_short",
                 f"{short:,} series have too short a history for {lags} values (lags), and {effect}",
+            )
+        )
+    if mode == "forecast" and absent:
+        notes.append(
+            _note(
+                "forecast_unknown",
+                f"{absent:,} rows to predict have no values of the 'known' columns: give a row "
+                "dated in each period forecast, with an empty target and those values",
             )
         )
     if mode == "forecast":
@@ -291,6 +326,18 @@ register(
                     "default": [],
                     "column_of": "dataset",
                     "description": "the columns that identify a series, such as shop and item",
+                },
+                "known": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "maxItems": 50,
+                    "default": [],
+                    "column_of": "dataset",
+                    "description": (
+                        "columns whose value for a date is settled before it, such as a price or"
+                        " a holiday: each row holds the value at the date forecast (mode forecast"
+                        " reads it from rows of the coming periods with an empty target)"
+                    ),
                 },
                 "horizon": {
                     "type": "integer",

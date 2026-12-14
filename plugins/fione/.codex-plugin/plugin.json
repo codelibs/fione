@@ -1,0 +1,15 @@
+{
+  "name": "fione",
+  "version": "20.0.0",
+  "description": "Predict from tables with your own Fione server",
+  "author": {"name": "CodeLibs"},
+  "repository": "https://github.com/codelibs/fione",
+  "license": "Apache-2.0",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Fione",
+    "shortDescription": "Predict from tables with your own Fione server",
+    "developerName": "CodeLibs",
+    "category": "Developer Tools"
+  }
+}

@@ -41,9 +41,9 @@ def _keeping(chunks: Iterator[pd.DataFrame], columns: list[str], kept: list) -> 
 
 
 def _learned_from(conn, record) -> set[int]:
-    """The datasets the model of ``record`` learned from (the extra ones only while its
-    training job is kept)."""
-    learned = {record.dataset_id}
+    """The datasets the model of ``record`` learned from (the extra ones of a model that does
+    not record them only while its training job is kept)."""
+    learned = {record.dataset_id, *record.extra_dataset_ids}
     if record.job_id is not None:
         try:
             payload = store.get_job(conn, record.job_id).payload
@@ -164,7 +164,9 @@ def batch_predict(ctx: JobContext) -> None:
         # kept when the data holds the answers; scores on rows the model learned from would
         # say nothing about new data
         predicted: list[pd.DataFrame] = []
-        if model.target in frame.columns and dataset.id not in _learned_from(ctx.conn, record):
+        answered = model.target in frame.columns
+        learned = answered and dataset.id in _learned_from(ctx.conn, record)
+        if answered and not learned:
             chunks = _keeping(chunks, batch.prediction_columns(model), predicted)
         # A column that is empty in the first chunk still needs the type its source has.
         source = ingest.read_schema(ctx.storage, dataset)
@@ -193,6 +195,7 @@ def batch_predict(ctx: JobContext) -> None:
             DatasetType.PREDICT,
             _watched(ctx, chunks, len(frame)),
             fallback_types=fallback,
+            source={"kind": "batch_predict", "model_id": record.id, "dataset_ids": [dataset.id]},
         )
     except _Cancelled:  # nothing was stored: the worker records the job as CANCELLED
         return
@@ -207,6 +210,8 @@ def batch_predict(ctx: JobContext) -> None:
             "n_rows": created.n_rows,
             "elapsed": time.monotonic() - start,
         }
+        if learned and model.config.event_column is None:
+            result["scores_withheld"] = True
         if predicted:
             answers = pd.concat(predicted, ignore_index=True)
             weight = model.config.weight_column

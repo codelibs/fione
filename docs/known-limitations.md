@@ -41,10 +41,11 @@ What this release does not do, or does with a catch. Japanese summary at the end
   valid sign-in or token, predictions of Fione Serving, or what a job does after it is queued.
   Administrators can read it, not edit it; anyone with access to the database file can.
 - **Fione Serving asks for no key unless you set `FIONE_SERVING_API_KEY`** (one shared key, no
-  per-caller keys or expiry). It has no rate or concurrency limit for predictions
-  (only the request size limits). Requests for contributions are capped (2 at once by default,
-  then 503), but each one holds the model while it runs, so plain predictions wait for it, and
-  can take about 100 MiB of memory at the largest request body. The
+  per-caller keys or expiry). It takes at most 16 prediction requests at once (503 beyond that)
+  but has no limit per second or per caller; set those on a reverse proxy. A body that has not
+  fully arrived within 30 seconds gets 408. Requests for contributions are capped
+  (2 at once by default, then 503), but each one holds the model while it runs, so plain
+  predictions wait for it, and can take about 100 MiB of memory at the largest request body. The
   command the UI shows, `docker run --rm -p 8081:8080 …`, publishes it on every network
   interface of the host; use `-p 127.0.0.1:8081:8080` to keep it on that machine, and a reverse
   proxy with TLS to serve others, since the server speaks plain HTTP.
@@ -86,6 +87,10 @@ What this release does not do, or does with a catch. Japanese summary at the end
   A model trained with a text embedding backend is not exported this way.
 - **Only the latest export of all models is kept** per project; a new export replaces it.
   Anyone who can read the project can start an export.
+- **A data fingerprint is of the stored file.** Equal fingerprints mean the same data, but
+  the same table can get another one when it arrives in another format (CSV or Parquet, for
+  example) or is stored by another version of Fione. Datasets and models stored without a
+  fingerprint show none, and data without one has no lineage line.
 - **A batch prediction compares its rows with the training rows only while the training dataset
   exists** (not for fewer than 100 rows, imported models, Fione Serving or `predict`). The check reads a sample
   of both, over the model's number and category columns that no other notice of the job named,
@@ -199,8 +204,7 @@ What this release does not do, or does with a catch. Japanese summary at the end
   not get a first trial); the proposal's run time and the check on the size of the views count
   the rows of the main dataset or all rows as noted in [Extra training
   data](quickstart.md#extra-training-data). Near copies of the main rows are not found, only
-  exact ones, and the model's record does not say which extra datasets were used (the job's
-  payload does).
+  exact ones.
 - **TextEmbedding needs the vectors where it trains and predicts.** The `torch_lm` backend runs
   where torch, transformers and the model are (not in Fione's own container); elsewhere the cache
   must hold the vectors of every text, or training stops at the start and a prediction for other
@@ -214,8 +218,13 @@ What this release does not do, or does with a catch. Japanese summary at the end
 
 ## Forecasting several periods ahead
 
-- **The `forecast_rows` module reads the dates, the series columns and the target only.** A
-  price, a holiday or a promotion is left out, also where it is known ahead of time.
+- **The `forecast_rows` module reads the dates, the series columns, the target and the columns
+  named in `known`.** A column in `known` must be settled before the date it describes (a price
+  list, a planned promotion, a calendar). A value only measured afterwards (the number of
+  customers) makes the score far too good, and is not there for the periods to forecast. The
+  training screen leaves unchecked a `known` column that repeats the target; one that only
+  follows it closely (a multiple of it) stays checked, with at most a warning. Other columns are left out. The series columns in `by` must never change
+  within a series: one that does splits the series.
 - **Dates must be whole days, evenly spaced, and one per period of each series.** There is no
   hourly forecast and no time counted in numbers. Data of working days only is read as daily:
   the weekends are empty periods, and they are forecast too.
@@ -517,9 +526,9 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - 全モデルのエクスポートは、プロジェクトごとに最新の 1 つだけ残ります。
 - 3〜100 種類の整数の列がある表では、それらをカテゴリとしても読む LightGBM_Levels が、LightGBM の探索時間の半分を使います。小さい表などカテゴリとして読んでも効かない場合も同じで、時間が足りないと LightGBM の試行が減ります。
 - エンジンは実際には最大実行時間の約 3 分の 2 を使います。文章の列があるデータでは、後発候補（TextLinearWide、TextLinearChar、TextLinearPlain）を、他のファミリーの後に、探索時間の 15%（TextLinear 以外のファミリーから取り分けます）と他のファミリーが使い残した分でだけ試します（最終リフィット用の時間には入り込みませんが、探索時間の終わりに実行中の分割の学習は中断されません）。TextLinearChar は文章が約 500 万文字を超えるときと、空白のない文章の列があるときは試さず、TextLinearPlain は派生特徴量が採用されなかったときは試さず、モデルがサイズ上限を超える候補も試しません。目的変数が 0 以上で 0 が多い回帰では、ブースティング系の Tweedie 版（LightGBM_Tweedie、XGBoost_Tweedie、CatBoost_Tweedie）も後発候補として同じ時間を使うため、短い実行では一部の後発候補が試されないことがあります。MAE、MEDAE、SMAPE で順位を付ける回帰では、ブースティング系の中央値版（LightGBM_L1、XGBoost_L1、CatBoost_L1）も後発候補として同じ時間を使うため、短い実行では LinearWide が試されないことがあります。LinearBoost（線形モデルの予測から小さな木をブーストする候補）はどの表でも後発候補なので、文章がない表でも探索時間の 15% がその分取り分けられます。文章用の候補と LinearWide の後、中央値版の前に実行され、それらが残した時間を使います。LinearOpen（数値を切り詰めない LinearBoost。他の線形モデルは各数値を 5 標準偏差で切り詰めるため、外れ値を持つ数値に目的変数が追従する場合は直線が頭打ちになります）は、その範囲を超える数値がある表の回帰の後発候補で、LinearBoost の直後に実行されます。LinearValues（線形モデルが、カテゴリの列と値が繰り返される数値の値ごとの 0/1 列も持つ LinearBoost）は、値が 3〜20,000 種類で 1 つの値あたり平均 20 行以上ある数値を持つ表の後発候補です（もともと値ごとに読まれる 30 種類以下の整数の列やコードとして読む列、数値で書かれた日付、時間の列とそれに連動する列は数えません）。この 2 つの後に実行されます。取り分は LinearBoost と同じくらいなので、当てはまる表では LinearBoost の時間がかなり減ります。LinearSpline（値の種類が多い数値ごとに折れ線の曲線を持つ線形モデル）は、そうした数値がある表の後発候補で、これらの後に実行され、残った時間を使います（MAE、MEDAE、SMAPE で順位を付ける回帰では中央値版が後に続くため、取り分はごくわずかです）。その後に追加候補の LightGBM_Extra（木の分割点をランダムに選ぶ LightGBM）が、探索時間が残っているときだけ、その残りの時間で実行されます（取り分は設けないので、探索時間を使い切った実行では試されません）。学習やエンジンのメッセージは日本語画面でも英語です。
-- 追加の学習データは、すべての fold の学習に使うため時間がかかります。大きいと試行の数が減り、後発候補（文字 n-gram など）は最初の試行に届かないことがあります。提案の実行時間は追加データの行を数えません。主データの行とほぼ同じ内容の行は、完全に一致するものしか見つけられません。モデルの記録には、使った追加データセットが残りません（ジョブの入力には残ります）。
+- 追加の学習データは、すべての fold の学習に使うため時間がかかります。大きいと試行の数が減り、後発候補（文字 n-gram など）は最初の試行に届かないことがあります。提案の実行時間は追加データの行を数えません。主データの行とほぼ同じ内容の行は、完全に一致するものしか見つけられません。
 - TextEmbedding は、学習と予測をする場所にテキストのベクトルが必要です。`torch_lm` バックエンドは torch、transformers、モデルがある場所（Fione のコンテナの中ではありません）で動き、それ以外ではキャッシュにすべてのテキストのベクトルがなければ、学習は最初に止まり、キャッシュにないテキストの予測は失敗します。学習中はすべての行のベクトルがメモリに載り（幅 2,560 の層で 1 行あたりディスクで約 5 KB、学習中は 32 ビットで約 10 KB）、行が多いと試行が遅くなります。`embedding_extra` のモデルを増やすと、その分のベクトルが学習中のメモリに載ります。メモリに置くモデルは一度に 1 つなので、キャッシュにないテキストの予測では、予測のたびに各モデルを順に読み込みます。設定はエンジン（`TrainConfig`。REST API はそのまま渡します）にあり、学習フォームとアシスタントにはまだありません。
-- 複数期間先の予測（`forecast_rows` モジュール）は、日付の列、系列を識別する列、予測する数値の列だけを使います（価格や祝日などは、先に分かるものでも使いません）。日付は時刻のない日で、系列ごとに 1 期間 1 行、全系列で同じ間隔（日次、週次、暦の月次など）が必要です。間隔は日付の差の最小値です。日付が 2 つ以上ある系列は、その間隔で隣り合う日付が必要です（日次の中の週次の系列や、連続する 2 期間が一度もない系列は拒否します）。その間隔の差が全体の 1 割未満の表も拒否します。日付が 1 つの系列は予測だけして、学習用の行は作りません。時間単位の予測はできません。営業日だけのデータは日次として読み、土日は空の期間になって予測もされます。学習では必ず「行の時間順」（`time_column`）に日付の列を指定し、グループの列は指定しないでください（指定がないとスコアが大幅に高く出ます）。先の期間ほど交差検証はやや楽観的なので、直近の期間を除いた履歴から予測して実績と比べるのが正確です。木のモデルは学習した値を超える予測をしないため、伸び続ける系列は低めに予測されることがあります。学習用の行数はおよそ「履歴の行数 × 予測期間」になり、モジュールのセル数の上限を超える結果は拒否します。
+- 複数期間先の予測（`forecast_rows` モジュール）は、日付の列、系列を識別する列、予測する数値の列と、`known` に指定した列を使います。`known` には、その日付より前に値が決まる列（価格表、予定している販促、暦など）だけを指定してください。後から測る値（来客数など）を指定するとスコアが大幅に高く出て、予測する期間の値もありません。目的の列の値を繰り返す `known` の列は学習画面でチェックを外しますが、強く連動するだけの列（定数倍など）はチェックが付いたままで、警告が出るにとどまります（出ないこともあります）。そのほかの列は使いません。`by` の列は系列の中で値が変わらないものにしてください（変わると系列が分かれます）。日付は時刻のない日で、系列ごとに 1 期間 1 行、全系列で同じ間隔（日次、週次、暦の月次など）が必要です。間隔は日付の差の最小値です。日付が 2 つ以上ある系列は、その間隔で隣り合う日付が必要です（日次の中の週次の系列や、連続する 2 期間が一度もない系列は拒否します）。その間隔の差が全体の 1 割未満の表も拒否します。日付が 1 つの系列は予測だけして、学習用の行は作りません。時間単位の予測はできません。営業日だけのデータは日次として読み、土日は空の期間になって予測もされます。学習では必ず「行の時間順」（`time_column`）に日付の列を指定し、グループの列は指定しないでください（指定がないとスコアが大幅に高く出ます）。先の期間ほど交差検証はやや楽観的なので、直近の期間を除いた履歴から予測して実績と比べるのが正確です。木のモデルは学習した値を超える予測をしないため、伸び続ける系列は低めに予測されることがあります。学習用の行数はおよそ「履歴の行数 × 予測期間」になり、モジュールのセル数の上限を超える結果は拒否します。
 - 確率を較正したモデルの寄与度は、較正前の確率の寄与度に、較正で変わる分を各列の寄与度の大きさに比例して配分したものです。合計は予測値に一致します。
 - 確率を較正したモデルは、古いインストールではインポートできません（設定を認識できないため）。古いサービングイメージは警告なしに読み込みますが、較正前の確率を返します。
 - 寄与度は近似です。各行の寄与度は予測値（整数を予測するモデルでは丸める前の値。分類では確率、回帰では目的変数の単位。log-odds ではありません）に丸め誤差の範囲で一致しますが、各ライブラリの TreeSHAP（RandomForest と ExtraTrees は Saabas、Linear と LinearSpline と TextLinear（と LinearBoost、LinearOpen、LinearValues の線形部分。木の部分は TreeSHAP。値ごとの列は元の列にまとめます）は係数×平均からの差、DeepLearning は平均からの積分勾配）を確率に変換してアンサンブルで合成したもので、厳密な Shapley 値ではありません。説明するのは 1 行につき 1 つの出力です（2 クラスでは 2 番目のクラス、それ以上では予測したクラス、回帰では値）。
@@ -538,11 +547,12 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - 予測する数値が、2 つの数値の列の積や比（の一定倍）に見える場合（面積あたりの価格に面積を掛けた価格など）は、提案と分析画面が注意を出します（値が 21 種類以上あり、中央値の 5% 以内の行が半分以下の目的変数で、3 つとも 0 より大きい行の 90% 以上が 5% 以内に収まり、その 3 つの値の組み合わせが 1,000 通り以上ある場合。単位は問いません）。目的変数と対数で相関の高い数値列から 15 列を組にし、最大 3 組を挙げます。最大 5 万行を 1 秒まで探します。どちらかの列だけで目的変数の一定倍に見える組（その行の半分以上）は挙げません。和や 3 列の積、ノイズが 5% 以上のものは見つけません。列は自動では除外されず、予測時にも分かる組（数量と単価から求めた金額など）も挙げます。分析画面では、組の両方の列がチェックされている間だけ注意を出します。学習の実行中は調べません。
 - 予測する数値が、2 つの数値の列の和や差（に一定の値を足したもの）に見える場合も、提案と分析画面が注意を出します（値が 21 種類以上ある目的変数で、3 つとも値のある行の 99% 以上が「目的変数の標準偏差の 0.1% に、記録された値の丸めの刻みの 1.5 倍を足した幅」以内に収まり、2 つの列の値の組み合わせが 1,000 通り以上ある場合。先頭 60 列の数値の列を、最大 20,000 行、1 秒まで調べます）。`ignored_columns` には何も加えず、予測の時点で分かる組も挙げます。学習の実行では調べません。
 - 学習は、同じチェックで疑われた列を、探索の前の通知で挙げます（最大 5 列、理由つき）。学習は止めません。チェックは、モデルが読む列の最大 10,000 行を、時間の 5%（最大 3 秒）以内で調べます。数千列の表では、後ろの列を警告なしに調べないことがあります。ここで挙げた列は、ほぼ満点のスコアの通知では重ねて挙げません。
+- データの指紋は保存したファイルの指紋です。指紋が同じならデータは同じですが、同じ表でも、取り込む形式（CSV と Parquet など）や保存した Fione のバージョンが違うと指紋が変わることがあります。指紋を持たずに保存されたデータセットとモデルには、指紋も作成元も表示されません。
 - バッチ予測は、学習データセットが残っている場合に限り、予測する行を学習の行と比べます（100 行未満の予測、インポートしたモデル、Fione Serving、`predict` は対象外）。両方のサンプルを、モデルが読む数値とカテゴリの列（同じジョブの他の通知が挙げた列を除く）で調べ、見分けるのに使った列を挙げます。予測は止めません。注意が出ても予測が誤りとは限りません（時系列の後の期間を予測する場合などは出ます）。確認そのものが失敗した場合は、ログに残すだけです。
 - 負荷の高いマシンでは、同じ時間予算で学習できるブースティングの回数が減ります。いちばん影響を受けるのは CatBoost です。
 - API トークンは、有効期限を指定しない限り期限切れにならず、スコープを外さない限りすべてのスコープを持ちます。最後に使われた日時は 1 分単位の精度で記録します。不要なトークンは無効にしてください。スコープは大まかで、`write` はユーザーのロールで行えるすべての変更を対象にします。トークンを 1 つのプロジェクトに限定することはできません。
 - 操作履歴に残るのは、サインインしたユーザーの変更操作と、MCP クライアントのツール呼び出しです。画面・REST API・一度だけの URL での閲覧とダウンロード、失敗したサインインなど認証のない要求、Fione Serving の予測、ジョブを積んだ後の処理は残りません。データベースのファイルを扱える人は書き換えられます。
-- Fione Serving は `FIONE_SERVING_API_KEY` を設定しない限りキーを求めません（キーは共有の 1 つだけで、呼び出し元ごとのキーや期限はありません）。予測のリクエスト数・同時実行数の制限はありません。寄与度を求めるリクエストだけは同時に 2 件まで（それ以上は 503）ですが、計算中はモデルを占有するので、通常の予測はその間待たされます。最大のリクエストでは約 100 MiB のメモリを使います。画面に出る `-p 8081:8080` はすべてのネットワークインターフェースで公開するので、このマシンだけで使うなら `-p 127.0.0.1:8081:8080` にしてください。サーバーは平文の HTTP なので、他のマシンに提供するときは TLS のリバースプロキシを前に置いてください。
+- Fione Serving は `FIONE_SERVING_API_KEY` を設定しない限りキーを求めません（キーは共有の 1 つだけで、呼び出し元ごとのキーや期限はありません）。予測のリクエストは同時に 16 件まで（それ以上は 503）ですが、1 秒あたりや呼び出し元ごとの制限はないので、必要ならリバースプロキシで設定してください。本文が 30 秒以内に届ききらないリクエストは 408 になります。寄与度を求めるリクエストだけは同時に 2 件まで（それ以上は 503）ですが、計算中はモデルを占有するので、通常の予測はその間待たされます。最大のリクエストでは約 100 MiB のメモリを使います。画面に出る `-p 8081:8080` はすべてのネットワークインターフェースで公開するので、このマシンだけで使うなら `-p 127.0.0.1:8081:8080` にしてください。サーバーは平文の HTTP なので、他のマシンに提供するときは TLS のリバースプロキシを前に置いてください。
 - Excel のアップロードは先頭のシートだけを読み、数式は保存されている値として読みます（値を保存しないプログラムが書いたブックでは空のセルになります）。ブックの読み込みは Web プロセスで行い、同じ表の CSV よりずっと時間がかかります。Parquet の文字列の列は、すべての値が数でも文字列のままです（ファイルがそう宣言しているためです）。`DELTA_BYTE_ARRAY` で保存した文字列のリストの列は、読むまで大きさが分からないため、小さいもの以外は受け付けません。大きな `DELTA_BYTE_ARRAY` の文字列の列が多いファイルは数行ずつ読むため、100 万行で 1 分ほどかかることがあります。
 - 文書の ZIP から取り出すのは各文書のテキストだけです。PDF はテキスト層のみ（OCR はしないので、スキャンしたページからは何も取れません）で、順序はファイルに保存されたとおりです。Word は `.docx` の本文のみ（ヘッダー・フッター・脚注・コメントは読まず、`.doc` は読めません）。画像は読みません。読まなかったファイルは理由ごとの件数だけを示し、名前は示しません。OS やエディターが加えるファイル（`__MACOSX`、`.` で始まる名前、`~$` のロックファイル、`Thumbs.db`、`desktop.ini`）は数えずに除きます。上限は、1 万ファイル、PDF と Word は 1 ファイル 100 MiB（Word 本文の XML は 20 MiB）、1 文書のテキストは 10 MiB、PDF は 1 ファイル 2,000 ページ・60 秒、ZIP 全体で 4 分、展開した文書とそのテキストはそれぞれアップロードの上限までです。展開するのは無圧縮と Deflate の項目だけです。開くのにパスワードが必要な PDF は読みません（印刷やコピーだけを制限したものは読みます）。PDF の行は他の文書の行の後に並びます。読み取りの間はアップロードのリクエストが開いたままなので、リバースプロキシが先に打ち切ることがあります（読み取りのタイムアウトを延ばしてください）。
 - PDF は別のプロセスで解析し、1 ファイルごとの時間の上限と、Linux では 2 GiB のアドレス空間の上限を設けます（macOS は上限を適用しないため、細工した PDF がそれ以上のメモリを使うことがあります）。ZIP の展開、テキストと Word の読み取りは Web プロセスで行います。文書の ZIP は同時に 2 つまで読み込み、3 つ目はどれかが終わるまで受け付けません。

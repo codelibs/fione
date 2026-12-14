@@ -1050,3 +1050,33 @@ def test_data_the_model_learned_from_gets_no_score(
     done = run_job(submit(conn, owner, project, record, dataset))
     assert done.status is JobStatus.DONE, done.message
     assert "scores" not in done.result
+    assert done.result["scores_withheld"] is True
+
+
+def test_extra_data_is_still_known_after_its_training_job_is_deleted(
+    conn, run_job, owner, project, storage, settings
+):
+    df, _ = labelled(classifier())
+    dataset = add_dataset(conn, storage, project, df)
+    record = add_model(conn, storage, settings, project, classifier())
+    conn.execute(
+        "UPDATE models SET job_id = NULL, extra_dataset_ids_json = ? WHERE id = ?",
+        (json.dumps([dataset.id]), record.id),
+    )
+    conn.commit()
+
+    done = run_job(submit(conn, owner, project, record, dataset))
+    assert done.status is JobStatus.DONE, done.message
+    assert "scores" not in done.result and done.result["scores_withheld"] is True
+
+
+def test_the_predictions_keep_the_model_and_the_data_they_were_made_from(
+    conn, run_job, owner, project, record, dataset
+):
+    done = run_job(submit(conn, owner, project, record, dataset))
+
+    assert projects.get_dataset(conn, done.result["dataset_id"]).source == {
+        "kind": "batch_predict",
+        "model_id": record.id,
+        "dataset_ids": [dataset.id],
+    }
