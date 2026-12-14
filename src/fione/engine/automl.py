@@ -41,7 +41,9 @@ spec 5.1/5.7) and spends it in phases:
    that have a model (not Linear or the text models), each with other seeds; a pass's best trial
    joins the candidates as the next ``Family#N``, and the blend takes what helps. A family stops by
    itself after about 20 trials without gain, so without them a small table used a third of the
-   search time. With no time left, or with ``families`` named, nothing changes.
+   search time. With no time left, with ``families`` named, or with a ``cv_group_column``,
+   there are none: a score over groups can vary much with which groups are held out, and more
+   candidates chosen on it can fit those groups rather than new ones.
    The late families get what is left of the search time (that and what the base families
    leave), never the time of the later phases:
    each one the search time still left times its ``LATE_WEIGHTS`` (or ``TWEEDIE_WEIGHTS``)
@@ -283,7 +285,7 @@ EXTRA_WEIGHTS = {"LightGBM_Extra": 1.0}
 # passes over the families that have a model, each pass with other seeds (the sampler's and the
 # models'), so the search goes on until the time is used. Linear is left out
 # (its search is a few seconds and has run its course) and the text models, whose trials are
-# whole fits of the prose.
+# whole fits of the prose. None with a group column (see the module docstring).
 SEARCH_PASSES = 3
 PASS_SEED_STEP = 1009
 LATE_SHARE = 0.15  # of the search time is kept for the late families, when any applies
@@ -1991,7 +1993,8 @@ class AutoML:
         reserve = max(MIN_RESERVE_SECS, RESERVE_SHARE * left)
         # (the search's own score is squared error of the learned score, not the concordance)
         default_stopping = not survival and stopping_metric == metrics.automatic(task, c.quantile)
-        self.passes = 0 if self.explicit or survival else SEARCH_PASSES
+        grouped = c.cv_group_column is not None
+        self.passes = 0 if self.explicit or survival or grouped else SEARCH_PASSES
         results, logs, reasons, finished, errors = self._search(
             families,
             X,
