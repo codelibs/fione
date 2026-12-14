@@ -125,9 +125,9 @@ values and press **Predict**: the page shows the prediction of the row as it is 
 your values, with the class probabilities. An empty field is a gap. It tells what the model does
 with those values, not what changing them in the world would cause.
 
-**Search inputs.** **Search inputs** on a model's page (**View: Detailed**) looks for the inputs that
-make the prediction as high or as low as possible, or close to a value; for a classification, the
-probability of the class you pick. For each column choose **Keep**, **Vary in a range** (a number
+**Search inputs.** **Search inputs** on a model's page (**Open advanced details** on the summary
+leads there) looks for the inputs that make the prediction as high or as low as possible, or close to
+a value; for a classification, the probability of the class you pick. For each column choose **Keep**, **Vary in a range** (a number
 column, with **Whole numbers** for integers), **Vary among choices** (one per line) or **Fix to a
 value** (empty is a gap). At least one column is varied, at most 50, with at most 100 choices each.
 A kept column holds the value of the training row given in **Start from row (optional)**, else a

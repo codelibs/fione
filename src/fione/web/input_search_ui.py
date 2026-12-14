@@ -80,6 +80,40 @@ def _request(fields: list[dict], posted) -> tuple[dict, dict, list[str]]:
     return vary, fixed, wrong
 
 
+def _mistake(posted, goal: str, value: str, classification: bool) -> tuple | None:
+    """A common mistake of the posted form as ``(message key, column position or None)``, found
+    without the model so that it never waits for a search; ``search_inputs`` checks the rest."""
+    varied = [
+        (int(name[4:]), use)
+        for name in posted
+        if name.startswith("use.") and name[4:].isdecimal()
+        if (use := _text(posted, name)) in ("range", "choices")
+    ]
+    if not varied:
+        return "input_search.nothing_varied", None
+    for index, use in varied:
+        if use == "choices":
+            if not _text(posted, f"choices.{index}").strip():
+                return "input_search.no_choice", index
+            continue
+        low, high = (_text(posted, f"{end}.{index}").strip() for end in ("min", "max"))
+        if not low or not high:
+            return "input_search.no_range", index
+        try:
+            if _number(low) > _number(high):
+                return "input_search.min_over_max", index
+        except ValueError:
+            return "input_search.not_numbers", index
+    if goal == "closest":
+        try:
+            number = _number(value.strip())
+        except ValueError:
+            return "input_search.no_value", None
+        if classification and not 0 <= number <= 1:
+            return "input_search.not_probability", None
+    return None
+
+
 def _view(request: Request, conn, ctx: Ctx, record: ModelRecord, posted) -> Response:
     """The form; with ``posted`` values, the search's result too."""
     dataset = _training_data(conn, ctx, record)
@@ -99,12 +133,15 @@ def _view(request: Request, conn, ctx: Ctx, record: ModelRecord, posted) -> Resp
         "found": None,
     }
     error, status = None, 200
+    mistake = None
+    if posted is not None:
+        mistake = _mistake(posted, goal, value, record.task == "classification")
     live = request.app.state.live_models
     try:
         with refusals():
             live.check(record)
             # a search holds the model for seconds, so only one runs at a time
-            with (live.use if posted is None else live.search)(record) as model:
+            with (live.use if posted is None or mistake else live.search)(record) as model:
                 if len(model.columns) > MAX_COLUMNS:
                     raise Refused("input_search.too_wide")
                 view["classes"] = (
@@ -116,13 +153,11 @@ def _view(request: Request, conn, ctx: Ctx, record: ModelRecord, posted) -> Resp
                     for field in fields:
                         for name in _FIELDS:
                             field[name] = _text(posted, f"{name}.{field['index']}")
+                    if mistake:
+                        key, index = mistake
+                        named = index is not None and index < len(fields)
+                        raise Refused(key, fields[index]["name"] if named else None)
                     vary, fixed, wrong = _request(fields, posted)
-                    number = None
-                    if goal == "closest" and value.strip():
-                        try:
-                            number = _number(value.strip())
-                        except ValueError:
-                            number = value  # which the search refuses
                     if wrong:
                         raise Refused("input_search.not_numbers", ", ".join(wrong))
                     base = None
@@ -142,7 +177,7 @@ def _view(request: Request, conn, ctx: Ctx, record: ModelRecord, posted) -> Resp
                         model,
                         vary,
                         goal=goal,
-                        value=number,
+                        value=_number(value.strip()) if goal == "closest" else None,
                         class_name=class_name if view["classes"] else None,
                         fixed=fixed,
                         base=base,

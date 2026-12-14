@@ -1,4 +1,10 @@
-from test_whatif import opened, t
+import html
+import re
+
+import numpy as np
+import pandas as pd
+import pytest
+from test_whatif import added, opened, t
 
 from fione import i18n
 
@@ -60,14 +66,64 @@ def test_fixed_values_choices_and_a_starting_row(make_client):
     assert t("input_search.warning.outside_training", column=warned) in found
 
 
-def test_the_searchs_own_checks_are_shown(make_client):
+@pytest.mark.parametrize(
+    ("fields", "key", "column"),
+    [
+        ({}, "nothing_varied", False),
+        (LENGTH | {"min.2": ""}, "no_range", True),
+        (LENGTH | {"min.2": "7"}, "min_over_max", True),
+        ({"use.2": "choices", "choices.2": " \r\n"}, "no_choice", True),
+        (LENGTH | {"goal": "closest"}, "no_value", False),
+        (LENGTH | {"goal": "closest", "value": "2"}, "not_probability", False),
+    ],
+)
+def test_a_common_mistake_is_said_without_waiting_for_a_search(make_client, fields, key, column):
+    world, _, post = searched(make_client)
+    lock = world.client.app.state.live_models._searching
+    assert lock.acquire(blocking=False)
+    try:
+        page = post(**SETOSA | fields)
+    finally:
+        lock.release()
+    assert page.status_code == 422
+    said = t(f"input_search.{key}") + (" petal length (cm)" if column else "")
+    assert html.escape(said) in page.text and 'name="min.2"' in page.text
+
+
+def test_the_searchs_other_checks_are_shown(make_client):
     _, _, post = searched(make_client)
-    page = post(**SETOSA | LENGTH | {"min.2": "7"})
+    page = post(**SETOSA | LENGTH | {"min.2": "1.2", "max.2": "1.8", "int.2": "1"})
     assert page.status_code == 422
     assert t("input_search.failed") in page.text and "no value from min to max" in page.text
-    assert 'value="7"' in page.text and 'id="results"' not in page.text
-    nothing = post(**SETOSA)
-    assert nothing.status_code == 422 and "vary at least one column" in nothing.text
+    assert 'value="1.8"' in page.text and 'id="results"' not in page.text
+
+
+def test_the_goal_decides_which_input_is_best(make_client):
+    _, _, post = searched(make_client)
+    choices = {"use.2": "choices", "choices.2": "1.4\n5.5"}
+    best = {}
+    for goal in ("maximize", "minimize"):
+        page = post(**SETOSA | choices | {"goal": goal})
+        row = results(page).split("<tbody>")[1].split("</tr>")[0]
+        best[goal] = re.findall(r'<td class="cell-value">(.*?)</td>', row)
+    assert best == {"maximize": ["1.4"], "minimize": ["5.5"]}  # short petals: setosa
+
+
+def test_a_text_column_offers_its_values_and_a_number_is_predicted(make_client):
+    world, csrf, _ = opened(make_client)
+    x = np.random.default_rng(0).normal(size=120)
+    colour = np.where(np.arange(120) % 2, "red", "blue")
+    frame = pd.DataFrame({"colour": colour, "y": 10 * (colour == "red") + x})
+    url = added(world, frame) + "/input-search"
+    assert "blue\nred</textarea>" in world.client.get(url).text
+
+    data = {"csrf_token": csrf, "goal": "maximize", "use.0": "choices", "choices.0": "blue\nred"}
+    page = world.client.post(url, data=data)
+    assert page.status_code == 200, page.text
+    found = results(page)
+    assert t("input_search.col.prediction") in found and "%</strong>" not in found
+    first, second = found.split("<tbody>")[1].split("</tr>")[:2]
+    assert ">red<" in first and ">blue<" in second
 
 
 def test_bad_numbers_and_rows_are_named(make_client):
