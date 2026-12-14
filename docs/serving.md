@@ -189,9 +189,9 @@ training (so its probabilities differ from the example above):
   response is built, so two in flight can need about 0.5 GB with their bodies and contribution
   arrays. Leave room for it when you size the container.
   A plain request of 10,000 rows of 60 numbers takes about 40 MiB while it waits for the model,
-  but every key of every instance is parsed, so a 10 MiB body built to be large (deeply nested
-  values) takes about 200 MiB, and 16 of them about 3.5 GB. A lower `FIONE_SERVING_MAX_REQUESTS`
-  lowers that.
+  but every key of every instance is parsed, so a 10 MiB body built to be large (many small lists
+  or objects) takes about 200 MiB, and 16 of them about 3.5 GB. A lower
+  `FIONE_SERVING_MAX_REQUESTS` lowers that.
 - `"contributions"` must be `true`, `false` or `null` (400 otherwise). Without it, or with
   `false` or `null`, the response is exactly the same as before contributions existed.
 
