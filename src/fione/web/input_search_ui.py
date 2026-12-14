@@ -86,7 +86,7 @@ def _mistake(posted, goal: str, value: str, classification: bool) -> tuple | Non
     varied = [
         (int(name[4:]), use)
         for name in posted
-        if name.startswith("use.") and name[4:].isdecimal()
+        if name.startswith("use.") and len(name) <= 12 and name[4:].isdecimal()
         if (use := _text(posted, name)) in ("range", "choices")
     ]
     if not varied:
