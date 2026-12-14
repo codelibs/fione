@@ -126,6 +126,30 @@ def test_a_text_column_offers_its_values_and_a_number_is_predicted(make_client):
     assert ">red<" in first and ">blue<" in second
 
 
+def test_whole_number_columns_and_the_positive_class_are_preset(make_client):
+    world, csrf, _ = opened(make_client)
+    months = np.arange(120) % 48 + 1
+    score = np.linspace(0, 1, 120).round() * 1.0  # whole values, but not an integer column
+    frame = pd.DataFrame(
+        {"months": months, "score": score, "y": np.where(months > 24, "yes", "no")}
+    )
+    url = added(world, frame) + "/input-search"
+    page = world.client.get(url).text
+    assert 'name="min.0" inputmode="decimal" value="1"' in page
+    assert 'name="max.0" inputmode="decimal" value="48"' in page
+    assert re.search(r'name="int\.0" value="1" checked', page)
+    assert 'name="min.1" inputmode="decimal" value="0.0"' in page
+    assert not re.search(r'name="int\.1" value="1" checked', page)
+    assert '<option value="yes" selected' in page
+
+    data = {"csrf_token": csrf, "goal": "maximize", "class_name": "no"}
+    data |= {"use.0": "range", "min.0": "1", "max.0": "48", "use.1": "hold"}
+    page = world.client.post(url, data=data)
+    assert page.status_code == 200, page.text
+    assert '<option value="no" selected' in page.text  # the choice posted stays
+    assert not re.search(r'name="int\.0" value="1" checked', page.text)  # so does the unticked box
+
+
 def test_bad_numbers_and_rows_are_named(make_client):
     _, _, post = searched(make_client)
     page = post(**SETOSA | LENGTH | {"max.2": "inf"})
