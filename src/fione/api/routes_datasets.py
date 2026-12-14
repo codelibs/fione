@@ -252,7 +252,7 @@ def profile(
     target: str | None = Query(None, max_length=1000),
 ) -> dict:
     """Profile (EDA) of a sample of rows from across the dataset, at most 100,000 and fewer for
-    wide data (about 2 million cells): kinds, statistics,
+    wide data (about 2 million cells, but at least 500 rows): kinds, statistics,
     histograms, correlations and, with ``target``, leak suspects and ``derived`` (the number
     column and the category columns the target may be computed from, or null), ``paired`` (the
     two columns that fix it together, or null) and ``products`` (the pairs of number columns whose

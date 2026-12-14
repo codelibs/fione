@@ -1098,7 +1098,7 @@ def test_a_cell_longer_than_the_csv_modules_limit_is_read_in_its_columns(conn, s
 def test_a_json_line_over_the_cap_is_refused(conn, storage, project, monkeypatch):
     monkeypatch.setattr(ingest, "JSON_ARRAY_MAX_BYTES", 20)
     data = b'{"a": 1}\n{"a": "' + b"x" * 30 + b'"}\n'
-    with pytest.raises(IngestError, match="line 2 is over"):
+    with pytest.raises(IngestError, match="line 2 is over 20 characters"):
         load(conn, storage, project, data)
     assert storage.list("projects/") == []
 

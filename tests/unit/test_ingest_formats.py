@@ -2,11 +2,13 @@ import datetime
 import decimal
 import gzip
 import io
+import re
 import time
 import uuid
 import zipfile
 
 import openpyxl
+import openpyxl.chart
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -698,3 +700,113 @@ def test_unique_names_stays_quick_for_one_name_repeated():
     names = ingest.unique_names(["a"] * 40_000)
     assert time.perf_counter() - started < 5
     assert len(set(names)) == 40_000 and names[-1] == "a_40000"
+
+
+def sheet_types(data: bytes, types: dict[int, str]) -> bytes:
+    """``data`` with the relationship type of sheet number n changed to ``types[n]``."""
+    name = "xl/_rels/workbook.xml.rels"
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        rels = archive.read(name).decode()
+    for number, kind in types.items():
+        pattern = rf'relationships/worksheet"( Target="/?(?:xl/)?worksheets/sheet{number}\.xml")'
+        rels, found = re.subn(pattern, rf'relationships/{kind}"\1', rels)
+        assert found == 1
+    return with_parts(data, {name: rels.encode()})
+
+
+_WIDE_ROW = "<row>" + "<c/>" * 16_385 + "</row>"
+
+
+def test_every_sheet_is_checked_past_its_first_rows(conn, storage, project):
+    book = xlsx_bytes(["a"], [1], extra_sheet=True)
+    book = with_parts(book, {"xl/worksheets/sheet2.xml": sheet_xml(_WIDE_ROW)})
+    with pytest.raises(IngestError, match="more cells than a sheet"):
+        load(conn, storage, project, book)
+
+
+def test_a_sheet_typed_like_a_chart_sheet_does_not_stand_for_the_first_one(conn, storage, project):
+    book = xlsx_bytes(["a"], [1], extra_sheet=True)
+    book = with_parts(book, {"xl/worksheets/sheet2.xml": sheet_xml(_HEADER_ROW + _WIDE_ROW)})
+    book = sheet_types(book, {1: "chartsheets"})
+    with pytest.raises(IngestError, match="more cells than a sheet"):
+        load(conn, storage, project, book)
+
+
+def test_a_part_typed_like_a_chart_sheet_is_bounded_as_one(conn, storage, project, monkeypatch):
+    monkeypatch.setattr(workbook, "WHOLE_PART_BYTES", 20_000)
+    book = xlsx_bytes(["a"], [1], extra_sheet=True)
+    book = with_parts(book, {"xl/worksheets/sheet2.xml": sheet_xml("", "<x/>" * 6_000)})
+    book = sheet_types(book, {2: "chartsheets"})
+    with pytest.raises(IngestError, match="styles or other parts are too large"):
+        load(conn, storage, project, book)
+
+
+def chart_sheet_book() -> bytes:
+    book = openpyxl.Workbook()
+    for row in (["a", "b"], [1, 2], [3, 4]):
+        book.active.append(row)
+    chart = openpyxl.chart.BarChart()
+    chart.add_data(openpyxl.chart.Reference(book.active, min_col=2, min_row=1, max_row=3))
+    book.create_chartsheet("chart").add_chart(chart)
+    out = io.BytesIO()
+    book.save(out)
+    return out.getvalue()
+
+
+def test_a_workbook_with_a_chart_sheet_is_read(conn, storage, project):
+    ds, _ = load(conn, storage, project, chart_sheet_book())
+    assert (ds.n_rows, ds.n_cols) == (2, 2)
+
+
+@pytest.mark.parametrize("part", ["xl/drawings/drawing1.xml", "xl/charts/chart1.xml"])
+def test_what_a_chart_sheet_shows_is_bounded(conn, storage, project, monkeypatch, part):
+    book = chart_sheet_book()
+    with zipfile.ZipFile(io.BytesIO(book)) as archive:
+        xml = archive.read(part)
+    monkeypatch.setattr(workbook, "WHOLE_PART_BYTES", 20_000)
+    book = with_parts(book, {part: xml + b" " * 30_000})
+    with pytest.raises(IngestError, match="styles or other parts are too large"):
+        load(conn, storage, project, book)
+
+
+def test_a_chart_sheet_that_is_missing_is_left_out(conn, storage, project):
+    book = chart_sheet_book()
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(book)) as source, zipfile.ZipFile(out, "w") as target:
+        for info in source.infolist():
+            if info.filename != "xl/chartsheets/sheet1.xml":
+                target.writestr(info.filename, source.read(info))
+    ds, _ = load(conn, storage, project, out.getvalue())
+    assert ds.n_rows == 2
+
+
+def test_the_relationships_of_a_sheet_are_bounded(conn, storage, project, monkeypatch):
+    monkeypatch.setattr(workbook, "RELS_PART_BYTES", 2_000)
+    rels = (
+        b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        + b" " * 3_000
+        + b"</Relationships>"
+    )
+    book = with_parts(xlsx_bytes(["a"], [1]), {"xl/worksheets/_rels/sheet1.xml.rels": rels})
+    with pytest.raises(IngestError, match="styles or other parts are too large"):
+        load(conn, storage, project, book)
+
+
+def test_a_picture_that_names_an_outside_dtd_is_no_reason_to_refuse(conn, storage, project):
+    svg = (
+        b'<?xml version="1.0"?><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" '
+        b'"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd"><svg/>'
+    )
+    book = with_parts(xlsx_bytes(["a"], [1]), {"xl/media/image1.svg": svg})
+    ds, _ = load(conn, storage, project, book)
+    assert ds.n_rows == 1
+
+
+def test_no_sheet_is_read_to_find_its_size(conn, storage, project, monkeypatch):
+    # openpyxl keeps all it reads on the way to the size, the whole sheet if it states none
+    def never(_self):
+        raise AssertionError("a sheet was read for its size")
+
+    monkeypatch.setattr(openpyxl.worksheet._reader.WorkSheetParser, "parse_dimensions", never)
+    ds, _ = load(conn, storage, project, xlsx_bytes(["a"], [1], extra_sheet=True))
+    assert ds.n_rows == 1

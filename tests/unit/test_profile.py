@@ -1937,7 +1937,7 @@ def test_a_long_run_of_digits_is_told_from_a_date_quickly():
 
 def test_a_long_text_among_dates_is_read_as_no_date():
     dates = [f"2024-01-{d:02d}" for d in range(1, 29)]
-    values = pd.Series([*dates, "2024-01-01 " + "x" * 200])
+    values = pd.Series([*dates, "2024-01-01" + " " * 200])  # a date, but for its length
     parsed = parse_datetimes(values)
     assert parsed.notna().tolist() == [True] * 28 + [False]
 
