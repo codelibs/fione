@@ -1,7 +1,8 @@
 """Moving a trained model between installs: export it as a zip, import such a zip (spec 5.3).
 
-An export zip holds ``manifest.json`` and ``model.joblib`` (the artifact as stored) and
-``record.json`` (the row's metadata). Importing means accepting a pickle from outside, so:
+An export zip holds ``manifest.json`` and ``model.joblib`` (the artifact as stored, but see
+``unverified`` below) and ``record.json`` (the row's metadata). Importing means accepting a pickle
+from outside, so:
 
 * only an admin may do it;
 * the zip is handled strictly: three exact member names, per-member size caps enforced while
@@ -14,9 +15,11 @@ An export zip holds ``manifest.json`` and ``model.joblib`` (the artifact as stor
   re-signed under this install's secret so it loads normally, and the row is flagged
   ``trusted=0``.
 
-``record.json`` also carries ``trusted`` (a required bool): the stored flag is that value and
-the signature check ANDed, so an export of an unverified model never comes back as trusted
-and a record cannot vouch for a file whose signature fails. The record's key set is exact, so
+``record.json`` also carries ``trusted`` (a required bool): the stored flag is that value, the
+signature check and the absence of the manifest's ``unverified`` mark ANDed, so a record cannot
+vouch for a file whose signature fails. ``record.json`` is not signed, so the manifest of an
+export of an unverified model is signed anew with ``unverified: true``: such a model never
+comes back as trusted. The record's key set is exact, so
 exports without ``trusted`` are refused, except for the
 optional ``diagnostics``: written only when the model has them, required to be a version-1
 object of the manifest's task when present, holding only the engine's fields nested no deeper
@@ -39,6 +42,7 @@ import uuid
 import zipfile
 import zlib
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import BinaryIO
 
@@ -48,6 +52,7 @@ from fione.engine.artifact import (
     MANIFEST_FILE,
     MODEL_FILE,
     Manifest,
+    UntrustedArtifactError,
     resign_manifest,
     verify_artifact,
     verify_manifest_hmac,
@@ -124,7 +129,19 @@ def _record_json(record: ModelRecord) -> bytes:
     return json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8")
 
 
-def _write_export(storage: Storage, record: ModelRecord, out: BinaryIO) -> None:
+def _marked(text: bytes, secret: bytes) -> bytes:
+    """The manifest ``text`` with the ``unverified`` mark under its signature. One that is not
+    signed by this install stays as it is: signing it would vouch for it."""
+    try:
+        manifest = Manifest.from_json(text)
+    except UntrustedArtifactError:
+        return text
+    if not verify_manifest_hmac(manifest, secret):
+        return text
+    return resign_manifest(replace(manifest, unverified=True), secret).to_json().encode("utf-8")
+
+
+def _write_export(storage: Storage, record: ModelRecord, secret: bytes, out: BinaryIO) -> None:
     with zipfile.ZipFile(out, "w") as zf:
         for name, kind in ((MANIFEST_FILE, zipfile.ZIP_DEFLATED), (MODEL_FILE, zipfile.ZIP_STORED)):
             try:
@@ -132,14 +149,17 @@ def _write_export(storage: Storage, record: ModelRecord, out: BinaryIO) -> None:
             except KeyError as e:
                 raise ModelNotFound(f"model {record.id}: {name} is missing from storage") from e
             with source, zf.open(_info(name, kind), "w", force_zip64=name == MODEL_FILE) as dest:
-                shutil.copyfileobj(source, dest, CHUNK)
+                if name == MANIFEST_FILE and not record.trusted:
+                    dest.write(_marked(source.read(), secret))
+                else:
+                    shutil.copyfileobj(source, dest, CHUNK)
         zf.writestr(_info(RECORD_FILE, zipfile.ZIP_DEFLATED), _record_json(record))
 
 
 def export_model(
-    storage: Storage, record: ModelRecord, *, tmp_dir: Path | None = None
+    storage: Storage, record: ModelRecord, secret: bytes, *, tmp_dir: Path | None = None
 ) -> Iterator[bytes]:
-    """The model as a zip, in 1 MiB chunks.
+    """The model as a zip, in 1 MiB chunks; ``secret`` signs the mark of an unverified one.
 
     The zip is built in a temp file when the first chunk is asked for (so a generator that is
     never started makes nothing, and a missing object raises ``ModelNotFound`` from that first
@@ -148,7 +168,7 @@ def export_model(
     fd, path = tempfile.mkstemp(prefix="fione-export-", suffix=".zip", dir=tmp_dir)
     try:
         with os.fdopen(fd, "wb") as out:
-            _write_export(storage, record, out)
+            _write_export(storage, record, secret, out)
         with open(path, "rb") as f:
             while chunk := f.read(CHUNK):
                 yield chunk
@@ -440,7 +460,7 @@ def _store(
             stop_reason=fields["stop_reason"],
             storage_prefix=prefix,
             # The signature governs; the record can only lower trust, never raise it.
-            trusted=signed_here and fields["trusted"],
+            trusted=signed_here and fields["trusted"] and not manifest.unverified,
             config=fields["config"],
             leaderboard=fields["leaderboard"],
             trials=fields["trials"],

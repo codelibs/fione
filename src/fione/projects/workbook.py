@@ -14,6 +14,7 @@ from openpyxl.packaging.manifest import Manifest
 from openpyxl.packaging.relationship import get_rels_path
 from openpyxl.reader.excel import SHARED_STRINGS, ExcelReader, _find_workbook_part
 from openpyxl.reader.workbook import WorkbookParser
+from openpyxl.utils.cell import coordinate_to_tuple
 from openpyxl.worksheet._read_only import ReadOnlyWorksheet
 from openpyxl.xml.functions import fromstring
 
@@ -73,12 +74,13 @@ class WorkbookError(Exception):
 
 
 class WorkbookTooLarge(Exception):
-    """The workbook unpacks to more than the upload limit."""
+    """The workbook unpacks, or its rows pad out, to more than the upload limit."""
 
 
 def check_workbook(path: Path, max_bytes: int) -> None:
-    """Refuse a workbook that unpacks past ``max_bytes`` (``WorkbookTooLarge``), or one whose
-    parts would take openpyxl far more memory than their size (``WorkbookError``)."""
+    """Refuse a workbook that unpacks past ``max_bytes`` or whose first sheet has rows of more
+    cells than that once openpyxl pads them (``WorkbookTooLarge``), or one whose parts would
+    take openpyxl far more memory than their size (``WorkbookError``)."""
     with zipfile.ZipFile(path) as archive:
         members = archive.infolist()
         if sum(member.file_size for member in members) > max_bytes:
@@ -92,7 +94,7 @@ def check_workbook(path: Path, max_bytes: int) -> None:
                     raise WorkbookError("a sheet has too many links")
             elif name.endswith(".xml") and not name.startswith("xl/worksheets/"):
                 _cap(member, TEXTS_PART_BYTES)
-        _check_parts(archive)
+        _check_parts(archive, max_bytes)
 
 
 def _cap(member: zipfile.ZipInfo, cap: int) -> None:
@@ -100,7 +102,7 @@ def _cap(member: zipfile.ZipInfo, cap: int) -> None:
         raise WorkbookError("its styles or other parts are too large")
 
 
-def _check_parts(archive: zipfile.ZipFile) -> None:
+def _check_parts(archive: zipfile.ZipFile, max_bytes: int) -> None:
     """Every part openpyxl parses, each checked before anything parses it."""
     names = set(archive.namelist())
     _check_part(archive, _CONTENT_TYPES)
@@ -125,18 +127,52 @@ def _check_parts(archive: zipfile.ZipFile) -> None:
     ]
     if len(sheets) != len(set(sheets)):  # its relationships would be read once for each
         raise WorkbookError("two sheets name the same part")
-    for name in sheets:
+    for at, name in enumerate(sheets):
         rels = get_rels_path(name)
         if rels in names:
             _check_part(archive, rels)
-        _check_part(archive, name, item=_ROW)
+        # the rows of the first sheet are the ones read
+        _check_part(archive, name, item=_ROW, max_width=max_bytes if at == 0 else None)
 
 
-def _check_part(archive: zipfile.ZipFile, name: str, *, item: str | None = None) -> None:
+def _row_number(reference: str | None, before: int) -> int:
+    """The number openpyxl gives a row; 0 where it reads none and refuses the workbook."""
+    if reference is None:
+        return before + 1
+    try:
+        return int(reference)
+    except ValueError:
+        try:
+            number = float(reference)
+        except ValueError:
+            return 0
+        return int(number) if number.is_integer() else 0
+
+
+def _column(reference: str) -> int:
+    """The column openpyxl gives a cell of this reference; 0 where it reads none and refuses
+    the workbook."""
+    try:
+        return coordinate_to_tuple(reference)[1]
+    except ValueError:
+        return 0
+
+
+def _check_part(
+    archive: zipfile.ZipFile, name: str, *, item: str | None = None, max_width: int | None = None
+) -> None:
     """Read ``name`` through once: what the parser itself would hold of it, and what openpyxl
-    keeps of it, which is all but the content of each ``item`` it frees."""
+    keeps of it, which is all but the content of each ``item`` it frees.
+
+    With ``max_width``, the widths of its rows are added up as openpyxl's read-only reader
+    pads them: a row reaches to the column of its last cell, and one numbered below a row
+    before it is left out. Every cell of them takes at least a byte of the CSV they are
+    written to, so past ``max_width`` that would be refused too."""
     depth = item_depth = rows = 0
     cells = elements = text = other = other_text = 0
+    row = width = after = 0
+    reference = ""  # the last cell of the row that names its own, and the cells after it
+    next_row = 1
     seen = False
 
     def doctype(_name, _system, _public, has_internal_subset) -> None:
@@ -150,22 +186,29 @@ def _check_part(archive: zipfile.ZipFile, name: str, *, item: str | None = None)
 
     def start(tag: str, attributes: dict) -> None:
         nonlocal depth, item_depth, rows, cells, elements, text, other, other_text, seen
+        nonlocal row, reference, after
         seen = True
         if len(parser.intern) > NAMES:
             raise WorkbookError("a part uses too many different names")
         depth += 1
         size = sum(map(len, attributes.values()))
         if item_depth:
-            if item == _ROW and tag in _OF_A_SHEET:
+            if item == _ROW and (tag in _OF_A_SHEET or tag == _ROW):
                 raise WorkbookError("a row holds what only a sheet may")
             elements += 1
             text += size
-            cells += item == _ROW and depth == item_depth + 1
+            if item == _ROW and depth == item_depth + 1:
+                cells += 1
+                if attributes.get("r"):  # any child is read as a cell
+                    reference, after = attributes["r"], 0
+                else:
+                    after += 1
         elif tag == item:
             if item == _ROW:
                 if len(attributes) > ROW_ATTRIBUTES or size > ROW_ATTRIBUTE_TEXT:
                     raise WorkbookError("a row holds too much")
                 rows += 1
+                row, reference, after = _row_number(attributes.get("r"), row), "", 0
             item_depth, cells, elements, text = depth, 0, 0, 0
         else:
             other += 1
@@ -173,10 +216,15 @@ def _check_part(archive: zipfile.ZipFile, name: str, *, item: str | None = None)
         check()
 
     def end(_tag: str) -> None:
-        nonlocal depth, item_depth, seen
+        nonlocal depth, item_depth, seen, next_row, width
         seen = True
         if depth == item_depth:
             item_depth = 0
+            if max_width is not None and row >= next_row:
+                next_row = row + 1
+                width += (_column(reference) if reference else 0) + after
+                if width > max_width:
+                    raise WorkbookTooLarge
         depth -= 1
 
     def data(value: str) -> None:

@@ -113,6 +113,7 @@ def first_admin(body: FirstAdminIn, request: Request, response: Response, conn: 
     except auth_service.AlreadySetUp:
         raise already from None
     discard_setup_token(settings)
+    history.note_target(request, user=user.username, role=user.role.value)
     setup_log.warning("The first administrator %r was created.", user.username)
     return start_session(request, response, conn, user)
 

@@ -152,6 +152,17 @@ def _check_request(model: TrainedModel, rows: int, class_index: int | None) -> N
         raise ApiError(422, "invalid", f"class_index must be an integer in 0..{outputs - 1}")
 
 
+def _check_texts(frame: pd.DataFrame) -> None:
+    """Refuse rows whose long texts are too much to explain while a request waits."""
+    allowed = explain.text_rows(frame)
+    if len(frame) > allowed:
+        raise ApiError(
+            422,
+            "invalid",
+            f"these rows hold long texts: at most {allowed} of them are explained at a time here",
+        )
+
+
 @router.post("/models/{model_id}/contributions")
 @token_scopes(Scope.READ)  # computes and stores nothing
 def contributions(
@@ -161,7 +172,8 @@ def contributions(
     prediction: for the binary positive class, the predicted class (multiclass, unless
     ``class_index`` is given), or the value (regression). Rows are up to 100 ``instances``,
     or ``limit`` rows of ``dataset_id`` from ``offset`` (``row`` numbers them from 0 or
-    ``offset``); a model with many classes x columns allows fewer (422). The values are
+    ``offset``); a model with many classes x columns, or rows with long texts, allow fewer
+    (422). The values are
     approximate (combined over the ensemble), but always add up to ``prediction``, which for a
     regression is before any rounding or floor of the predicted value. Instances' values are
     scalars; numeric columns take numbers, not ``true``/``false``."""
@@ -185,6 +197,7 @@ def contributions(
                     body.limit,
                     columns,
                 )
+            _check_texts(frame)
             check_inputs(model, frame)
             c = explain.contributions(model, frame)
         slots = c.slots(body.class_index)

@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 
+from fione import history
 from fione.api.deps import Auth, Conn, request_host
 from fione.api.errors import ApiError
 from fione.api.routes_auth import change_own_password, start_session
@@ -221,6 +222,7 @@ def create_token(request: Request, conn: Conn, form: SmallForm) -> Response:
     record, secret = auth_service.create_token(
         conn, auth.user.id, name, scopes=scopes, expires_at=expires_at
     )
+    history.note_token(request, record)
     _handoff(request).put(_key(auth), {"id": record.id, "name": record.name, "secret": secret})
     return RedirectResponse("/account", 303)
 
@@ -234,6 +236,7 @@ def revoke_token(request: Request, conn: Conn, tid: str, form: SmallForm) -> Res
     if record is None or record.user_id != auth.user.id:
         raise UiError(404, "error.not_found")
     auth_service.revoke_token(conn, record.id)
+    history.note_token(request, record)
     return RedirectResponse("/account?done=revoked", 303)
 
 

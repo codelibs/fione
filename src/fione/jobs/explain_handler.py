@@ -109,7 +109,8 @@ def build_explanation(
     """The explanation payload of ``model`` on ``frame`` (version 1, strict JSON values).
 
     Importance comes from the contributions of at most ``IMPORTANCE_ROWS`` rows (fewer when
-    rows x classes x features would pass ``explain.CELLS``), stratified by the target
+    rows x classes x features would pass ``explain.CELLS``, or their texts
+    ``explain.TEXT_CHARS``), stratified by the target
     when ``frame`` has it and the model classifies. Partial dependence covers
     the ``PD_COLUMNS`` most important columns, on ``frame`` as the background (averaged over
     at most ``explain.pd_rows`` of its rows, as requests are), skipping a
@@ -121,6 +122,8 @@ def build_explanation(
     classify = model.task == "classification"
     limit = max(1, explain.contribution_rows(model, IMPORTANCE_ROWS))  # wide multiclass
     rows = _importance_rows(frame, model.target, classify, limit)
+    read = frame.iloc[rows][[c for c in model.columns if c in frame.columns]]
+    rows = rows[explain.text_sample(read)]  # fewer where the texts are long
     c = explain.contributions(model, frame.iloc[rows])
     importance = explain.global_importance(c)
     total = float(importance.sum())

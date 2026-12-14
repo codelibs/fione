@@ -790,3 +790,53 @@ def test_catboost_contributions_are_additive_with_a_frequency_column_read_as_str
     assert phi.shape == (n, 1, 2)
     margin = model.predict(view, prediction_type="RawFormulaVal", thread_count=1)
     assert_allclose(phi[:, 0].sum(-1) + bias[:, 0], margin, atol=1e-6)
+
+
+# --- long texts bound the rows one explanation reads ----------------------------------------
+
+
+def test_text_rows_stops_where_the_long_texts_pass_the_bound(monkeypatch):
+    monkeypatch.setattr(explain, "TEXT_CHARS", 1000)
+    frame = pd.DataFrame({"note": ["x" * 400, None, "y" * 400, "z" * 400], "n": range(4)})
+    assert explain.text_rows(frame) == 3
+    assert explain.text_rows(frame, copies=2) == 2
+    assert explain.text_rows(frame, added=300) == 2  # per row, its own length or not
+    assert explain.text_rows(frame.iloc[:0]) == 0
+    assert explain.text_rows(frame, copies=100) == 1  # one row whatever its length
+    assert explain.text_rows(frame, copies=100, least=3) == 3
+    assert explain.text_rows(frame, copies=100, least=10) == 4
+    # labels and names are no text, however many rows hold them
+    short = pd.DataFrame({"c": pd.Categorical(["a" * explain.LABEL_CHARS] * 100)})
+    assert explain.text_rows(short, copies=100) == 100
+
+
+def test_text_sample_takes_rows_from_all_over_the_frame(monkeypatch):
+    frame = pd.DataFrame({"note": ["x" * 400] * 100})
+    monkeypatch.setattr(explain, "TEXT_CHARS", 4000)
+    picked = explain.text_sample(frame)
+    assert len(picked) == 10 and list(picked) == sorted(set(picked))
+    assert picked.max() > 50
+    monkeypatch.setattr(explain, "TEXT_CHARS", 10**6)
+    assert list(explain.text_sample(frame)) == list(range(100))
+
+
+@pytest.mark.parametrize("column", ["<b>x</b>", "BiasTerm", "note"])
+def test_partial_dependence_takes_fewer_rows_of_long_texts_and_cuts_none(column, monkeypatch):
+    fit = _fit("binary")
+    background = _background(200)
+    background["note"] = [(note + " ") * 20 for note in background["note"]]
+    monkeypatch.setattr(explain, "TEXT_CHARS", 100_000)
+    seen = []
+    original = TrainedModel._predict
+
+    def reading(self, df):
+        seen.append(df["note"])
+        return original(self, df)
+
+    monkeypatch.setattr(TrainedModel, "_predict", reading)
+    result = partial_dependence(fit, background, column, max_rows=200)
+    [notes] = seen
+    assert 1 <= result.n_rows < 200
+    assert len(notes) == result.n_rows * len(result.grid)
+    assert notes.str.len().sum() <= 100_000
+    assert set(notes.dropna()) <= set(background["note"])  # whole texts, or none

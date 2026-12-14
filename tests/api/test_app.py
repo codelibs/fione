@@ -1,6 +1,7 @@
 """The app as a whole: health, docs, error shapes, the lifespan and concurrency."""
 
 import logging
+import re
 import threading
 
 import pyarrow as pa
@@ -29,6 +30,31 @@ def test_docs_and_schema_need_no_auth(client):
     assert client.get("/docs").status_code == 404 and client.get("/redoc").status_code == 404
     assert client.get("/api/docs/oauth2-redirect").status_code == 200
     assert client.get("/docs/oauth2-redirect").status_code == 404
+
+
+@pytest.mark.parametrize("path", ["/api/docs", "/api/docs/oauth2-redirect"])
+def test_the_api_reference_loads_nothing_from_elsewhere(client, path):
+    """Its assets are the app's own, and its policy allows no other and no inline script."""
+    r = client.get(path)
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
+    assert not re.search(r"""https?:|["'(=]//""", r.text)
+    scripts = re.findall(r"<script([^>]*)>(.*?)</script>", r.text, re.DOTALL)
+    assert scripts and all("src=" in tag and not body for tag, body in scripts)
+    linked = re.findall(r'(?:src|href)="([^"]*)"', r.text)
+    assert linked and all(url.startswith("/static/") for url in linked)
+    for url in linked:
+        assert client.get(url).status_code == 200, url
+    policy = r.headers["content-security-policy"]
+    assert "script-src 'self';" in policy and "style-src 'self';" in policy
+    assert "unsafe" not in policy and "http" not in policy
+    assert r.headers["x-content-type-options"] == "nosniff"
+
+
+def test_the_api_reference_points_at_the_schema_and_asks_no_validator(client):
+    page = client.get("/api/docs").text
+    assert 'data-schema="/api/openapi.json"' in page
+    assert 'data-oauth2-redirect="/api/docs/oauth2-redirect"' in page
+    assert "validatorUrl: null" in client.get("/static/js/api-docs.js").text
 
 
 def test_unknown_routes_and_methods_use_the_error_shape(client):

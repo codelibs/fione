@@ -1330,6 +1330,7 @@ def _why_view(request: Request, conn, job: Job, lang: str) -> dict:
                     frame = read_dataset_rows(_storage(request), dataset, 0, rows, columns)
                 except KeyError:  # storage: the file is gone (its message would name the key)
                     raise Refused("why.no_dataset") from None
+                frame = frame.iloc[: explain.text_rows(frame)]  # fewer of long texts
                 check_inputs(model, frame)
                 c = explain.contributions(model, frame)
     except Refused as e:

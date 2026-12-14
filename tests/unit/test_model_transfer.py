@@ -76,8 +76,8 @@ def add_model(env, model, name="m", prefix=None, secret=None):
     )
 
 
-def exported(env, record) -> bytes:
-    return b"".join(export_model(env.storage, record, tmp_dir=env.tmp))
+def exported(env, record, secret=None) -> bytes:
+    return b"".join(export_model(env.storage, record, secret or env.secret, tmp_dir=env.tmp))
 
 
 def parts(data: bytes) -> dict[str, bytes]:
@@ -750,7 +750,7 @@ def fake_record(env, record, prefix, size):
 
 def test_the_export_is_yielded_in_one_mebibyte_chunks(source, tmp_path):
     record = fake_record(source.env, source.record, "projects/x/models/big/", 2 * MIB + 5000)
-    chunks = list(export_model(source.env.storage, record, tmp_dir=tmp_path))
+    chunks = list(export_model(source.env.storage, record, source.secret, tmp_dir=tmp_path))
     assert len(chunks) == 3 and all(len(c) == MIB for c in chunks[:2]) and 0 < len(chunks[2]) <= MIB
     assert len(parts(b"".join(chunks))["model.joblib"]) == 2 * MIB + 5000
     assert list(tmp_path.iterdir()) == []
@@ -758,7 +758,7 @@ def test_the_export_is_yielded_in_one_mebibyte_chunks(source, tmp_path):
 
 def test_the_temp_file_exists_only_while_the_export_is_read(source, tmp_path):
     record = fake_record(source.env, source.record, "projects/x/models/temp/", 2 * MIB)
-    chunks = export_model(source.env.storage, record, tmp_dir=tmp_path)
+    chunks = export_model(source.env.storage, record, source.secret, tmp_dir=tmp_path)
     assert list(tmp_path.iterdir()) == []  # nothing is made before the first read
     next(chunks)
     assert len(list(tmp_path.iterdir())) == 1
@@ -769,7 +769,7 @@ def test_the_temp_file_exists_only_while_the_export_is_read(source, tmp_path):
 def test_a_consumer_that_fails_mid_read_leaves_no_temp_file(source, tmp_path):
     record = fake_record(source.env, source.record, "projects/x/models/fail/", 2 * MIB)
     with pytest.raises(RuntimeError):
-        for _ in export_model(source.env.storage, record, tmp_dir=tmp_path):
+        for _ in export_model(source.env.storage, record, source.secret, tmp_dir=tmp_path):
             raise RuntimeError("client went away")
     assert list(tmp_path.iterdir()) == []
 
@@ -780,12 +780,12 @@ def test_an_export_of_a_model_with_missing_objects_fails_readably(source, tmp_pa
     record = fake_record(source.env, source.record, prefix, 100)
     source.env.storage.delete(prefix + missing)
     with pytest.raises(models.ModelNotFound, match=str(record.id)):
-        b"".join(export_model(source.env.storage, record, tmp_dir=tmp_path))
+        b"".join(export_model(source.env.storage, record, source.secret, tmp_dir=tmp_path))
     assert list(tmp_path.iterdir()) == []
 
 
 def test_the_export_does_not_need_the_secret_or_unpickle(source, tmp_path, unpickles):
-    b"".join(export_model(source.env.storage, source.record, tmp_dir=tmp_path))
+    b"".join(export_model(source.env.storage, source.record, source.secret, tmp_dir=tmp_path))
     assert unpickles == []
 
 
@@ -983,3 +983,69 @@ def test_an_already_imported_name_is_imported_again(dest, source):
     first = do_import(dest, source.zip)
     second = do_import(dest, exported(dest, first))
     assert second.name == "日本語モデル (imported) (imported)"
+
+
+# --- the unverified mark is under the signature -----------------------------------------------
+
+
+def unverified(dest, source):
+    """A model of an unknown signer, imported on the admin's word."""
+    record = do_import(dest, source.zip, secret=FOREIGN_SECRET, trust_foreign=True)
+    assert record.trusted == 0
+    return record
+
+
+def test_editing_the_record_does_not_make_an_exported_unverified_model_trusted(dest, source):
+    data = exported(dest, unverified(dest, source), secret=FOREIGN_SECRET)
+    record = json.loads(parts(data)["record.json"]) | {"trusted": True}
+    again = do_import(
+        dest,
+        rebuilt(parts(data), record=json.dumps(record).encode()),
+        secret=FOREIGN_SECRET,
+    )
+    assert again.trusted == 0
+    verify_artifact(dest.storage, again.storage_prefix, FOREIGN_SECRET)
+
+
+def test_the_mark_stays_through_further_exports_and_imports(dest, source):
+    record = unverified(dest, source)
+    for _ in range(2):
+        data = exported(dest, record, secret=FOREIGN_SECRET)
+        assert json.loads(parts(data)["manifest.json"])["unverified"] is True
+        record = do_import(dest, data, secret=FOREIGN_SECRET)
+        assert record.trusted == 0
+        assert read_manifest(dest.storage, record.storage_prefix).unverified is True
+
+
+def test_removing_the_mark_breaks_the_signature(dest, source):
+    data = exported(dest, unverified(dest, source), secret=FOREIGN_SECRET)
+    manifest = json.loads(parts(data)["manifest.json"])
+    del manifest["unverified"]
+    record = json.loads(parts(data)["record.json"]) | {"trusted": True}
+    edited = rebuilt(
+        parts(data),
+        manifest=json.dumps(manifest).encode(),
+        record=json.dumps(record).encode(),
+    )
+    with pytest.raises(UntrustedArtifactError):
+        do_import(dest, edited, secret=FOREIGN_SECRET)
+    assert do_import(dest, edited, secret=FOREIGN_SECRET, trust_foreign=True).trusted == 0
+
+
+def test_a_mark_of_another_install_holds_after_the_model_is_vouched_for(tmp_path, dest, source):
+    data = exported(dest, unverified(dest, source), secret=FOREIGN_SECRET)
+    third = do_import(dest, data, trust_foreign=True)  # re-signed with yet another secret
+    manifest = verify_artifact(dest.storage, third.storage_prefix, dest.secret)
+    assert third.trusted == 0 and manifest.unverified is True
+
+
+@pytest.mark.parametrize("value", [False, 0, 1, "true", None])
+def test_a_manifest_takes_no_mark_but_true(dest, source, value):
+    manifest = json.loads(source.parts["manifest.json"]) | {"unverified": value}
+    manifest["hmac"] = _sign(manifest, dest.secret)
+    with pytest.raises(UntrustedArtifactError):
+        do_import(dest, rebuilt(source.parts, manifest=json.dumps(manifest).encode()))
+
+
+def test_a_trusted_model_is_exported_as_stored_without_a_mark(source):
+    assert "unverified" not in json.loads(source.parts["manifest.json"])

@@ -12,6 +12,7 @@ Deleting the project (from its dashboard) is the owner's too: the API's steps, s
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 
+from fione import history
 from fione.api.deps import Conn
 from fione.api.routes_projects import delete_project_and_jobs
 from fione.auth import service as auth_service
@@ -82,6 +83,7 @@ def share(request: Request, conn: Conn, pid: str, form: SmallForm) -> Response:
         params = {"username": username}
         error = f"members.error.{e.code}"
         return _view(request, conn, ctx, status=422, error=error, error_params=params, new=new)
+    history.note_target(request, user=username, access=access)
     return RedirectResponse(f"/projects/{ctx.project.id}/members?done=saved", 303)
 
 
@@ -89,10 +91,12 @@ def share(request: Request, conn: Conn, pid: str, form: SmallForm) -> Response:
 def unshare(request: Request, conn: Conn, pid: str, form: SmallForm) -> Response:
     ctx = _posted(request, conn, pid, form)
     username = field(form, "username")
+    held = dict(projects.list_members(conn, ctx.project.id)).get(username)  # before it goes
     if not projects.unshare_project(conn, ctx.auth.user, ctx.project.id, username):
         params = {"username": username[:200]}
         error = "members.error.not_member"
         return _view(request, conn, ctx, status=404, error=error, error_params=params)
+    history.note_target(request, user=username, access=held)
     return RedirectResponse(f"/projects/{ctx.project.id}/members?done=removed", 303)
 
 

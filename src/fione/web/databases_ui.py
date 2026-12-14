@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from starlette.datastructures import FormData
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from fione import history
 from fione.api.deps import Auth, Conn
 from fione.config import MAX_CONNECTION_NAME, DatabaseConnection
 from fione.projects import database_connections as registry
@@ -201,6 +202,7 @@ def add_connection(request: Request, conn: Conn, form: ConnectionForm) -> Respon
             errors["name"] = "connections.error.name_taken"
     if errors:
         return _list_view(request, conn, auth, status=422, values=values, errors=errors)
+    history.note_target(request, connection=values["name"])
     return RedirectResponse(f"{PAGE}?done=added", 303)
 
 
@@ -243,12 +245,15 @@ def save_connection(request: Request, conn: Conn, cid: str, form: ConnectionForm
             errors["password"] = "connections.error.password_again"
     if errors:
         return _edit_view(request, conn, auth, stored, status=422, values=values, errors=errors)
+    history.note_target(request, connection=stored.name)
     return RedirectResponse(f"{PAGE}?done=saved", 303)
 
 
 @router.post(PAGE + "/{cid}/delete")
 def delete_connection(request: Request, conn: Conn, cid: str, form: ConnectionForm) -> Response:
     _post_admin(request, conn, form)
-    if not registry.delete(conn, parse_id(cid)):
+    stored = _stored(conn, cid)  # its name, before it goes
+    if not registry.delete(conn, stored.id):
         raise UiError(404, "error.not_found")
+    history.note_target(request, connection=stored.name)
     return RedirectResponse(f"{PAGE}?done=deleted", 303)

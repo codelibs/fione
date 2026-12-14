@@ -14,6 +14,9 @@ margin space. Expanded features (datetime parts) count for their source column.
 
 Global importance is the rows' mean absolute contribution. Partial dependence and ICE curves
 vary one input column over a small grid on a sample of background rows.
+
+The features of a text cost by its length, so an explanation also takes fewer rows where the
+texts are long (``text_rows``); a text is never cut.
 """
 
 from dataclasses import dataclass
@@ -23,6 +26,7 @@ import numpy as np
 import pandas as pd
 import xgboost as xgb
 from catboost import Pool
+from pandas.api.types import is_numeric_dtype
 from scipy import sparse
 from scipy.special import expit, softmax
 from sklearn.base import is_classifier
@@ -59,6 +63,9 @@ PD_ROWS = 300  # most background rows it averages over
 ICE_ROWS = 50  # most single-row (ICE) curves it keeps
 THREADS = n_threads(PD_ROWS * PD_GRID)  # explanations make small predictions
 CELLS = 10_000_000  # rows x outputs x features of one explanation: 80 MB per float64 array
+# Characters of long texts one explanation reads: about 12 s with an ensemble of word models.
+TEXT_CHARS = 4 * 2**20
+LABEL_CHARS = 100  # a value no longer than this is a label or a name, and counts as no text
 
 
 def explained_outputs(model: TrainedModel) -> list:
@@ -104,6 +111,30 @@ def pd_rows(model: TrainedModel, rows: int, grid_size: int) -> int:
     """``rows``, lowered so that the rows x ``grid_size`` copies of the model's columns that
     ``partial_dependence`` predicts on stay within ``CELLS`` (at least 1)."""
     return max(1, min(rows, CELLS // (grid_size * _width(model, len(model.columns), False))))
+
+
+def _text_length(value) -> int:
+    return len(value) if isinstance(value, str) and len(value) > LABEL_CHARS else 0
+
+
+def text_rows(frame: pd.DataFrame, *, copies: int = 1, added: int = 0, least: int = 1) -> int:
+    """How many of the first rows of ``frame`` an explanation takes, so that the long texts it
+    reads stay within ``TEXT_CHARS``: each row is read ``copies`` times, and ``added`` more
+    characters of long text come with it over those. At least ``least`` rows, or all there
+    are."""
+    chars = np.full(len(frame), added, dtype=np.int64)
+    for _, column in frame.items():
+        if not is_numeric_dtype(column):
+            chars += copies * np.fromiter(map(_text_length, column), np.int64, len(column))
+    within = int(np.searchsorted(np.cumsum(chars), TEXT_CHARS, side="right"))
+    return max(within, min(least, len(frame)))
+
+
+def text_sample(frame: pd.DataFrame, *, least: int = 1) -> np.ndarray:
+    """The positions, in order, of as many rows of ``frame`` as ``text_rows`` allows, drawn
+    at random from all of it (all of them where the texts are short)."""
+    order = np.random.default_rng(0).permutation(len(frame))
+    return np.sort(order[: text_rows(frame.iloc[order], least=least)])
 
 
 def cap_threads(model: TrainedModel, threads: int = THREADS) -> TrainedModel:
@@ -604,8 +635,9 @@ def partial_dependence(
     columns, whole seconds for datetimes); categorical ones their ``grid_size − 1`` most
     frequent levels (ties by label; bool in False, True order), then missing. The curves use
     at most ``max_rows`` rows drawn with ``seed`` in random order, of which the first
-    ``ice_rows`` give the ICE curves, and one prediction over all their grid copies. ICE shows
-    ``class_index``, else the output whose average varies most.
+    ``ice_rows`` give the ICE curves, and one prediction over all their grid copies. Long texts
+    lower that number of rows (``text_rows``). ICE shows ``class_index``, else the output whose
+    average varies most.
     """
     _check_int("grid_size", grid_size, 2, PD_GRID)
     _check_int("max_rows", max_rows, 1, PD_ROWS)
@@ -631,6 +663,9 @@ def partial_dependence(
     rows = np.random.default_rng(seed).permutation(len(background))[:max_rows]
     needed = set(model.columns)
     used = [c for c in background.columns if c in needed]
+    others = background[[c for c in used if c != column]]
+    of_grid = sum(map(_text_length, values))  # each row is read once with every grid value
+    rows = rows[: text_rows(others.iloc[rows], copies=len(grid), added=of_grid)]
     frame = background[used].iloc[np.repeat(rows, len(grid))].reset_index(drop=True)
     frame[column] = np.tile(values, len(rows))
     if model.task == "regression":

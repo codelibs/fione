@@ -470,7 +470,8 @@ def model_request(world, method, template, csrf, objects=None):
     if path.endswith("/import"):
         with closing(connect(client)) as conn:
             record = models_service.get_model(conn, world.ids[world.q]["model"])
-        archive = b"".join(export_model(client.app.state.storage, record))
+        state = client.app.state
+        archive = b"".join(export_model(state.storage, record, state.secret))
         files = {"file": ("model.zip", archive, "application/zip")}
         return client.post(path, data=token, files=files, follow_redirects=False)
     return client.post(path, data=token, follow_redirects=False)

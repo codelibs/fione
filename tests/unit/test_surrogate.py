@@ -1,7 +1,10 @@
+import tracemalloc
+
 import numpy as np
 import pandas as pd
 import pytest
 
+from fione.engine import surrogate
 from fione.engine.surrogate import surrogate_tree
 
 
@@ -80,3 +83,38 @@ def test_a_split_on_gaps_is_said_as_such():
     assert found["tree"]["column"] == "x" and found["tree"]["threshold"] is None
     assert leaf(found["tree"], {"x": np.nan})["value"] == 5.0
     assert leaf(found["tree"], {"x": 1.0})["value"] == 1.0
+
+
+def test_the_inputs_are_one_float32_array_made_in_place():
+    values = np.random.default_rng(0).integers(0, 20, (2000, 100)).astype(str)
+    wide = pd.DataFrame(values, columns=[f"c{i}" for i in range(100)])
+    predicted = pd.Series(np.where(wide["c0"] == "1", "a", "b"))
+    tracemalloc.start()
+    try:
+        found = surrogate_tree(wide, predicted, True)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    cells = 2000 * 100 * 20  # one float32 array and the two parts of it: 8 bytes a cell
+    assert found["rows"] == 2000 and peak < cells * 10
+
+
+def test_a_table_of_very_many_inputs_is_read_on_fewer_rows(monkeypatch):
+    monkeypatch.setattr(surrogate, "CELLS", 1200)
+    df = rows()
+    predicted = pd.Series(np.where(df["age"] < 40, "buy", "no"))
+    found = surrogate_tree(df, predicted, True)  # age and the three cities
+    assert found["rows"] == 300 and found["fidelity"] > 0.95
+    assert found["left_out"] == ["note", "when"]
+    monkeypatch.setattr(surrogate, "CELLS", 1)
+    assert surrogate_tree(df, predicted, True)["rows"] == surrogate.MIN_ROWS
+
+
+@pytest.mark.parametrize("low", [0.1, 16_777_216.0, 1e9 + 0.25])
+def test_a_threshold_parts_numbers_that_float32_rounds(low):
+    high = low * 1.001
+    df = pd.DataFrame({"x": np.where(np.arange(100) % 2, high, low)})
+    predicted = pd.Series(np.where(df["x"] == low, "low", "high"))
+    found = surrogate_tree(df, predicted, True)
+    assert leaf(found["tree"], {"x": low})["value"] == "low"
+    assert leaf(found["tree"], {"x": high})["value"] == "high"

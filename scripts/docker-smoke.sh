@@ -64,6 +64,7 @@ check "first admin needed" grep -q '"needs_first_admin":true' <<<"$status"
 check "login page" curl -fsS "$base/login" -o /dev/null
 check "vendored htmx" curl -fsS "$base/static/vendor/htmx/htmx.min.js" -o /dev/null
 check "vendored echarts" curl -fsS "$base/static/vendor/echarts/echarts.min.js" -o /dev/null
+check "vendored swagger-ui" curl -fsS "$base/static/vendor/swagger-ui/swagger-ui-bundle.js" -o /dev/null
 token=$(sed -n 's/^FIONE_SETUP_TOKEN=//p' docker/e2e.env)
 admin=$(curl -fsS -c "$cookies" -H "Content-Type: application/json" \
     -d "{\"username\":\"smoke-admin\",\"password\":\"smoke-password-1\",\"setup_token\":\"$token\"}" \

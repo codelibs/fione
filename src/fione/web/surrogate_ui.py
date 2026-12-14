@@ -4,7 +4,8 @@ from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
 from fione.api.deps import Conn
-from fione.engine.surrogate import surrogate_tree
+from fione.engine.explain import text_sample
+from fione.engine.surrogate import MAX_CATEGORIES, surrogate_tree
 from fione.predict.batch import check_inputs
 from fione.projects import service as projects
 from fione.projects.ingest import read_dataset_spread
@@ -18,6 +19,9 @@ _WORDS = _REFUSALS | {"explain.failed": "rules.failed"}
 router = APIRouter(include_in_schema=False)
 
 ROWS = 2000  # of the training data, spread over it
+# However long the texts: with more rows than a column of categories has values, a text that
+# differs from row to row stays left out of the rules.
+LEAST_ROWS = MAX_CATEGORIES + 1
 
 
 @router.get("/projects/{pid}/models/{mid}/rules")
@@ -43,6 +47,8 @@ def rules(request: Request, conn: Conn, pid: str, mid: str) -> Response:
                 rows = read_dataset_spread(
                     request.app.state.storage, dataset, ROWS, read, per_group=ROWS
                 )
+                picked = text_sample(rows, least=LEAST_ROWS)  # fewer of long texts
+                rows = rows.iloc[picked].reset_index(drop=True)
                 check_inputs(model, rows)
                 predicted = model.predict(rows)
                 found = surrogate_tree(rows[columns], predicted, model.classes_ is not None)

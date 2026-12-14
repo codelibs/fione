@@ -901,3 +901,80 @@ def test_workbook_of_many_shared_texts_is_read(conn, storage, project, monkeypat
     book = with_shared_texts("<si><t>x</t></si>" * 1000)
     ds, _ = load(conn, storage, project, book)
     assert ds.n_rows == 1
+
+
+def cell(reference: str | None = None) -> str:
+    return "<c/>" if reference is None else f'<c r="{reference}"/>'
+
+
+def rows_of(*rows: tuple) -> str:
+    """Rows as XML: each a row number (or None for none) and the cells."""
+    return "".join(
+        f"<row{'' if number is None else f' r="{number}"'}>{''.join(cells)}</row>"
+        for number, *cells in rows
+    )
+
+
+def padded_cells(path) -> int:
+    """The cells openpyxl yields for the sheet the upload reads."""
+    with path.open("rb") as f:
+        book = openpyxl.load_workbook(f, read_only=True, data_only=True, keep_links=False)
+        sheet = book.worksheets[0]
+        sheet.reset_dimensions()
+        return sum(len(row) for row in sheet.iter_rows(values_only=True))
+
+
+_WIDE = cell("XFD1")
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        rows_of(*[(n, _WIDE) for n in range(1, 101)]),
+        rows_of(*[(None, _WIDE)] * 100),
+        rows_of((1, _WIDE, cell("B1")), (2, cell("B2"), _WIDE)),  # the last cell, not the widest
+        rows_of((1, cell("XFA1"), cell(), cell()), (2, cell(), cell(), _WIDE, cell())),
+        rows_of((5, _WIDE), (2, _WIDE), (5, _WIDE), (6, _WIDE), (None, _WIDE)),  # late rows: out
+        rows_of(("3.0", _WIDE), (None, _WIDE), (0, _WIDE), (-1, _WIDE), (5, _WIDE)),
+        rows_of((1, _WIDE, "<extLst/>"), (2, _WIDE, "<x/>"), (3, "<x r='XFA3'/>")),
+        rows_of((1, '<c r="xfd1"/>'), (2, '<c r=""/>', cell()), (3,), (9, _WIDE)),
+    ],
+    ids=["sparse", "unnumbered", "last-cell", "no-r", "out-of-order", "numbers", "other", "odd"],
+)
+def test_workbook_rows_are_measured_as_openpyxl_pads_them(tmp_path, rows):
+    path = tmp_path / "book.xlsx"
+    wide = rows_of((100_000, _WIDE), (100_001, _WIDE))  # so that the rows pass what unpacks
+    path.write_bytes(book_with_sheet(sheet_xml(rows + wide)))
+    total = padded_cells(path)
+    assert total > 30_000  # past what the parts unpack to
+    workbook.check_workbook(path, total)
+    with pytest.raises(workbook.WorkbookTooLarge):
+        workbook.check_workbook(path, total - 1)
+    with pytest.raises(ingest._TooLarge):  # what the CSV step would say of them all the same
+        with path.open("rb") as f:
+            book = openpyxl.load_workbook(f, read_only=True, data_only=True, keep_links=False)
+            sheet = book.worksheets[0]
+            sheet.reset_dimensions()
+            list(ingest._filled_rows(sheet.iter_rows(values_only=True), total - 1))
+
+
+def test_workbook_sparse_wide_rows_are_refused_before_openpyxl_pads_them(
+    conn, storage, project, monkeypatch
+):
+    book = book_with_sheet(sheet_xml(rows_of(*[(None, _WIDE)] * 2000)))
+    monkeypatch.setattr(openpyxl, "load_workbook", None)  # not reached
+    with pytest.raises(ValueError, match="too large once unpacked"):
+        load(conn, storage, project, book, max_bytes=10_000_000)
+
+
+def test_workbook_rows_of_a_sheet_that_is_not_read_do_not_count(conn, storage, project):
+    wide = sheet_xml(rows_of(*[(None, _WIDE)] * 100))
+    book = with_parts(xlsx_bytes(["a"], [1], extra_sheet=True), {"xl/worksheets/sheet2.xml": wide})
+    ds, _ = load(conn, storage, project, book, max_bytes=100_000)
+    assert (ds.n_rows, ds.n_cols) == (1, 1)
+
+
+def test_workbook_row_within_a_row_is_refused(conn, storage, project):
+    book = book_with_sheet(sheet_xml(_HEADER_ROW + "<row><row><c/></row></row>"))
+    with pytest.raises(IngestError, match="a row holds what only a sheet may"):
+        load(conn, storage, project, book)

@@ -830,3 +830,13 @@ def test_cancel_during_save_enqueues_no_explain_job(
     assert run_job(training_job, enabled).status is JobStatus.CANCELLED
     assert conn.execute("SELECT COUNT(*) FROM models").fetchone()[0] == 0
     assert explain_jobs(conn) == 0
+
+
+def test_long_texts_lower_the_rows_of_the_importance(
+    conn, run_job, owner, project, record, monkeypatch
+):
+    monkeypatch.setattr(explain, "text_sample", lambda frame, **kw: np.arange(0, len(frame), 10))
+    done = run_job(submit(conn, owner, project, record))
+    assert done.status is JobStatus.DONE, done.message
+    n = len(training_frame())
+    assert explanations.get_explanation(conn, record.id).payload["n_rows"] == len(range(0, n, 10))

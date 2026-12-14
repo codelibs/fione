@@ -786,3 +786,15 @@ def test_input_search_refuses(env):
     r = input_search(env, imported.id, SEARCH)
     assert r.status_code == 409 and r.json()["code"] == "untrusted", r.text
     assert "explain job" not in r.text
+
+
+def test_long_texts_lower_the_rows_one_request_explains(env, monkeypatch):
+    model = env.model(dataset_id=env.d)
+    monkeypatch.setattr(explain, "text_rows", lambda frame, **kw: 2)
+    assert contributions(env, model.id, {"instances": instances(slice(0, 2))}).status_code == 200
+    for body in ({"instances": instances()}, {"dataset_id": env.d, "limit": 3}):
+        r = contributions(env, model.id, body)
+        assert r.status_code == 422, r.text
+        assert r.json()["error"] == (
+            "these rows hold long texts: at most 2 of them are explained at a time here"
+        )

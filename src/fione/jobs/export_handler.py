@@ -6,6 +6,7 @@ import zipfile
 from contextlib import closing
 from typing import BinaryIO
 
+from fione.config import load_secret
 from fione.engine.events import Event
 from fione.jobs.handlers import JobContext, JobUserError, register_handler
 from fione.models import service as models_service
@@ -16,7 +17,7 @@ log = logging.getLogger(__name__)
 
 def _build(ctx: JobContext, records: list[models_service.ModelRecord], out: BinaryIO) -> bool:
     """Write the outer zip to ``out``; False if the job was cancelled before it was complete."""
-    total = len(records)
+    total, secret = len(records), load_secret(ctx.settings)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as outer:
         for done, record in enumerate(records, start=1):
             if ctx.should_stop():
@@ -24,7 +25,7 @@ def _build(ctx: JobContext, records: list[models_service.ModelRecord], out: Bina
             info = zipfile.ZipInfo(f"model-{record.id}.zip", date_time=(1980, 1, 1, 0, 0, 0))
             try:
                 with outer.open(info, "w", force_zip64=True) as member:
-                    with closing(export_model(ctx.storage, record)) as chunks:
+                    with closing(export_model(ctx.storage, record, secret)) as chunks:
                         for chunk in chunks:
                             member.write(chunk)
             except models_service.ModelNotFound as e:
