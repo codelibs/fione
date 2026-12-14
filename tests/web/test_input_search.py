@@ -1,10 +1,11 @@
 import html
 import re
+from contextlib import closing
 
 import numpy as np
 import pandas as pd
 import pytest
-from test_whatif import added, opened, t
+from test_whatif import added, connect, opened, t
 
 from fione import i18n
 
@@ -33,6 +34,7 @@ def test_the_form_has_the_columns_and_the_training_range(make_client):
     assert page.status_code == 200
     assert 'name="min.2" inputmode="decimal" value="1.0"' in page.text
     assert '<option value="setosa"' in page.text and 'id="results"' not in page.text
+    assert '<option value="versicolor" selected' not in page.text  # only two classes have a preset
     model = world.path("/projects/{p}/models/{model}")
     assert f'href="{model}/input-search"' in world.client.get(model).text
 
@@ -124,6 +126,36 @@ def test_a_text_column_offers_its_values_and_a_number_is_predicted(make_client):
     assert t("input_search.col.prediction") in found and "%</strong>" not in found
     first, second = found.split("<tbody>")[1].split("</tr>")[:2]
     assert ">red<" in first and ">blue<" in second
+
+
+def test_whole_number_columns_and_the_positive_class_are_preset(make_client):
+    world, csrf, _ = opened(make_client)
+    months = np.arange(120) % 48 + 1
+    score = np.linspace(0, 1, 120).round() * 1.0  # whole values, but not an integer column
+    frame = pd.DataFrame(
+        {"months": months, "score": score, "y": np.where(months > 24, "yes", "no")}
+    )
+    url = added(world, frame) + "/input-search"
+    page = world.client.get(url).text
+    assert 'name="min.0" inputmode="decimal" value="1"' in page
+    assert 'name="max.0" inputmode="decimal" value="48"' in page
+    assert re.search(r'name="int\.0" value="1" checked', page)
+    assert 'name="min.1" inputmode="decimal" value="0.0"' in page
+    assert not re.search(r'name="int\.1" value="1" checked', page)
+    assert '<option value="yes" selected' in page
+
+    data = {"csrf_token": csrf, "goal": "maximize", "class_name": "no"}
+    data |= {"use.0": "range", "min.0": "1", "max.0": "48", "use.1": "hold"}
+    page = world.client.post(url, data=data)
+    assert page.status_code == 200, page.text
+    assert '<option value="no" selected' in page.text  # the choice posted stays
+    assert not re.search(r'name="int\.0" value="1" checked', page.text)  # so does the unticked box
+
+    with closing(connect(world.client)) as conn, conn:
+        conn.execute("UPDATE models SET dataset_id = NULL WHERE name = 'based'")
+    page = world.client.get(url)  # without the training data, no column is known to be whole
+    assert page.status_code == 200
+    assert 'name="max.0" inputmode="decimal" value="48.0"' in page.text
 
 
 def test_bad_numbers_and_rows_are_named(make_client):

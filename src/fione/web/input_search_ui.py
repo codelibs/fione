@@ -46,13 +46,17 @@ def _training_data(conn, ctx: Ctx, record: ModelRecord) -> Dataset | None:
     return dataset if dataset.project_id == ctx.project.id else None
 
 
-def _blank(model, index: int, column: str) -> dict:
-    """A column's form before anything is typed: the training range and values."""
+def _blank(model, index: int, column: str, whole: set[str]) -> dict:
+    """A column's form before anything is typed: the training range and values. ``whole`` names
+    the columns of whole numbers."""
     low, high = model.prep.ranges.get(column, ("", ""))
     learned = model.prep.categories.get(column, model.prep.frequencies.get(column))
     choices = "\n".join(map(str, learned)) if learned and len(learned) <= MAX_CHOICES else ""
     numeric = column in model.prep.numeric_columns
-    values = ("hold", str(low), str(high), "", "" if numeric else choices, "")
+    integer = numeric and column in whole and column in model.prep.ranges
+    if integer:
+        low, high = int(low), int(high)
+    values = ("hold", str(low), str(high), "1" if integer else "", "" if numeric else choices, "")
     return {"name": column, "index": index, "numeric": numeric} | dict(
         zip(_FIELDS, values, strict=True)
     )
@@ -144,10 +148,13 @@ def _view(request: Request, conn, ctx: Ctx, record: ModelRecord, posted) -> Resp
             with (live.use if posted is None or mistake else live.search)(record) as model:
                 if len(model.columns) > MAX_COLUMNS:
                     raise Refused("input_search.too_wide")
-                view["classes"] = (
-                    [str(k) for k in model.classes_] if model.classes_ is not None else []
-                )
-                fields = [_blank(model, i, c) for i, c in enumerate(model.columns)]
+                classes = [str(k) for k in model.classes_] if model.classes_ is not None else []
+                view["classes"] = classes
+                if posted is None and len(classes) == 2:
+                    view["class_name"] = classes[1]  # the positive class of the model's page
+                schema = dataset.schema if dataset else []
+                whole = {name for name, dtype in schema if dtype.startswith(("int", "uint"))}
+                fields = [_blank(model, i, c, whole) for i, c in enumerate(model.columns)]
                 view["fields"] = fields
                 if posted is not None:
                     for field in fields:
