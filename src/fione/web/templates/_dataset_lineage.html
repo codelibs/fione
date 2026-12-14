@@ -1,0 +1,22 @@
+{% macro item(kind, found) -%}
+{% if found.name is none %}{{ t('lineage.deleted', id=found.id) }}{% else %}<a href="/projects/{{ ctx.project.id }}/{{ kind }}/{{ found.id }}">{{ found.name }}</a>{% endif %}
+{%- endmacro %}
+{% set source = lineage.source %}
+<section class="card card-padded stack" id="lineage" aria-labelledby="lineage-title">
+  <h2 class="section-header__title" id="lineage-title">{{ t('lineage.title') }}</h2>
+  <dl class="facts facts-stacked">
+    {% if dataset.digest %}<div><dt>{{ t('lineage.fingerprint') }}</dt><dd><code title="{{ dataset.digest }}">{{ dataset.digest[:12] }}</code></dd></div>{% endif %}
+    {% if source %}
+    <div><dt>{{ t('lineage.made_by') }}</dt><dd class="cell-value">
+      {% if source.kind == "module" %}{{ t('lineage.by_module', module=source.module) }}
+      {% elif source.kind == "batch_predict" %}{{ t('lineage.by_prediction') }} ({{ item("models", source.model) }})
+      {% elif source.kind == "database" %}{{ t('lineage.by_database', connection=source.connection) }}
+      {% endif %}
+    </dd></div>
+    {% if source.datasets %}<div><dt>{{ t('lineage.made_from') }}</dt><dd class="cell-value">{% for d in source.datasets %}{{ item("datasets", d) }}{% if not loop.last %}, {% endif %}{% endfor %}</dd></div>{% endif %}
+    {% endif %}
+    {% if lineage.made %}<div><dt>{{ t('lineage.made_into') }}</dt><dd class="cell-value">{% for d in lineage.made %}{{ item("datasets", d) }}{% if not loop.last %}, {% endif %}{% endfor %}</dd></div>{% endif %}
+    {% if lineage.models %}<div><dt>{{ t('lineage.models') }}</dt><dd class="cell-value">{% for m in lineage.models %}{{ item("models", m) }}{% if not loop.last %}, {% endif %}{% endfor %}</dd></div>{% endif %}
+    {% if lineage.same %}<div><dt>{{ t('lineage.same_data') }}</dt><dd class="cell-value">{% for d in lineage.same %}{{ item("datasets", d) }}{% if not loop.last %}, {% endif %}{% endfor %}</dd></div>{% endif %}
+  </dl>
+</section>

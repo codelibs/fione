@@ -488,3 +488,13 @@ def test_upload_reads_a_json_file(client, owner, project):
         {"name": "label", "type": "string"},
         {"name": "emb", "type": "string"},
     ]
+
+
+def test_a_dataset_answers_with_its_fingerprint_and_source(client, owner, project):
+    first = upload(client, project, headers=owner).json()
+    again = upload(client, project, name="again", headers=owner).json()
+
+    assert len(first["digest"]) == 64 and again["digest"] == first["digest"]
+    assert first["source"] is None
+    shown = client.get(f"{base(project)}/{first['id']}", headers=owner).json()
+    assert (shown["digest"], shown["source"]) == (first["digest"], None)

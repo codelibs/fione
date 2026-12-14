@@ -867,3 +867,21 @@ def test_a_failing_cleanup_after_the_store_leaves_no_dataset(
     assert done.status is JobStatus.FAILED and done.message == "OSError: cleanup failed"
     assert projects.list_datasets(conn, project.id) == [dataset]
     assert len(dataset_objects(storage, project)) == 1
+
+
+def test_the_output_keeps_the_datasets_it_was_made_from(
+    conn, run_job, owner, project, dataset, storage
+):
+    extra = add_dataset(conn, storage, project, pd.DataFrame({"y": range(30)}), "extra")
+    one = run_job(submit(conn, owner, project, dataset, "sort", {"column": "a"}))
+    two = run_job(submit(conn, owner, project, dataset, "cbind", {"other_dataset_id": extra.id}))
+
+    assert projects.get_dataset(conn, one.result["dataset_id"]).source == {
+        "kind": "module",
+        "module": "sort",
+        "dataset_ids": [dataset.id],
+    }
+    assert projects.get_dataset(conn, two.result["dataset_id"]).source["dataset_ids"] == [
+        dataset.id,
+        extra.id,
+    ]

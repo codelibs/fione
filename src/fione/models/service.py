@@ -56,6 +56,7 @@ class ModelRecord:
     description: str = ""
     aliases: tuple[str, ...] = ()  # the names pointing here (fione.models.aliases), sorted
     parent_model_id: int | None = None  # the model whose settings this one was trained with
+    dataset_digest: str | None = None  # of the training data, kept when the dataset is deleted
     extra_dataset_ids: tuple[int, ...] = ()  # other datasets it learned from
 
 
@@ -94,6 +95,7 @@ def _record(row: sqlite3.Row) -> ModelRecord:
         description=row["description"],
         aliases=_names(row["alias_names"]),
         parent_model_id=row["parent_model_id"],
+        dataset_digest=row["dataset_digest"],
         extra_dataset_ids=tuple(json.loads(row["extra_dataset_ids_json"] or "[]")),
     )
 
@@ -198,9 +200,10 @@ def insert_model(
         "INSERT INTO models (project_id, dataset_id, job_id, name, task, target, best_model,"
         " stop_reason, storage_prefix, trusted, config_json, leaderboard_json, trials_json,"
         " metrics_json, importance_json, created_at, diagnostics_json, extra_dataset_ids_json,"
-        " parent_model_id)"
+        " parent_model_id, dataset_digest)"
         " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
-        " (SELECT id FROM models WHERE id = ?))",  # a parent deleted meanwhile is none
+        " (SELECT id FROM models WHERE id = ?),"  # a parent deleted meanwhile is none
+        " (SELECT digest FROM datasets WHERE id = ?))",
         (
             project_id,
             dataset_id,
@@ -221,6 +224,7 @@ def insert_model(
             _diagnostics_json(diagnostics),
             _dumps(extra_dataset_ids) if extra_dataset_ids else None,
             parent_model_id,
+            dataset_id,
         ),
     )
     return get_model(conn, cur.lastrowid)

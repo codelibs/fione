@@ -195,6 +195,7 @@ def batch_predict(ctx: JobContext) -> None:
             DatasetType.PREDICT,
             _watched(ctx, chunks, len(frame)),
             fallback_types=fallback,
+            source={"kind": "batch_predict", "model_id": record.id, "dataset_ids": [dataset.id]},
         )
     except _Cancelled:  # nothing was stored: the worker records the job as CANCELLED
         return

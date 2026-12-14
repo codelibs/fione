@@ -1781,5 +1781,17 @@
   "connections.error.password_again": "Type the password again: the database type, host, port or user changes, or the TLS mode is lowered.",
   "connections.error.tls": "Choose a TLS mode.",
   "connections.error.timeout_secs": "Enter a time limit from 1 to 3600 seconds.",
-  "connections.error.projects": "Choose from the listed projects."
+  "connections.error.projects": "Choose from the listed projects.",
+  "lineage.title": "Lineage",
+  "lineage.fingerprint": "Fingerprint",
+  "lineage.model_fingerprint": "Fingerprint of the training data",
+  "lineage.made_by": "Made by",
+  "lineage.by_module": "Module {module}",
+  "lineage.by_prediction": "Batch prediction",
+  "lineage.by_database": "Database connection {connection}",
+  "lineage.made_from": "Made from",
+  "lineage.made_into": "Made from this data",
+  "lineage.models": "Models trained on this data",
+  "lineage.same_data": "Other datasets with the same data",
+  "lineage.deleted": "Deleted (#{id})"
 }

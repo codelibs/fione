@@ -204,6 +204,7 @@ def test_a_postgresql_result_becomes_a_dataset(conn, settings, owner, project, m
     assert (job.status, job.message) == (JobStatus.DONE, None)
     ((dataset,), _) = stored(conn, settings, project)
     assert job.result == {"dataset_id": dataset.id, "n_rows": 250}
+    assert dataset.source == {"kind": "database", "connection": "sales"}
     assert dataset.schema == [
         ("i", "int64"),
         ("price", "double"),

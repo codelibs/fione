@@ -55,6 +55,9 @@ class Dataset:
     schema: list[tuple[str, str]]
     key: str
     created_at: str
+    digest: str | None = None  # SHA-256 of the stored file: equal means the same data
+    # what made it: {"kind", "dataset_ids", "model_id", "module", "connection"}; None: uploaded
+    source: dict | None = None
 
 
 def _project(row: sqlite3.Row) -> Project:
@@ -74,6 +77,8 @@ def _dataset(row: sqlite3.Row) -> Dataset:
         schema=[(name, dtype) for name, dtype in json.loads(row["schema_json"])],
         key=row["storage_key"],
         created_at=row["created_at"],
+        digest=row["digest"],
+        source=None if row["source_json"] is None else json.loads(row["source_json"]),
     )
 
 
@@ -223,12 +228,16 @@ def add_dataset(
     schema: list[tuple[str, str]],
     key: str,
     dataset_id: int | None = None,
+    *,
+    digest: str | None = None,
+    source: dict | None = None,
 ) -> Dataset:
     """Record a dataset whose data is already stored under ``key``."""
     cur = conn.execute(
         "INSERT INTO datasets"
-        " (id, project_id, name, type, n_rows, n_cols, schema_json, storage_key)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        " (id, project_id, name, type, n_rows, n_cols, schema_json, storage_key,"
+        " digest, source_json)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             dataset_id,
             project_id,
@@ -238,6 +247,8 @@ def add_dataset(
             n_cols,
             json.dumps(schema),
             key,
+            digest,
+            None if source is None else json.dumps(source),
         ),
     )
     return get_dataset(conn, cur.lastrowid)
@@ -279,6 +290,25 @@ def get_dataset(conn: sqlite3.Connection, dataset_id: int) -> Dataset:
     if row is None:
         raise DatasetNotFound(dataset_id)
     return _dataset(row)
+
+
+def datasets_made_from(conn: sqlite3.Connection, dataset: Dataset) -> list[Dataset]:
+    """The datasets of the project that were made from ``dataset``."""
+    rows = conn.execute(
+        "SELECT DISTINCT d.* FROM datasets d, json_each(d.source_json, '$.dataset_ids') j"
+        " WHERE d.project_id = ? AND j.value = ? ORDER BY d.id",
+        (dataset.project_id, dataset.id),
+    ).fetchall()
+    return [_dataset(r) for r in rows]
+
+
+def datasets_with_same_data(conn: sqlite3.Connection, dataset: Dataset) -> list[Dataset]:
+    """The other datasets of the project whose stored data is that of ``dataset``."""
+    rows = conn.execute(
+        "SELECT * FROM datasets WHERE project_id = ? AND digest = ? AND id != ? ORDER BY id",
+        (dataset.project_id, dataset.digest, dataset.id),
+    ).fetchall()
+    return [_dataset(r) for r in rows]
 
 
 def delete_dataset(conn: sqlite3.Connection, storage: Storage, dataset_id: int) -> None:
