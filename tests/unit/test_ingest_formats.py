@@ -1,6 +1,8 @@
 import datetime
 import decimal
 import gzip
+import importlib
+import inspect
 import io
 import re
 import time
@@ -901,3 +903,16 @@ def test_workbook_of_many_shared_texts_is_read(conn, storage, project, monkeypat
     book = with_shared_texts("<si><t>x</t></si>" * 1000)
     ds, _ = load(conn, storage, project, book)
     assert ds.n_rows == 1
+
+
+@pytest.mark.parametrize(
+    ("module", "method"),
+    [
+        ("openpyxl.worksheet._read_only", "_get_size"),
+        ("openpyxl.reader.excel", "read_chartsheet"),
+    ],
+)
+def test_openpyxl_still_has_what_the_workbook_check_switches_off(module, method):
+    # a rename would leave the replacement unused without any error
+    source = inspect.getsource(importlib.import_module(module))
+    assert f"def {method}(self" in source and f"self.{method}(" in source
