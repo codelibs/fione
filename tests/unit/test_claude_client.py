@@ -348,3 +348,49 @@ def test_claude_changed_prefix_drops_the_thinking_block(fake_llm, caplog):
     response = httpx.post(f"{fake.origin}/v1/messages", json=body, headers=headers)
     assert response.status_code == 400
     assert "bound to a different conversation" in response.json()["error"]["message"]
+
+
+def _without_ids(thinking: str, dataset_id: int):
+    """A reply of a server that sends tool calls with no id."""
+    block = {"type": "tool_use", "name": "describe_dataset", "input": {"dataset_id": dataset_id}}
+    events = [
+        {"type": "message_start", "message": {"usage": {"input_tokens": 1}}},
+        {"type": "content_block_start", "index": 0,
+         "content_block": {"type": "thinking", "thinking": thinking, "signature": "s"}},
+        {"type": "content_block_start", "index": 1, "content_block": block},
+        {"type": "message_delta", "delta": {"stop_reason": "tool_use"}},
+        {"type": "message_stop"},
+    ]  # fmt: skip
+    return "".join(f"data: {json.dumps(e)}\n\n" for e in events).encode()
+
+
+@pytest.mark.parametrize("ids", ["left out", "repeated"])
+def test_claude_keeps_each_conversations_reply_apart(ids):
+    sent = []
+    replies = iter([_without_ids("of the first", 1), _without_ids("of the second", 2)] * 2)
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        body = next(replies)
+        if ids == "repeated":
+            body = body.replace(
+                b'"type": "tool_use", "name"', b'"type": "tool_use", "id": "t", "name"'
+            )
+        return httpx.Response(200, content=body)
+
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    client = ClaudeClient("http://llm.test", "m", api_key=KEY, http=http)
+    asked = [[{"role": "user", "content": text}] for text in ("first?", "second?")]
+    calls = [_complete(client, messages, tools=[TOOL]).tool_calls[0] for messages in asked]
+    first = {"id": calls[0].id, "function": {"name": calls[0].name, "arguments": "{}"}}
+    _complete(
+        client,
+        [
+            *asked[0],
+            {"role": "assistant", "content": None, "tool_calls": [first]},
+            {"role": "tool", "tool_call_id": calls[0].id, "content": "{}"},
+        ],
+        tools=[TOOL],
+    )
+    body = json.dumps(sent[-1])
+    assert "of the first" in body and "of the second" not in body

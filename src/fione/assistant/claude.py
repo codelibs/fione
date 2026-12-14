@@ -23,6 +23,7 @@ that block and the ones after it instead of refusing the request.
 import json
 import logging
 import threading
+import uuid
 from collections import OrderedDict
 from collections.abc import Callable
 
@@ -168,7 +169,9 @@ class _Reply:
                     raise LlmError("protocol", "the server sent invalid tool arguments") from None
                 if not isinstance(value, dict):
                     raise LlmError("protocol", "the server sent invalid tool arguments")
-                id_ = block["id"] if isinstance(block.get("id"), str) else f"call_{index}"
+                # a server's own id when it gives one; never one that another reply could have
+                given = block.get("id")
+                id_ = given if isinstance(given, str) else f"call_{uuid.uuid4().hex}"
                 calls.append(ToolCall(id_, block["name"], arguments or "{}"))
                 use = {"type": "tool_use", "id": id_, "name": block["name"], "input": value}
                 blocks.append(use)
@@ -178,10 +181,17 @@ class _Reply:
         return completion, blocks
 
 
+def _reply_key(messages: list[dict], ids: list[str]) -> tuple:
+    """What a reply is kept under: the question of its turn and the ids of its tool calls. One
+    client serves every user, and a server may repeat ids from one conversation to another."""
+    asked = [m.get("content") for m in messages if m.get("role") == "user"]
+    return (asked[-1] if asked else None, *ids)
+
+
 class ClaudeClient(HttpClient):
     def __init__(self, base_url: str, model: str, **options):
         super().__init__(base_url, model, **options)
-        self._replies: OrderedDict[tuple[str, ...], list[dict]] = OrderedDict()
+        self._replies: OrderedDict[tuple, list[dict]] = OrderedDict()
         self._lock = threading.Lock()  # one client serves the turns of several threads
 
     def complete(
@@ -241,8 +251,9 @@ class ClaudeClient(HttpClient):
             )  # fmt: skip
         completion, blocks = reply.done()
         if completion.tool_calls:
+            key = _reply_key(messages, [c.id for c in completion.tool_calls])
             with self._lock:
-                self._replies[tuple(c.id for c in completion.tool_calls)] = blocks
+                self._replies[key] = blocks
                 while len(self._replies) > MAX_KEPT_REPLIES:
                     self._replies.popitem(last=False)
         return completion
@@ -269,20 +280,21 @@ class ClaudeClient(HttpClient):
                     out.append({"role": "user", "content": [result]})
             elif role == "assistant":
                 calls = message.get("tool_calls") or []
-                blocks = self._assistant_blocks(content, calls, kept=at > turn)
+                ids = [call.get("id") or "" for call in calls]
+                key = _reply_key(messages, ids) if calls and at > turn else None
+                blocks = self._assistant_blocks(content, calls, key)
                 if blocks:
                     out.append({"role": "assistant", "content": blocks})
             else:
                 out.append({"role": "user", "content": content})
         return "\n\n".join(system), out
 
-    def _assistant_blocks(self, content: str, calls: list[dict], *, kept: bool) -> list[dict]:
-        """The blocks of an assistant message: the kept reply when ``kept`` (in the current
-        turn, whose thinking goes back), else built from the message."""
-        ids = tuple(call.get("id") or "" for call in calls)
-        if calls and kept:
+    def _assistant_blocks(self, content: str, calls: list[dict], key: tuple | None) -> list[dict]:
+        """The blocks of an assistant message: the reply kept under ``key`` (given in the
+        current turn, whose thinking goes back), else built from the message."""
+        if key is not None:
             with self._lock:
-                kept = self._replies.get(ids)
+                kept = self._replies.get(key)
             if kept is not None:
                 return kept
         blocks = [{"type": "text", "text": content}] if content else []
