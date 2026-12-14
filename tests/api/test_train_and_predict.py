@@ -2,6 +2,7 @@
 file to predict to a one-time URL, and gets the predictions back as a file."""
 
 import contextlib
+import dataclasses
 import http.server
 import io
 import json
@@ -27,14 +28,27 @@ from api_helpers import connect
 from fione.api.routes_runs import _without_advice
 from fione.api.security import redact_upload_token
 from fione.engine.events import Event
-from fione.jobs import builtin, store, worker  # noqa: F401  (builtin registers the handlers)
+from fione.jobs import automl_handler, builtin, store, worker  # noqa: F401  (registers handlers)
 from fione.projects import run_tokens
 from fione.projects import service as projects
 from fione.switches import set_switch
 from fione.tools.builtin import SHIFT_ADVICE, _shift_warning
 from fione.tools.workflow import _run_command
 
-SPEC = {"target": "label", "max_runtime_secs": 10}
+SPEC = {"target": "label", "max_runtime_secs": 120}
+
+
+@pytest.fixture(autouse=True)
+def _few_models(monkeypatch):
+    """These tests are about what a run says, not about its search: two models end a training
+    early, so that the time budget can be long enough for a slow machine to finish the first
+    one. A run's settings have no ``max_models`` to ask for that."""
+    engine = automl_handler.AutoML
+
+    def capped(config, **kwargs):
+        return engine(dataclasses.replace(config, max_models=2), **kwargs)
+
+    monkeypatch.setattr(automl_handler, "AutoML", capped)
 
 
 def frames(rows=120):
@@ -432,7 +446,9 @@ def run_to_summary(client, user, spec, train, test) -> str:
     work(client)
     client.get(f"/api/v1/runs/{token}/predictions.csv")  # queues the prediction
     work(client)
-    assert client.get(f"/api/v1/runs/{token}/predictions.csv").status_code == 200
+    done = client.get(f"/api/v1/runs/{token}/predictions.csv")
+    with closing(connect(client)) as conn:
+        assert done.status_code == 200, [(j.kind, j.message) for j in jobs(conn)]
     return client.get(f"/api/v1/runs/{token}").text
 
 
