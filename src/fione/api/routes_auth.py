@@ -18,6 +18,7 @@ from fione.api.security import (
     discard_setup_token,
     password_work,
     read_setup_token,
+    throttle_address,
     tokens_equal,
 )
 from fione.auth import service as auth_service
@@ -28,7 +29,7 @@ setup_log = logging.getLogger("fione.setup")
 
 
 def _throttle_key(request: Request, username: str) -> tuple[str, str]:
-    return client_ip(request), username.lower()
+    return throttle_address(client_ip(request)), username.lower()
 
 
 def _attempt(throttle: LoginThrottle, key: tuple[str, str]) -> None:
@@ -98,7 +99,7 @@ def first_admin(body: FirstAdminIn, request: Request, response: Response, conn: 
     if not auth_service.needs_first_admin(conn):
         raise already
     # A throttle of its own, keyed by address only: varying the username does not help.
-    key = (client_ip(request), "")
+    key = (throttle_address(client_ip(request)), "")
     throttle = request.app.state.setup_throttle
     _attempt(throttle, key)
     settings = request.app.state.settings

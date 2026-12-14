@@ -82,6 +82,47 @@ def test_session_rejects_garbage(value):
     assert signer.verify(value, "hash-a") is None
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        b'{"u":1e999,"t":1,"c":"x"}',
+        b'{"u":Infinity,"t":1,"c":"x"}',
+        b'{"u":1,"t":1e999,"c":"x"}',
+        b'{"u":NaN,"t":1,"c":"x"}',
+        b"[" * 300 + b"]" * 60,
+    ],
+    ids=["huge-user", "infinite-user", "huge-time", "nan-user", "deep-nesting"],
+)
+def test_session_rejects_unusable_claims(payload):
+    signer = SessionSigner(SECRET, max_age_secs=60)
+    value = f"v1.{security._b64e(payload)}.AAAA"
+    assert signer.unverified_user_id(value) is None
+    assert signer.verify(value, "hash-a") is None
+
+
+def test_session_rejects_a_signature_that_is_not_ascii():
+    signer = SessionSigner(SECRET, max_age_secs=60)
+    value, _ = signer.issue(7, binding="hash-a")
+    head = value.rsplit(".", 1)[0]
+    assert signer.verify(f"{head}.\xe9\xe9", "hash-a") is None
+
+
+@pytest.mark.parametrize(
+    ("address", "counted_as"),
+    [
+        ("203.0.113.9", "203.0.113.9"),
+        ("2001:db8:1:2::1", "2001:db8:1:2::/64"),
+        ("2001:db8:1:2:ffff:ffff:ffff:ffff", "2001:db8:1:2::/64"),
+        ("fe80::1%en0", "fe80::/64"),
+        ("::ffff:203.0.113.9", "::ffff:203.0.113.9"),
+        ("unknown", "unknown"),
+        ("[2001:db8::1]:443", "[2001:db8::1]:443"),
+    ],
+)
+def test_an_ipv6_address_is_counted_by_its_64(address, counted_as):
+    assert security.throttle_address(address) == counted_as
+
+
 def test_session_expires_on_the_server_side():
     clock = Clock()
     signer = SessionSigner(SECRET, max_age_secs=60, clock=clock)

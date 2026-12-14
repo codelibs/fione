@@ -13,6 +13,7 @@ import base64
 import binascii
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import math
@@ -33,6 +34,7 @@ _SESSION_KEY_LABEL = b"fione-session-v1"
 _MAX_COOKIE_LEN = 512
 _CLOCK_SKEW_SECS = 60
 _MAX_ROWID = 2**63 - 1
+_SIGNATURE = re.compile(r"[A-Za-z0-9_-]+")
 
 PASSWORD_SLOTS = 4
 SETUP_TOKEN_FILE = "setup-token"
@@ -94,13 +96,16 @@ class SessionSigner:
         if len(parts) != 3 or parts[0] != _SESSION_VERSION:
             return None
         payload, signature = parts[1], parts[2]
+        if not _SIGNATURE.fullmatch(signature):  # compare_digest takes no non-ASCII text
+            return None
         try:
             data = json.loads(_b64d(payload))
-            session = Session(int(data["u"]), int(data["t"]), str(data["c"]))
+            user_id, issued_at, csrf = data["u"], data["t"], str(data["c"])
         except (ValueError, TypeError, KeyError, binascii.Error):
             return None
-        if type(data["u"]) is not int or type(data["t"]) is not int:
+        if type(user_id) is not int or type(issued_at) is not int:
             return None
+        session = Session(user_id, issued_at, csrf)
         if not 1 <= session.user_id <= _MAX_ROWID:  # never reaches SQLite out of range
             return None
         return payload, signature, session
@@ -122,6 +127,17 @@ class SessionSigner:
         if age > self._max_age or age < -_CLOCK_SKEW_SECS:
             return None
         return session
+
+
+def throttle_address(address: str) -> str:
+    """What a client is counted by: an IPv6 address by its /64, which one host holds."""
+    try:
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if parsed.version == 6 and not parsed.ipv4_mapped:
+        return str(ipaddress.ip_network((int(parsed), 64), strict=False))
+    return address
 
 
 class LoginThrottle:
