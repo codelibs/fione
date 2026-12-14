@@ -59,12 +59,15 @@ in the first cell only, is skipped, and so are up to three with an empty row amo
 formula is read as the value saved with it, and a value to the right of the last column name is
 refused. `.xls` files and workbooks with a password are refused. A Parquet file keeps its column
 types; lists and objects become their JSON text. For both, the upload limit applies to the
-unpacked size. Any CSV with a header row works, in UTF-8, Shift_JIS, EUC-JP or Windows-1252 (a file that none of
+unpacked size. A workbook is also refused when a part declares a DTD (Excel writes none) or
+holds far more than a sheet can, such as a row of over 16,384 cells. Any CSV with a header row works, in UTF-8, Shift_JIS, EUC-JP or Windows-1252 (a file that none of
 the first three reads, such as one saved by Excel in a Western language), and a quoted cell may hold
 line breaks, as a text of several paragraphs does. A row with fewer fields than the header gets
 empty cells at its end, as a spreadsheet reads it (and empty names at the header's end are
 dropped); a row with more fields is refused. JSON works too: an array of objects (`[{"a": 1}, ...]`, up
-to 200 MB) or JSON Lines (one object per line, of any size up to the upload limit). Each
+to 200 MB) or JSON Lines (one object per line, a line up to 200 MB, the file up to the upload
+limit). A file may have up to 100,000 keys, and its table (rows times keys) no more cells than
+the upload limit has bytes. Each
 top-level key becomes a column, in the order first seen; a list or an object in a value is kept
 as its JSON text; a column of numbers and text is text. A single object whose keys are all whole
 numbers and whose values are all lists or objects (`{"7": [...], "12": [...]}`, rows keyed by an

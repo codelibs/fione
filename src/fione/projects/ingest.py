@@ -30,7 +30,7 @@ from fione.data.numbers import MAX_EXACT_FLOAT_INT as _MAX_EXACT_FLOAT_INT
 from fione.data.numbers import NULL_TEXTS as _NULL_TEXTS
 from fione.data.numbers import PLAIN_NUMBER as _PLAIN_NUMBER
 from fione.data.numbers import THOUSANDS_NUMBER, marked_numbers  # noqa: F401
-from fione.projects import documents, images, service
+from fione.projects import documents, images, service, workbook
 from fione.projects.service import Dataset, DatasetType
 from fione.schema import clean_text
 from fione.storage import Storage
@@ -59,6 +59,9 @@ _SNIFF_ROWS = 20
 JSON_ARRAY_MAX_BYTES = 200 * 2**20
 _JSON_NOT_UTF8 = "the JSON is not valid UTF-8 (JSON text is always UTF-8); save it as UTF-8"
 _JSON_ROWS = 50_000  # rows of a JSON upload written at a time
+# The keys of a JSON upload, far past any table Fione can train on: each takes memory of its
+# own, whether or not other rows hold it.
+JSON_MAX_COLUMNS = 100_000
 _GZIP_MAGIC = b"\x1f\x8b"
 _TAR_MAGIC, _TAR_MAGIC_AT = b"ustar", 257  # in the header that starts a tar archive
 _PARQUET_MAGIC = b"PAR1"  # at both ends of a Parquet file
@@ -77,20 +80,6 @@ _INDEX_COLUMN = re.compile(r"__index_level_\d+__")  # an unnamed index that pand
 _PHYSICAL_BYTES = {"BOOLEAN": 1, "INT32": 4, "INT64": 8, "INT96": 8, "FLOAT": 4, "DOUBLE": 8}
 _DATE_DAYS = (-719_162, 2_932_896)  # 0001-01-01 to 9999-12-31, in days from 1970-01-01
 _UNITS_A_SECOND = {"s": 1, "ms": 10**3, "us": 10**6, "ns": 10**9}
-# openpyxl reads these parts of a workbook whole into objects, which take far more than their
-# text: 15 MB of styles took 2 GB of memory. Worksheets are read a row at a time.
-_WHOLE_PARTS = frozenset(
-    {
-        "[Content_Types].xml",
-        "xl/workbook.xml",
-        "xl/_rels/workbook.xml.rels",
-        "xl/styles.xml",
-        "docProps/core.xml",
-        "docProps/custom.xml",
-    }
-)
-_WHOLE_PART_BYTES = 4 * 2**20  # styles of this size took about 400 MB of memory
-_TEXTS_PART_BYTES = 128 * 2**20  # any other XML outside the worksheets: the shared texts
 
 
 class IngestError(Exception):
@@ -236,11 +225,15 @@ def _inspect(path: Path) -> tuple[str, str, bool]:
 def unique_names(raw: list[str]) -> list[str]:
     names: list[str] = []
     used: set[str] = set()
+    suffixes: dict[str, int] = {}  # where to go on for a name that repeats
     for position, name in enumerate(raw, start=1):
         name = name.strip() or f"column_{position}"
-        candidate, suffix = name, 2
-        while candidate in used:
-            candidate, suffix = f"{name}_{suffix}", suffix + 1
+        candidate = name
+        if candidate in used:
+            suffix = suffixes.get(name, 2)
+            while (candidate := f"{name}_{suffix}") in used:
+                suffix += 1
+            suffixes[name] = suffix + 1
         used.add(candidate)
         names.append(candidate)
     return names
@@ -517,14 +510,15 @@ def _short_row(error: pa.ArrowInvalid) -> bool:
     return found is not None and int(found[2]) < int(found[1])
 
 
-def _pad_short_rows(path: Path, out: Path, encoding: str, delimiter: str) -> int:
+def _pad_short_rows(path: Path, out: Path, encoding: str, delimiter: str, max_bytes: int) -> int:
     """Write the CSV again as UTF-8 to ``out`` with every row as wide as the header, and return
     how many rows were shorter. The header's trailing empty names are dropped (a spreadsheet's
     trailing separator), and with them the empty cells at the end of a row; a shorter row gets
     empty cells at its end, as a spreadsheet reads it. A row longer than the header is refused:
     where its extra cells belong cannot be told. Raises ``csv.Error`` for a file the csv module
-    does not read strictly (an unterminated or stray quote)."""
-    short = 0
+    does not read strictly (an unterminated or stray quote). Raises ``ValueError`` once the
+    padded file is past ``max_bytes``."""
+    short = size = 0
     with (
         path.open(encoding=encoding, newline="") as source,
         out.open("w", encoding="utf-8", newline="") as target,
@@ -548,6 +542,9 @@ def _pad_short_rows(path: Path, out: Path, encoding: str, delimiter: str) -> int
             if row and len(row) < width:
                 short += 1
                 row += [""] * (width - len(row))
+            size += _row_bytes(row)
+            if size > max_bytes:
+                raise ValueError("too large once unpacked")
             writer.writerow(row)
     return short
 
@@ -614,7 +611,16 @@ def _utf8_lines(path: Path) -> Iterator[tuple[int, str]]:
     decoded a block ahead, so no line is named)."""
     with path.open(encoding="utf-8-sig") as f:
         try:
-            yield from enumerate(f, start=1)
+            for number in itertools.count(1):
+                line = f.readline(JSON_ARRAY_MAX_BYTES + 1)
+                if not line:
+                    return
+                if len(line) > JSON_ARRAY_MAX_BYTES:
+                    raise IngestError(
+                        f"could not parse the JSON: line {number} is over "
+                        f"{JSON_ARRAY_MAX_BYTES // 2**20} MB; write one object per line"
+                    )
+                yield number, line
         except UnicodeDecodeError:
             raise IngestError(_JSON_NOT_UTF8) from None
 
@@ -679,7 +685,7 @@ def _keyed_rows(record: dict) -> bool:
     )
 
 
-def _convert_json(path: Path, out: Path, form: str) -> tuple[int, pa.Schema]:
+def _convert_json(path: Path, out: Path, form: str, max_bytes: int) -> tuple[int, pa.Schema]:
     """JSON (an array of objects, or JSON Lines) to Parquet: a column for each top-level key, in
     the order first seen. Read twice, once for the keys and their types and once to write, so
     JSON Lines is never held whole."""
@@ -692,6 +698,12 @@ def _convert_json(path: Path, out: Path, form: str) -> tuple[int, pa.Schema]:
             found = kinds.setdefault(key, set())
             if (kind := _json_kind(value)) is not None:
                 found.add(kind)
+        if len(kinds) > JSON_MAX_COLUMNS:
+            raise IngestError(f"the JSON has more than {JSON_MAX_COLUMNS:,} keys")
+        # A CSV of this table would take a byte a cell at least; objects that share few keys
+        # make a table far larger than their file.
+        if count * len(kinds) > max_bytes:
+            raise ValueError("too large once unpacked")
     if count == 1 and _keyed_rows(first):
         raise IngestError(
             f"the JSON is one object whose {len(first)} values are lists or objects, one for each "
@@ -705,12 +717,13 @@ def _convert_json(path: Path, out: Path, form: str) -> tuple[int, pa.Schema]:
         [(name, _json_types(kinds[key])) for name, key in zip(names, keys, strict=True)]
     )
     rows = 0
+    chunk_rows = min(_JSON_ROWS, max(1, _ROW_GROUP_CELLS // max(1, len(keys))))
     with pq.ParquetWriter(out, schema) as writer:
         chunk: list[dict] = []
         for record in itertools.chain(_json_records(path, form), [None]):
             if record is not None:
                 chunk.append(record)
-            if chunk and (record is None or len(chunk) >= _JSON_ROWS):
+            if chunk and (record is None or len(chunk) >= chunk_rows):
                 columns = [
                     pa.array([_json_cell(r.get(key), f.type) for r in chunk], type=f.type)
                     for key, f in zip(keys, schema, strict=True)
@@ -1028,6 +1041,11 @@ def _cell_text(value) -> str:
     return str(value)
 
 
+def _row_bytes(cells: list[str]) -> int:
+    """The bytes of a row as CSV, not its characters: Japanese text takes three each."""
+    return sum(len(c) if c.isascii() else len(c.encode()) for c in cells) + len(cells)
+
+
 def _filled_rows(rows: Iterable[tuple], max_bytes: int) -> Iterator[tuple[int, list[str], bool]]:
     """The rows of a worksheet that hold anything: the row number, its cells as text without the
     empty ones at its end, and whether none of them is a number or a date."""
@@ -1036,8 +1054,7 @@ def _filled_rows(rows: Iterable[tuple], max_bytes: int) -> Iterator[tuple[int, l
         if number > _SHEET_MAX_ROWS:
             raise IngestError("could not read the Excel file: more rows than a sheet holds")
         cells = [_cell_text(value) for value in row]
-        # the bytes of the CSV, not its characters: Japanese text takes three each
-        size += sum(len(c) if c.isascii() else len(c.encode()) for c in cells) + len(cells)
+        size += _row_bytes(cells)
         if size > max_bytes:
             raise _TooLarge
         while cells and not cells[-1].strip():
@@ -1072,7 +1089,7 @@ def _write_sheet(rows: Iterable[tuple], out: Path, max_bytes: int) -> bool:
     skipped."""
     filled = _filled_rows(rows, max_bytes)
     first = list(itertools.islice(filled, _TITLE_ROWS + 1))
-    width, multiline = None, False
+    width, multiline, size = None, False, 0
     with out.open("w", encoding="utf-8", newline="") as target:
         writer = csv.writer(target)
         for number, cells, _ in itertools.chain(first[_title_rows(first) :], filled):
@@ -1084,36 +1101,21 @@ def _write_sheet(rows: Iterable[tuple], out: Path, max_bytes: int) -> bool:
                     "column name"
                 )
             multiline = multiline or any("\n" in cell or "\r" in cell for cell in cells)
-            writer.writerow(cells + [""] * (width - len(cells)))
+            padding = width - len(cells)
+            size += _row_bytes(cells) + padding
+            if size > max_bytes:
+                raise _TooLarge
+            writer.writerow(cells + [""] * padding)
     if width is None:
         raise IngestError("no data rows")
     return multiline
-
-
-def _check_workbook_size(path: Path, max_bytes: int) -> None:
-    with zipfile.ZipFile(path) as archive:
-        members = archive.infolist()
-    if sum(member.file_size for member in members) > max_bytes:
-        raise _TooLarge
-    for member in members:
-        name = member.filename
-        if name in _WHOLE_PARTS:
-            cap = _WHOLE_PART_BYTES
-        elif name.endswith((".xml", ".rels")) and not name.startswith("xl/worksheets/"):
-            cap = _TEXTS_PART_BYTES
-        else:
-            continue
-        if member.file_size > cap:
-            raise IngestError(
-                "could not read the Excel file: its styles or other parts are too large"
-            )
 
 
 def _sheet_to_csv(path: Path, out: Path, max_bytes: int) -> bool:
     """The first worksheet of an Excel workbook as CSV (see ``_write_sheet``), a formula as the
     value saved with it. ``max_bytes`` bounds the unpacked workbook and the CSV."""
     try:
-        _check_workbook_size(path, max_bytes)
+        workbook.check_workbook(path, max_bytes)
         # given as a file: openpyxl refuses a path without an Excel suffix
         with path.open("rb") as f:
             book = openpyxl.load_workbook(f, read_only=True, data_only=True, keep_links=False)
@@ -1123,8 +1125,10 @@ def _sheet_to_csv(path: Path, out: Path, max_bytes: int) -> bool:
                 return _write_sheet(sheet.iter_rows(values_only=True), out, max_bytes)
             finally:
                 book.close()
-    except _TooLarge:
+    except (_TooLarge, workbook.WorkbookTooLarge):
         raise ValueError("too large once unpacked") from None
+    except workbook.WorkbookError as e:
+        raise IngestError(f"could not read the Excel file: {e}") from None
     except (IngestError, MemoryError):
         raise
     except Exception as e:  # openpyxl raises many types on a damaged workbook
@@ -1203,7 +1207,7 @@ def ingest_csv[T](
             if kind == "parquet":
                 n_rows, schema = _convert_parquet(raw, parquet, max_bytes)
             else:
-                n_rows, schema = _convert_json(raw, parquet, form)
+                n_rows, schema = _convert_json(raw, parquet, form, max_bytes)
             if n_rows == 0 or not len(schema):
                 raise IngestError("no data rows")
             return _register(storage, conn, project_id, name, type, parquet, n_rows, schema, source)
@@ -1223,7 +1227,7 @@ def ingest_csv[T](
                     raise
                 padded = Path(work) / "padded.csv"
                 try:
-                    short = _pad_short_rows(raw, padded, encoding, delimiter)
+                    short = _pad_short_rows(raw, padded, encoding, delimiter, max_bytes)
                 except csv.Error:  # not a file padding reads (an open quote): the first refusal
                     raise e from None
                 log.info("%d rows had fewer fields than the header; padded", short)
