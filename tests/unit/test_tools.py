@@ -2056,7 +2056,9 @@ def test_propose_names_the_classes_of_one_row_and_how_to_remove_them(env):
     ds = ingest.ingest_batches(
         env.storage, env.conn, env.project.id, "singles", DatasetType.TRAIN, [frame]
     )
-    found = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "y"})
+    found = call(
+        env, "propose_training_config", {"dataset_id": ds.id, "target": "y"}, allow_samples=True
+    )
     assert "single_row_class" in codes(found)
     warning = next(w for w in found["warnings"] if w["code"] == "single_row_class")
     assert warning["params"] == {"n": 2, "classes": "c, d", "condition": "y != c & y != d"}
@@ -2072,7 +2074,9 @@ def test_propose_quotes_a_class_with_and_or_or_in_its_condition(env):
     ds = ingest.ingest_batches(
         env.storage, env.conn, env.project.id, "quoted", DatasetType.TRAIN, [frame]
     )
-    found = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "y"})
+    found = call(
+        env, "propose_training_config", {"dataset_id": ds.id, "target": "y"}, allow_samples=True
+    )
     warning = next(w for w in found["warnings"] if w["code"] == "single_row_class")
     assert warning["params"]["condition"] == 'y != "R&D" & y != "x | y"'
     assert set(frame[row_mask(frame, warning["params"]["condition"])]["y"]) == {"a", "b"}
@@ -2091,7 +2095,9 @@ def test_propose_gives_a_condition_on_numbered_classes(env):
     ds = ingest.ingest_batches(
         env.storage, env.conn, env.project.id, "numbered", DatasetType.TRAIN, [frame]
     )
-    found = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "y"})
+    found = call(
+        env, "propose_training_config", {"dataset_id": ds.id, "target": "y"}, allow_samples=True
+    )
     params = next(w for w in found["warnings"] if w["code"] == "single_row_class")["params"]
     assert params["n"] == 7 and params["classes"] == "2, 3, 4, 5, 6"
     stored = ingest.read_dataset(env.storage, projects.get_dataset(env.conn, ds.id))
@@ -2662,7 +2668,9 @@ def added(env):
 def test_propose_names_the_classes_a_validation_by_groups_cannot_learn(env, added):
     frame = _customers()
     ds = added(frame, "customers")
-    result = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "kind"})
+    result = call(
+        env, "propose_training_config", {"dataset_id": ds.id, "target": "kind"}, allow_samples=True
+    )
     assert "repeated_id" in codes(result)  # the hint
     warning = next(w for w in result["warnings"] if w["code"] == "group_one_value_class")
     assert warning["params"] == {
@@ -2678,10 +2686,16 @@ def test_propose_names_the_classes_a_validation_by_groups_cannot_learn(env, adde
         env,
         "propose_training_config",
         {"dataset_id": ds.id, "target": "kind", "group_column": "customer"},
+        allow_samples=True,
     )
     assert "group_one_value_class" in codes(named)  # a group column the user names too
     regression = added(frame.assign(kind=np.arange(len(frame), dtype=float)), "customers_reg")
-    result = call(env, "propose_training_config", {"dataset_id": regression.id, "target": "kind"})
+    result = call(
+        env,
+        "propose_training_config",
+        {"dataset_id": regression.id, "target": "kind"},
+        allow_samples=True,
+    )
     assert "group_one_value_class" not in codes(result)  # a regression has no classes
 
 
@@ -2689,7 +2703,9 @@ def test_the_classes_a_validation_by_groups_cannot_learn_are_numbers_too(env, ad
     customers = np.repeat(np.arange(60), 20)
     frame = _customers(kind=np.where(customers >= 58, customers, customers % 2))  # 58 and 59 alone
     ds = added(frame, "numbered")
-    result = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "kind"})
+    result = call(
+        env, "propose_training_config", {"dataset_id": ds.id, "target": "kind"}, allow_samples=True
+    )
     params = next(w for w in result["warnings"] if w["code"] == "group_one_value_class")["params"]
     assert (params["classes"], params["condition"]) == ("58, 59", "kind != 58 & kind != 59")
     stored = ingest.read_dataset(env.storage, projects.get_dataset(env.conn, ds.id))
@@ -2710,7 +2726,9 @@ def test_a_single_row_class_is_named_once(env, added):
     frame = _customers()
     frame.loc[frame.index[-1], "kind"] = "once"  # 1 row: named as a class of one row
     ds = added(frame, "once")
-    result = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "kind"})
+    result = call(
+        env, "propose_training_config", {"dataset_id": ds.id, "target": "kind"}, allow_samples=True
+    )
     params = next(w for w in result["warnings"] if w["code"] == "group_one_value_class")["params"]
     assert params["classes"] == "lone" and "single_row_class" in codes(result)
 
@@ -2722,7 +2740,9 @@ def test_the_group_column_the_proposal_sets_is_checked_for_its_classes(env, adde
         "later",
         DatasetType.TEST,
     )
-    result = call(env, "propose_training_config", {"dataset_id": ds.id, "target": "kind"})
+    result = call(
+        env, "propose_training_config", {"dataset_id": ds.id, "target": "kind"}, allow_samples=True
+    )
     # the test rows are other customers, but the config as proposed must run: no group column,
     # and the warning says what it takes
     assert result["config"]["cv_group_column"] is None
@@ -2734,7 +2754,12 @@ def test_the_group_column_the_proposal_sets_is_checked_for_its_classes(env, adde
     kept = ingest.read_dataset(env.storage, projects.get_dataset(env.conn, ds.id))
     kept = kept[row_mask(kept, warning["params"]["condition"])]
     sliced = added(kept, "customers_kept")
-    again = call(env, "propose_training_config", {"dataset_id": sliced.id, "target": "kind"})
+    again = call(
+        env,
+        "propose_training_config",
+        {"dataset_id": sliced.id, "target": "kind"},
+        allow_samples=True,
+    )
     assert again["config"]["cv_group_column"] == "customer"  # set once those rows are gone
 
 
@@ -3854,7 +3879,7 @@ def test_propose_refuses_a_tuned_decision_that_cannot_be_fitted(env):
 def test_propose_takes_the_costs_of_a_cost_decision_and_refuses_what_cannot_be_fitted(env):
     base = {"dataset_id": env.dataset.id, "target": "label", "decision": "cost"}
     costs = {"cost_miss": 40, "cost_false_alarm": 0.5}
-    result = call(env, "propose_training_config", {**base, **costs})
+    result = call(env, "propose_training_config", {**base, **costs}, allow_samples=True)
     config = result["config"]  # no metric named
     # the class of a miss is the one listed last in sorted order, and the proposal names it
     last = sorted({SECRET, JA_LABEL})[1]
@@ -3863,7 +3888,12 @@ def test_propose_takes_the_costs_of_a_cost_decision_and_refuses_what_cannot_be_f
     assert found["params"] == {"cls": clean_text(last), "miss": "40", "alarm": "0.5"}
     assert f"'{clean_text(last)}'" in found["message"]
     assert "cost_class" not in codes(
-        call(env, "propose_training_config", {**base, "decision": "tuned", "sort_metric": "f1"})
+        call(
+            env,
+            "propose_training_config",
+            {**base, "decision": "tuned", "sort_metric": "f1"},
+            allow_samples=True,
+        )
     )
     assert (config["decision"], config["cost_miss"], config["cost_false_alarm"]) == (
         "cost",
@@ -3871,30 +3901,51 @@ def test_propose_takes_the_costs_of_a_cost_decision_and_refuses_what_cannot_be_f
         0.5,
     )
     plain = call(
-        env, "propose_training_config", {"dataset_id": base["dataset_id"], "target": "label"}
+        env,
+        "propose_training_config",
+        {"dataset_id": base["dataset_id"], "target": "label"},
+        allow_samples=True,
     )
     assert (plain["config"]["cost_miss"], plain["config"]["cost_false_alarm"]) == (None, None)
     for arguments in (base, {**base, "cost_miss": 40}, {**base, **costs, "cost_miss": 0}):
         with pytest.raises(ToolError, match="decision 'cost' needs cost_"):
-            call(env, "propose_training_config", arguments)
+            call(env, "propose_training_config", arguments, allow_samples=True)
     with pytest.raises(ToolError, match="used with decision 'cost' only"):
-        call(env, "propose_training_config", {**base, **costs, "decision": "balanced"})
+        call(
+            env,
+            "propose_training_config",
+            {**base, **costs, "decision": "balanced"},
+            allow_samples=True,
+        )
     with pytest.raises(ToolError, match="cost_miss"):  # a number
-        call(env, "propose_training_config", {**base, **costs, "cost_miss": "high"})
+        call(
+            env,
+            "propose_training_config",
+            {**base, **costs, "cost_miss": "high"},
+            allow_samples=True,
+        )
     kinds = pd.DataFrame({"x": np.arange(300, dtype=float), "kind": ["a", "b", "c"] * 100})
     ds = ingest.ingest_batches(
         env.storage, env.conn, env.project.id, "kinds", DatasetType.TRAIN, [kinds]
     )
     with pytest.raises(ToolError, match="needs a target with two classes"):
         call(
-            env, "propose_training_config", {**base, **costs, "dataset_id": ds.id, "target": "kind"}
+            env,
+            "propose_training_config",
+            {**base, **costs, "dataset_id": ds.id, "target": "kind"},
+            allow_samples=True,
         )
     numbers = pd.DataFrame({"x": np.arange(300, dtype=float), "y": np.arange(300) % 7 + 0.5})
     ds = ingest.ingest_batches(
         env.storage, env.conn, env.project.id, "numbers", DatasetType.TRAIN, [numbers]
     )
     with pytest.raises(ToolError, match="classification"):
-        call(env, "propose_training_config", {**base, **costs, "dataset_id": ds.id, "target": "y"})
+        call(
+            env,
+            "propose_training_config",
+            {**base, **costs, "dataset_id": ds.id, "target": "y"},
+            allow_samples=True,
+        )
 
 
 def test_propose_refuses_a_metric_the_target_values_cannot_use(env):
@@ -5659,3 +5710,49 @@ def test_propose_join_carries_the_cutoff_by_time(env):
     ):
         with pytest.raises(ToolError, match=message):
             call(env, "propose_join", {**ids, **bad})
+
+
+def test_propose_counts_classes_without_naming_them_unless_samples_are_allowed(env):
+    rng = np.random.default_rng(0)
+    labels = ["a"] * 200 + ["b"] * 150 + [SECRET]
+    frame = pd.DataFrame({"x": rng.normal(size=351), "y": labels})
+    ds = ingest.ingest_batches(
+        env.storage, env.conn, env.project.id, "lone", DatasetType.TRAIN, [frame]
+    )
+    args = {"dataset_id": ds.id, "target": "y"}
+    hidden = call(env, "propose_training_config", args)
+    warning = next(w for w in hidden["warnings"] if w["code"] == "single_row_class")
+    assert warning["params"] == {"n": 1} and SECRET not in dump(hidden)
+    shown = call(env, "propose_training_config", args, allow_samples=True)
+    warning = next(w for w in shown["warnings"] if w["code"] == "single_row_class")
+    assert warning["params"]["classes"] == SECRET
+
+
+@pytest.mark.parametrize(
+    ("code", "kept"),
+    [
+        ("single_row_class", {"n": 2}),
+        ("group_one_value_class", {"n": 2, "group": "site"}),
+        ("cost_class", {"miss": "5", "alarm": "1"}),
+    ],
+)
+def test_warnings_that_name_classes_keep_only_counts(code, kept):
+    params = {**kept, "classes": SECRET, "condition": f"y != {SECRET}", "cls": SECRET}
+    warning = builtin._warning(code, f"classes {SECRET}", **params)
+    plain = builtin._without_labels(warning)
+    assert plain["code"] == code and plain["params"] == kept
+    assert SECRET not in plain["message"]
+    other = builtin._warning("rare_class", "rare", share="1%")
+    assert builtin._without_labels(other) == other
+
+
+def test_job_messages_and_events_name_no_file_paths(env):
+    job = store.enqueue(env.conn, "automl", env.project.id, env.users.owner.id, {})
+    path = "/srv/fione/data/objects/secret.parquet"
+    env.conn.execute("UPDATE jobs SET message = ? WHERE id = ?", (f"no file {path}", job.id))
+    store.append_event(env.conn, job.id, Event("error", data={"error": f"OSError: {path}"}))
+    env.conn.commit()
+    out = call(env, "get_training_events", {"job_id": job.id}, allow_samples=True)
+    assert "/srv/" not in dump(out)
+    assert out["job"]["message"] == "no file <path>"
+    assert out["events"][0]["data"] == {"error": "OSError: <path>"}
