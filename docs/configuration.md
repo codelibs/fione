@@ -26,7 +26,7 @@ Read by the `fione` container at start. Booleans accept `true` / `false`.
 | `FIONE_RUNNER_ENABLED` | `true` | Runs the job queue in the app. With `false`, jobs are queued but never run. | Not in normal use (tests). |
 | `FIONE_COOKIE_SECURE` | `false` | Marks the session and preference cookies `Secure` (HTTPS only). | Set `true` when users reach Fione over HTTPS. |
 | `FIONE_SESSION_MAX_AGE_SECS` | `604800` (7 days) | How long a sign-in lasts. | To sign users out sooner. |
-| `FIONE_LOGIN_MAX_FAILURES` | `5` | Failed password checks per (client address, username) in the window before sign-in is refused for a while. | Rarely. |
+| `FIONE_LOGIN_MAX_FAILURES` | `5` | Failed password checks per (client address, username) in the window before sign-in is refused for a while. An IPv6 address is counted by its /64 network, here and in the limits below. | Rarely. |
 | `FIONE_LOGIN_WINDOW_SECS` | `900` (15 min) | The window of the two limits above and below. | Rarely. |
 | `FIONE_LOGIN_MAX_FAILURES_PER_IP` | `50` | Failed password checks per client address in the window, whatever the usernames. | See [Behind a reverse proxy](#behind-a-reverse-proxy). |
 | `FIONE_TRUST_PROXY` | `false` | Takes the client address and host from `X-Forwarded-For` / `X-Forwarded-Host` (the last value, the one your proxy added). | Set `true` only behind a reverse proxy that sets these headers. |

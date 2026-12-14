@@ -23,7 +23,6 @@ from api_helpers import (
     connected_client,
     login,
 )
-from fione.api import routes_oauth
 from fione.auth import oauth
 from fione.auth import service as auth_service
 from fione.auth.roles import Role, Scope
@@ -331,20 +330,6 @@ def test_registration_takes_only_small_json(client):
     r = client.post("/oauth/register", content=b"x" * (1 << 21), headers=headers)
     assert r.status_code == 413
     assert count(client, "oauth_clients") == 0
-
-
-@pytest.mark.parametrize(
-    ("address", "counted_as"),
-    [
-        ("192.0.2.7", "192.0.2.7"),
-        ("2001:db8:1:2:3:4:5:6", "2001:db8:1:2::/64"),
-        ("2001:db8:1:2:ffff::1", "2001:db8:1:2::/64"),
-        ("::ffff:192.0.2.7", "::ffff:192.0.2.7"),
-        ("unknown", "unknown"),
-    ],
-)
-def test_registrations_are_counted_by_the_source_network(address, counted_as):
-    assert routes_oauth._source(address) == counted_as
 
 
 def test_an_address_can_only_register_so_often(client):
