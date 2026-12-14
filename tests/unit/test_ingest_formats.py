@@ -625,7 +625,7 @@ def test_workbook_sheet_with_too_much_besides_its_rows_is_refused(
     conn, storage, project, monkeypatch, xml
 ):
     monkeypatch.setattr(workbook, "OTHER_ELEMENTS", 50)
-    with pytest.raises(IngestError, match="too much besides its rows"):
+    with pytest.raises(IngestError, match="too many elements"):
         load(conn, storage, project, book_with_sheet(xml))
 
 
@@ -646,10 +646,8 @@ def test_workbook_row_with_too_much_text_is_refused(conn, storage, project, monk
         load(conn, storage, project, book)
 
 
-def test_workbook_parts_are_bounded_whatever_their_name(conn, storage, project, monkeypatch):
-    # The reader takes the shared texts from the part the content types name.
-    monkeypatch.setattr(workbook, "TEXTS_PART_BYTES", 1000)
-    strings = f"<sst {_MAIN}>" + "<si><t>x</t></si>" * 100 + "</sst>"
+def with_shared_texts(strings: str) -> bytes:
+    """A workbook of one sheet whose shared texts, under a name of their own, are ``strings``."""
     override = (
         b'<Override PartName="/xl/strings.bin" ContentType="application/'
         b'vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/></Types>'
@@ -658,13 +656,19 @@ def test_workbook_parts_are_bounded_whatever_their_name(conn, storage, project, 
     with zipfile.ZipFile(io.BytesIO(book)) as archive:
         types = archive.read("[Content_Types].xml")
     assert b"sharedStrings" not in types
-    book = with_parts(
+    return with_parts(
         book,
         {
             "[Content_Types].xml": types.replace(b"</Types>", override),
-            "xl/strings.bin": strings.encode(),
+            "xl/strings.bin": f"<sst {_MAIN}>{strings}</sst>".encode(),
         },
     )
+
+
+def test_workbook_parts_are_bounded_whatever_their_name(conn, storage, project, monkeypatch):
+    # The reader takes the shared texts from the part the content types name.
+    monkeypatch.setattr(workbook, "TEXTS_PART_BYTES", 1000)
+    book = with_shared_texts("<si><t>x</t></si>" * 100)
     with pytest.raises(IngestError, match="styles or other parts are too large"):
         load(conn, storage, project, book)
 
@@ -732,13 +736,11 @@ def test_a_sheet_typed_like_a_chart_sheet_does_not_stand_for_the_first_one(conn,
         load(conn, storage, project, book)
 
 
-def test_a_part_typed_like_a_chart_sheet_is_bounded_as_one(conn, storage, project, monkeypatch):
-    monkeypatch.setattr(workbook, "WHOLE_PART_BYTES", 20_000)
+def test_a_part_typed_like_a_chart_sheet_is_not_read(conn, storage, project):
     book = xlsx_bytes(["a"], [1], extra_sheet=True)
-    book = with_parts(book, {"xl/worksheets/sheet2.xml": sheet_xml("", "<x/>" * 6_000)})
-    book = sheet_types(book, {2: "chartsheets"})
-    with pytest.raises(IngestError, match="styles or other parts are too large"):
-        load(conn, storage, project, book)
+    book = with_parts(book, {"xl/worksheets/sheet2.xml": b"not XML at all <"})
+    ds, _ = load(conn, storage, project, sheet_types(book, {2: "chartsheets"}))
+    assert ds.n_rows == 1
 
 
 def chart_sheet_book() -> bytes:
@@ -759,14 +761,10 @@ def test_a_workbook_with_a_chart_sheet_is_read(conn, storage, project):
 
 
 @pytest.mark.parametrize("part", ["xl/drawings/drawing1.xml", "xl/charts/chart1.xml"])
-def test_what_a_chart_sheet_shows_is_bounded(conn, storage, project, monkeypatch, part):
-    book = chart_sheet_book()
-    with zipfile.ZipFile(io.BytesIO(book)) as archive:
-        xml = archive.read(part)
-    monkeypatch.setattr(workbook, "WHOLE_PART_BYTES", 20_000)
-    book = with_parts(book, {part: xml + b" " * 30_000})
-    with pytest.raises(IngestError, match="styles or other parts are too large"):
-        load(conn, storage, project, book)
+def test_what_a_chart_sheet_shows_is_not_read(conn, storage, project, part):
+    book = with_parts(chart_sheet_book(), {part: b"not XML at all <"})
+    ds, _ = load(conn, storage, project, book)
+    assert (ds.n_rows, ds.n_cols) == (2, 2)
 
 
 def test_a_chart_sheet_that_is_missing_is_left_out(conn, storage, project):
@@ -788,7 +786,7 @@ def test_the_relationships_of_a_sheet_are_bounded(conn, storage, project, monkey
         + b"</Relationships>"
     )
     book = with_parts(xlsx_bytes(["a"], [1]), {"xl/worksheets/_rels/sheet1.xml.rels": rels})
-    with pytest.raises(IngestError, match="styles or other parts are too large"):
+    with pytest.raises(IngestError, match="too many links"):
         load(conn, storage, project, book)
 
 
@@ -809,4 +807,97 @@ def test_no_sheet_is_read_to_find_its_size(conn, storage, project, monkeypatch):
 
     monkeypatch.setattr(openpyxl.worksheet._reader.WorkSheetParser, "parse_dimensions", never)
     ds, _ = load(conn, storage, project, xlsx_bytes(["a"], [1], extra_sheet=True))
+    assert ds.n_rows == 1
+
+
+def _row(cells: str, attributes: str = "") -> str:
+    return f"<row{attributes}>{cells}</row>"
+
+
+@pytest.mark.parametrize(
+    ("row", "message"),
+    [
+        (_row("<c/>", "".join(f' a{i}="1"' for i in range(25))), "a row holds too much"),
+        (_row("<c/>", f' a="{"x" * 1001}"'), "a row holds too much"),
+        (_row("<conditionalFormatting/>"), "only a sheet may"),
+        (_row("<c><mergeCells/></c>"), "only a sheet may"),
+        (_row(f'<c a="{"x" * 2_000_000}"/>'), "a tag too long"),
+        (_row("<!--" + "x" * 2_000_000 + "-->"), "a tag too long"),
+        (_row("<c " + " ".join(f'a{i}=""' for i in range(11_000)) + "/>"), "different names"),
+    ],
+    ids=[
+        "many-row-attributes",
+        "long-row-attribute",
+        "formats",
+        "merges",
+        "tag",
+        "comment",
+        "names",
+    ],
+)
+def test_workbook_sheet_that_would_be_held_whole_is_refused(conn, storage, project, row, message):
+    with pytest.raises(IngestError, match=message):
+        load(conn, storage, project, book_with_sheet(sheet_xml(_HEADER_ROW + row)))
+
+
+def test_workbook_row_as_programs_write_it_is_read(conn, storage, project):
+    attributes = ' r="2" spans="1:1" s="0" customFormat="1" ht="15" customHeight="1"'
+    text = "x" * 40_000  # a cell as long as a sheet allows, and more
+    row = _row(f'<c t="inlineStr"><is><t>{text}</t></is><extLst/></c>', attributes)
+    ds, _ = load(conn, storage, project, book_with_sheet(sheet_xml(_HEADER_ROW + row)))
+    assert ds.n_rows == 1
+
+
+def test_workbook_shared_texts_that_use_too_many_names_are_refused(
+    conn, storage, project, monkeypatch
+):
+    monkeypatch.setattr(workbook, "NAMES", 100)
+    book = with_shared_texts("".join(f"<n{i}/>" for i in range(200)))
+    with pytest.raises(IngestError, match="different names"):
+        load(conn, storage, project, book)
+
+
+def test_workbook_sheets_that_name_one_part_are_refused(conn, storage, project):
+    book = xlsx_bytes(["a"], [1], extra_sheet=True)
+    name = "xl/_rels/workbook.xml.rels"
+    with zipfile.ZipFile(io.BytesIO(book)) as archive:
+        rels = archive.read(name)
+    assert b"sheet2.xml" in rels
+    book = with_parts(book, {name: rels.replace(b"sheet2.xml", b"sheet1.xml")})
+    with pytest.raises(IngestError, match="name the same part"):
+        load(conn, storage, project, book)
+
+
+@pytest.mark.parametrize(
+    "part", ["xl/workbook.xml", "xl/styles.xml", "xl/worksheets/_rels/sheet1.xml.rels"]
+)
+def test_workbook_part_of_too_many_elements_is_refused(conn, storage, project, monkeypatch, part):
+    monkeypatch.setattr(workbook, "OTHER_ELEMENTS", 200)
+    xml = b"<a>" + b"<x>" * 300 + b"</x>" * 300 + b"</a>"
+    book = with_parts(xlsx_bytes(["a"], [1]), {part: xml})
+    with pytest.raises(IngestError, match="too many elements"):
+        load(conn, storage, project, book)
+
+
+@pytest.mark.parametrize(
+    ("strings", "message"),
+    [
+        ("<si><t>x</t></si>" + "<x/>" * 300, "too many elements"),
+        ("<si>" + "<r><t>x</t></r>" * 30 + "</si>", "a text holds too much"),
+    ],
+    ids=["beside-the-texts", "in-one-text"],
+)
+def test_workbook_shared_texts_that_would_be_held_are_refused(
+    conn, storage, project, monkeypatch, strings, message
+):
+    monkeypatch.setattr(workbook, "OTHER_ELEMENTS", 200)
+    monkeypatch.setattr(workbook, "ROW_ELEMENTS", 20)
+    with pytest.raises(IngestError, match=message):
+        load(conn, storage, project, with_shared_texts(strings))
+
+
+def test_workbook_of_many_shared_texts_is_read(conn, storage, project, monkeypatch):
+    monkeypatch.setattr(workbook, "OTHER_ELEMENTS", 200)  # the texts do not count toward it
+    book = with_shared_texts("<si><t>x</t></si>" * 1000)
+    ds, _ = load(conn, storage, project, book)
     assert ds.n_rows == 1
