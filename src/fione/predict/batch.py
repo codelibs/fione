@@ -1,5 +1,6 @@
 """Batch prediction: a frame in, the predictions bound to the chosen input columns out."""
 
+import sys
 from collections.abc import Iterator, Sequence
 
 import numpy as np
@@ -153,7 +154,9 @@ def unreadable_numbers(values: pd.Series) -> pd.Series:
     """
     if pd.api.types.is_numeric_dtype(values.dtype):
         return pd.Series(False, index=values.index)
-    broken = unencodable_text(values)
+    # to_numeric raises on a whole number past any float instead of coercing it
+    huge = values.map(lambda v: isinstance(v, int) and abs(v) > sys.float_info.max).astype(bool)
+    broken = unencodable_text(values) | huge
     values = values.mask(broken)
     blank = values.astype(str).str.strip().isin(["", "?"])
     return (pd.to_numeric(values, errors="coerce").isna() & values.notna() & ~blank) | broken

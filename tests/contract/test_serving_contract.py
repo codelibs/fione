@@ -1306,3 +1306,16 @@ def test_an_api_key_that_no_header_can_carry_stops_the_start(
     with pytest.raises(ValueError, match="FIONE_SERVING_API_KEY") as e:
         client_for(stored(iris_model)[1])
     assert value.strip() == "" or value.strip() not in str(e.value)
+
+
+@pytest.mark.parametrize("field", ["color", "x"])
+def test_a_whole_number_past_any_float_costs_only_its_own_row(jp, field):
+    large = strict(invoke_text(jp, [dict(JP_ROW, **{field: 10**30})]).text)["predictions"]
+    assert len(large) == 1
+    rows = [JP_ROW, dict(JP_ROW, **{field: 10**400}), JP_ROW]
+    response = invoke_text(jp, rows)
+    assert response.status_code == 200
+    out = strict(response.text)["predictions"]
+    assert "exception" not in out[0] and "exception" not in out[2]
+    if field == "x":
+        assert "must hold a number" in out[1]["exception"]
