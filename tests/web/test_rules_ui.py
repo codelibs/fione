@@ -3,6 +3,7 @@ import re
 import numpy as np
 from test_whatif import based, opened, t, trained_on
 
+from fione.engine import explain
 from fione.engine.surrogate import MAX_CATEGORIES
 from fione.web import surrogate_ui
 
@@ -52,3 +53,14 @@ def test_rules_of_long_texts_are_made_from_fewer_rows(make_client, monkeypatch):
     assert fitted_rows() < before
     [(columns, least)] = asked
     assert least == surrogate_ui.LEAST_ROWS > MAX_CATEGORIES and "petal length (cm)" in columns
+
+
+def test_rules_of_texts_too_long_for_a_request_are_refused(make_client, monkeypatch):
+    world, _, _ = opened(make_client)
+
+    def too_long(frame, **kwargs):
+        raise explain.TextTooLong
+
+    monkeypatch.setattr(explain, "text_rows", too_long)
+    page = world.client.get(world.path("/projects/{p}/models/{model}/rules"))
+    assert page.status_code == 422 and t("rules.long_text") in page.text

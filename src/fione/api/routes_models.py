@@ -209,7 +209,11 @@ def serving_bundle_of(request: Request, record: ModelRecord) -> Bundle:
     """The serving bundle of a model the caller may read (``BundleError`` if unsafe)."""
     settings = request.app.state.settings
     return make_serving_bundle(
-        request.app.state.storage, record, settings, tmp_dir=tmp_dir(settings)
+        request.app.state.storage,
+        record,
+        settings,
+        request.app.state.secret,
+        tmp_dir=tmp_dir(settings),
     )
 
 

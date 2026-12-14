@@ -798,3 +798,20 @@ def test_long_texts_lower_the_rows_one_request_explains(env, monkeypatch):
         assert r.json()["error"] == (
             "these rows hold long texts: at most 2 of them are explained at a time here"
         )
+
+
+def test_texts_too_long_for_one_request_are_refused(env, monkeypatch):
+    model = env.model(dataset_id=env.d)
+
+    def too_long(frame, **kwargs):
+        raise explain.TextTooLong
+
+    monkeypatch.setattr(explain, "text_rows", too_long)
+    for r in (
+        contributions(env, model.id, {"instances": instances()}),
+        pd_request(env, model.id, {"column": COLUMN}),
+    ):
+        assert r.status_code == 422, r.text
+        assert r.json()["error"] == (
+            "the texts of these rows are too long to explain here; use the explain job"
+        )

@@ -1,6 +1,9 @@
 {% extends "base.html" %}
 {% from "_macros.html" import pager %}
 {% block title %}{{ t('history.title') }}{% endblock %}
+{# Names and arguments are what a user chose: one pair per line, and text in quotes (its own
+   quotes and backslashes escaped), so that none passes for another pair. #}
+{% macro quoted(text) %}"{{ text|replace('\\', '\\\\')|replace('"', '\\"') }}"{% endmacro %}
 {% block content %}
 <div class="container page">
   <header class="page-header">
@@ -34,7 +37,7 @@
             <td data-label="{{ t('history.via') }}">{{ t('history.via.' ~ row.via) }}</td>
             <td data-label="{{ t('history.action') }}" class="cell-value"><code>{{ row.action }}</code></td>
             <td data-label="{{ t('history.project') }}" class="cell-value">{{ row.project_id or '' }}</td>
-            <td data-label="{{ t('history.detail') }}" class="cell-value">{% for key, value in row.detail.items() %}{{ key }}={{ value }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
+            <td data-label="{{ t('history.detail') }}" class="cell-value">{% for key, value in row.detail.items() %}<div>{{ quoted(key) if not key.isidentifier() else key }}={{ quoted(value) if value is string else value }}</div>{% endfor %}</td>
             <td data-label="{{ t('history.outcome') }}">{{ row.outcome }}</td>
           </tr>
           {% endfor %}

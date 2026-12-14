@@ -1732,6 +1732,17 @@ def test_why_explains_fewer_rows_of_long_texts(make_client, monkeypatch):
     assert why_fragment(world).count('class="card card-padded stack-tight why-row"') == 2
 
 
+def test_why_says_that_texts_are_too_long_to_explain(make_client, monkeypatch):
+    world = make_world(make_client())
+    world.login("vi")
+
+    def too_long(frame, **kwargs):
+        raise explain.TextTooLong
+
+    monkeypatch.setattr(explain, "text_rows", too_long)
+    assert i18n.t("explain.long_text", "en") in why_fragment(world)
+
+
 def test_why_row_keeps_the_rest_as_other_columns():
     columns = [f"c{i}" for i in range(8)]
     values = np.array([0.01, -0.3, 0.2, 0.0, -0.05, 0.4, 0.02, -0.02])

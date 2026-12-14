@@ -12,7 +12,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from fione.config import Settings
-from fione.engine.artifact import MANIFEST_FILE, MODEL_FILE, UntrustedArtifactError, read_manifest
+from fione.engine.artifact import (
+    MANIFEST_FILE,
+    MODEL_FILE,
+    UntrustedArtifactError,
+    mark_unverified,
+    read_manifest,
+)
 from fione.models.service import ModelNotFound, ModelRecord
 from fione.storage import Storage
 
@@ -77,7 +83,7 @@ def example_curl(columns: Sequence[str]) -> str:
     )
 
 
-def _write_zip(storage: Storage, record: ModelRecord, out) -> None:
+def _write_zip(storage: Storage, record: ModelRecord, secret: bytes, out) -> None:
     with zipfile.ZipFile(out, "w") as zf:
         for name, kind in _MEMBERS:
             try:
@@ -87,13 +93,22 @@ def _write_zip(storage: Storage, record: ModelRecord, out) -> None:
             info = zipfile.ZipInfo(f"model/{name}", date_time=(1980, 1, 1, 0, 0, 0))
             info.compress_type = kind
             with source, zf.open(info, "w", force_zip64=name == MODEL_FILE) as dest:
-                shutil.copyfileobj(source, dest, CHUNK)
+                if name == MANIFEST_FILE and not record.trusted:
+                    dest.write(mark_unverified(source.read(), secret))
+                else:
+                    shutil.copyfileobj(source, dest, CHUNK)
 
 
 def make_serving_bundle(
-    storage: Storage, record: ModelRecord, settings: Settings, *, tmp_dir: Path | None = None
+    storage: Storage,
+    record: ModelRecord,
+    settings: Settings,
+    secret: bytes,
+    *,
+    tmp_dir: Path | None = None,
 ) -> Bundle:
-    """The bundle for ``record``: ``model/manifest.json`` and ``model/model.joblib`` as stored.
+    """The bundle for ``record``: ``model/manifest.json`` and ``model/model.joblib`` as stored,
+    but for the manifest of an unverified model, which ``secret`` signs with that mark.
 
     ``BundleError`` if the manifest's image tag or ``settings.serving_image`` is not a valid
     Docker tag or image name (a foreign model's manifest can hold any text).
@@ -114,7 +129,7 @@ def make_serving_bundle(
         fd, path = tempfile.mkstemp(prefix="fione-serving-", suffix=".zip", dir=tmp_dir)
         try:
             with os.fdopen(fd, "wb") as out:
-                _write_zip(storage, record, out)
+                _write_zip(storage, record, secret, out)
             with open(path, "rb") as f:
                 while chunk := f.read(CHUNK):
                     yield chunk

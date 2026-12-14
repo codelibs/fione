@@ -23,6 +23,7 @@ from fione.engine.artifact import (
     MODEL_FILE,
     Manifest,
     UntrustedArtifactError,
+    mark_unverified,
     verify_manifest_hmac,
 )
 from fione.models.service import ModelNotFound, ModelRecord
@@ -142,6 +143,8 @@ def _write(storage: Storage, record: ModelRecord, secret: bytes, out) -> None:
         manifest = Manifest.from_json(text)
         if not verify_manifest_hmac(manifest, secret):
             raise UntrustedArtifactError("manifest signature does not match")
+        if not record.trusted:
+            text = mark_unverified(text, secret)
         zf.writestr(info(f"data/{MANIFEST_FILE}"), text)
         digest = hashlib.sha256()
         member = info(f"data/{MODEL_FILE}", zipfile.ZIP_STORED)

@@ -15,7 +15,7 @@ from fione.web.easyml import Refused, refusals
 from fione.web.views import render
 from fione.web.whatif import _REFUSALS
 
-_WORDS = _REFUSALS | {"explain.failed": "rules.failed"}
+_WORDS = _REFUSALS | {"explain.failed": "rules.failed", "explain.long_text": "rules.long_text"}
 router = APIRouter(include_in_schema=False)
 
 ROWS = 2000  # of the training data, spread over it

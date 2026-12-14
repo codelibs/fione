@@ -155,6 +155,19 @@ def verify_manifest_hmac(manifest: Manifest, secret: bytes) -> bool:
     return hmac.compare_digest(_sign(asdict(manifest), secret), manifest.hmac)
 
 
+def mark_unverified(text: bytes, secret: bytes) -> bytes:
+    """The manifest ``text`` with the ``unverified`` mark under its signature, for a model the
+    database does not trust, whichever way its files leave. One that this install did not sign
+    stays as it is: signing it would vouch for it."""
+    try:
+        manifest = Manifest.from_json(text)
+    except UntrustedArtifactError:
+        return text
+    if not verify_manifest_hmac(manifest, secret):
+        return text
+    return resign_manifest(replace(manifest, unverified=True), secret).to_json().encode("utf-8")
+
+
 def _sha256_of(fileobj) -> str:
     digest = hashlib.sha256()
     while chunk := fileobj.read(_CHUNK):

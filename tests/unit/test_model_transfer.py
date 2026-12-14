@@ -32,11 +32,15 @@ from fione.engine.artifact import (
 from fione.engine.diagnostics import diagnostics
 from fione.models import service as models
 from fione.models import transfer
+from fione.models.bundle import make_serving_bundle
+from fione.models.mlflow_export import export_mlflow
 from fione.models.transfer import ModelImportError, export_model, import_model
 from fione.predict import batch_predict
 from fione.projects import service as projects
 from fione.projects.service import ProjectNotFound
+from fione.pyfunc import Predictor
 from fione.storage import open_storage
+from fione_serving.loader import load
 
 MIB = 1 << 20
 FOREIGN_SECRET = b"f" * 32
@@ -861,10 +865,7 @@ def test_a_record_saying_untrusted_wins_over_a_valid_signature(dest, source):
     data = rebuilt(source.parts, record=record_with(source, trusted=False))
     rec = do_import(dest, data)
     assert rec.trusted == 0
-    assert (
-        read_manifest(dest.storage, rec.storage_prefix).hmac
-        == json.loads(source.parts["manifest.json"])["hmac"]
-    )
+    assert verify_artifact(dest.storage, rec.storage_prefix, dest.secret).unverified is True
 
 
 def test_a_record_claiming_trusted_does_not_override_the_signature(dest, source):
@@ -1049,3 +1050,56 @@ def test_a_manifest_takes_no_mark_but_true(dest, source, value):
 
 def test_a_trusted_model_is_exported_as_stored_without_a_mark(source):
     assert "unverified" not in json.loads(source.parts["manifest.json"])
+
+
+def ways_out(dest, record, secret):
+    """The manifest and model file of ``record`` as each way out of the install gives them."""
+    bundle = make_serving_bundle(dest.storage, record, Settings(data_dir=dest.tmp), secret)
+    mlflow = b"".join(export_mlflow(dest.storage, record, secret, tmp_dir=dest.tmp))
+    archives = {
+        "export": b"".join(export_model(dest.storage, record, secret, tmp_dir=dest.tmp)),
+        "bundle": b"".join(bundle.open()),
+        "mlflow": mlflow,
+    }
+    for way, data in archives.items():
+        found = {name.rsplit("/", 1)[-1]: content for name, content in parts(data).items()}
+        yield way, found["manifest.json"], found["model.joblib"]
+
+
+@pytest.mark.parametrize("stored", ["at import", "without the mark"])
+def test_every_way_out_marks_the_manifest_of_an_unverified_model(dest, source, stored):
+    if stored == "at import":
+        record = unverified(dest, source)
+        assert read_manifest(dest.storage, record.storage_prefix).unverified is True
+    else:  # trusted=0 in the database, over a manifest signed here without the mark
+        record = set_trusted(dest, do_import(dest, source.zip), False)
+        assert read_manifest(dest.storage, record.storage_prefix).unverified is False
+    secret = FOREIGN_SECRET if stored == "at import" else dest.secret
+    for way, manifest, model in ways_out(dest, record, secret):
+        assert json.loads(manifest)["unverified"] is True, way
+        forged = rebuilt(source.parts, manifest=manifest, model=model)  # record says trusted
+        assert do_import(dest, forged, secret=secret).trusted == 0, way
+
+
+def test_every_way_out_leaves_a_trusted_manifest_alone(dest, source):
+    record = do_import(dest, source.zip)
+    kept = dest.storage.get(record.storage_prefix + "manifest.json")
+    for way, manifest, _ in ways_out(dest, record, dest.secret):
+        assert manifest == kept, way
+
+
+def test_a_marked_model_still_loads_everywhere(dest, source, tmp_path):
+    record = unverified(dest, source)
+    frame = features(5)
+    expected = batch_predict(source.model, frame)
+    trained = models.load_trained(dest.storage, record, FOREIGN_SECRET)  # web and job worker
+    pd.testing.assert_frame_equal(batch_predict(trained, frame), expected)
+    for way, manifest, model in ways_out(dest, record, FOREIGN_SECRET):
+        folder = tmp_path / way
+        folder.mkdir()
+        (folder / "manifest.json").write_bytes(manifest)
+        (folder / "model.joblib").write_bytes(model)
+        tag = json.loads(manifest)["image_tag"]
+        served = load(folder, tag).model
+        pd.testing.assert_frame_equal(batch_predict(served, frame), expected)
+        pd.testing.assert_frame_equal(batch_predict(Predictor(folder).model, frame), expected)

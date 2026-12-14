@@ -610,7 +610,8 @@ def test_the_ice_output_is_one_of_the_kept_outputs(monkeypatch):
     average[1, 7] = 0.5  # varies most among the kept
     calls = []
 
-    def fake(model, background, column, *, max_rows, class_index=None):
+    def fake(model, background, column, *, max_rows, class_index=None, waiting):
+        assert waiting is False  # no request waits for a job
         calls.append((class_index, max_rows))
         ice_output = 2 if class_index is None else class_index
         ice = np.full((3, 2), float(ice_output))

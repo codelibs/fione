@@ -352,7 +352,8 @@ def test_diagnostics_go_to_the_record_not_the_artifact_or_its_serving_bundle(
     assert model.diagnostics is not None and record.diagnostics == model.diagnostics
     assert models.load_trained(storage, record, load_secret(settings)).diagnostics is None
 
-    bundle = make_serving_bundle(storage, record, settings, tmp_dir=tmp_path)
+    secret = load_secret(settings)
+    bundle = make_serving_bundle(storage, record, settings, secret, tmp_dir=tmp_path)
     with zipfile.ZipFile(io.BytesIO(b"".join(bundle.open()))) as zf:
         zf.extractall(tmp_path / "bundle")
     served = loader.load(tmp_path / "bundle" / "model", settings.image_tag).model

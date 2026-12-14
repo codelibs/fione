@@ -153,7 +153,8 @@ def _check_request(model: TrainedModel, rows: int, class_index: int | None) -> N
 
 
 def _check_texts(frame: pd.DataFrame) -> None:
-    """Refuse rows whose long texts are too much to explain while a request waits."""
+    """Refuse more rows than their long texts allow while a request waits (``TextTooLong``
+    where not even one does)."""
     allowed = explain.text_rows(frame)
     if len(frame) > allowed:
         raise ApiError(

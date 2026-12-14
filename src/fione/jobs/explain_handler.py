@@ -80,12 +80,12 @@ def _curve(
     """The partial dependence of ``column`` over ``rows`` background rows as payload JSON, for
     the ``kept`` outputs; the ICE curves show the kept output that varies most when the overall
     one is not kept."""
-    curve = explain.partial_dependence(model, background, column, max_rows=rows)
+    curve = explain.partial_dependence(model, background, column, max_rows=rows, waiting=False)
     if curve.ice_output not in kept:
         swing = curve.average.max(axis=0) - curve.average.min(axis=0)
         best = kept[int(np.argmax(swing[kept]))]
         curve = explain.partial_dependence(
-            model, background, column, max_rows=rows, class_index=best
+            model, background, column, max_rows=rows, class_index=best, waiting=False
         )
     return {
         "column": column,
@@ -123,7 +123,7 @@ def build_explanation(
     limit = max(1, explain.contribution_rows(model, IMPORTANCE_ROWS))  # wide multiclass
     rows = _importance_rows(frame, model.target, classify, limit)
     read = frame.iloc[rows][[c for c in model.columns if c in frame.columns]]
-    rows = rows[explain.text_sample(read)]  # fewer where the texts are long
+    rows = rows[explain.text_sample(read, waiting=False)]  # fewer where the texts are long
     c = explain.contributions(model, frame.iloc[rows])
     importance = explain.global_importance(c)
     total = float(importance.sum())

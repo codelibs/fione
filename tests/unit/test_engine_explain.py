@@ -840,3 +840,30 @@ def test_partial_dependence_takes_fewer_rows_of_long_texts_and_cuts_none(column,
     assert len(notes) == result.n_rows * len(result.grid)
     assert notes.str.len().sum() <= 100_000
     assert set(notes.dropna()) <= set(background["note"])  # whole texts, or none
+
+
+def test_a_waiting_request_is_refused_when_the_fewest_rows_hold_too_much(monkeypatch):
+    monkeypatch.setattr(explain, "TEXT_CHARS", 1000)
+    monkeypatch.setattr(explain, "TEXT_CEILING", 4000)
+    frame = pd.DataFrame({"note": ["x" * 2000] * 5})
+    assert explain.text_rows(frame) == 1  # past the bound, within the ceiling
+    assert explain.text_rows(frame, copies=2) == 1
+    with pytest.raises(explain.TextTooLong):
+        explain.text_rows(frame, copies=3)
+    with pytest.raises(explain.TextTooLong):
+        explain.text_rows(frame, least=3)
+    with pytest.raises(explain.TextTooLong):
+        explain.text_sample(frame, least=3)
+    assert explain.text_rows(frame, copies=3, waiting=False) == 1  # a job takes its time
+    assert len(explain.text_sample(frame, least=3, waiting=False)) == 3
+
+
+def test_partial_dependence_of_texts_past_the_ceiling(monkeypatch):
+    fit = _fit("binary")
+    background = _background()
+    background["note"] = [(note + " ") * 20 for note in background["note"]]
+    monkeypatch.setattr(explain, "TEXT_CHARS", 1000)
+    monkeypatch.setattr(explain, "TEXT_CEILING", 4000)
+    with pytest.raises(explain.TextTooLong, match="explain job"):
+        partial_dependence(fit, background, "<b>x</b>")
+    assert partial_dependence(fit, background, "<b>x</b>", waiting=False).n_rows == 1

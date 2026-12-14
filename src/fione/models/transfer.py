@@ -13,13 +13,15 @@ from outside, so:
 * a model signed by another install (or by an unknown party) is refused unless the admin
   vouches for the file with ``trust_foreign``. Its integrity is still checked, the manifest is
   re-signed under this install's secret so it loads normally, and the row is flagged
-  ``trusted=0``.
+  ``trusted=0``. The manifest of every model imported as ``trusted=0`` carries the mark
+  ``unverified`` under that signature.
 
 ``record.json`` also carries ``trusted`` (a required bool): the stored flag is that value, the
 signature check and the absence of the manifest's ``unverified`` mark ANDed, so a record cannot
-vouch for a file whose signature fails. ``record.json`` is not signed, so the manifest of an
-export of an unverified model is signed anew with ``unverified: true``: such a model never
-comes back as trusted. The record's key set is exact, so
+vouch for a file whose signature fails. ``record.json`` is not signed, so the mark is in the
+signed manifest, and every way the files of an unverified model leave the install
+(``mark_unverified``: this export, the serving bundle, the MLflow export) puts it there: such
+a model never comes back as trusted. The record's key set is exact, so
 exports without ``trusted`` are refused, except for the
 optional ``diagnostics``: written only when the model has them, required to be a version-1
 object of the manifest's task when present, holding only the engine's fields nested no deeper
@@ -52,7 +54,7 @@ from fione.engine.artifact import (
     MANIFEST_FILE,
     MODEL_FILE,
     Manifest,
-    UntrustedArtifactError,
+    mark_unverified,
     resign_manifest,
     verify_artifact,
     verify_manifest_hmac,
@@ -129,18 +131,6 @@ def _record_json(record: ModelRecord) -> bytes:
     return json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8")
 
 
-def _marked(text: bytes, secret: bytes) -> bytes:
-    """The manifest ``text`` with the ``unverified`` mark under its signature. One that is not
-    signed by this install stays as it is: signing it would vouch for it."""
-    try:
-        manifest = Manifest.from_json(text)
-    except UntrustedArtifactError:
-        return text
-    if not verify_manifest_hmac(manifest, secret):
-        return text
-    return resign_manifest(replace(manifest, unverified=True), secret).to_json().encode("utf-8")
-
-
 def _write_export(storage: Storage, record: ModelRecord, secret: bytes, out: BinaryIO) -> None:
     with zipfile.ZipFile(out, "w") as zf:
         for name, kind in ((MANIFEST_FILE, zipfile.ZIP_DEFLATED), (MODEL_FILE, zipfile.ZIP_STORED)):
@@ -150,7 +140,7 @@ def _write_export(storage: Storage, record: ModelRecord, secret: bytes, out: Bin
                 raise ModelNotFound(f"model {record.id}: {name} is missing from storage") from e
             with source, zf.open(_info(name, kind), "w", force_zip64=name == MODEL_FILE) as dest:
                 if name == MANIFEST_FILE and not record.trusted:
-                    dest.write(_marked(source.read(), secret))
+                    dest.write(mark_unverified(source.read(), secret))
                 else:
                     shutil.copyfileobj(source, dest, CHUNK)
         zf.writestr(_info(RECORD_FILE, zipfile.ZIP_DEFLATED), _record_json(record))
@@ -444,10 +434,11 @@ def _store(
         storage.put(prefix + MANIFEST_FILE, manifest_bytes)  # last: the artifact is complete
         manifest = verify_artifact(storage, prefix, secret, require_hmac=not trust_foreign)
         signed_here = verify_manifest_hmac(manifest, secret)
-        if not signed_here:  # only reachable with trust_foreign
-            storage.put(
-                prefix + MANIFEST_FILE, resign_manifest(manifest, secret).to_json().encode()
-            )
+        # The signature governs; the record and the mark can only lower trust, never raise it.
+        trusted = signed_here and fields["trusted"] and not manifest.unverified
+        if not trusted:  # signed here, the mark included: not signed here needs trust_foreign
+            marked = resign_manifest(replace(manifest, unverified=True), secret)
+            storage.put(prefix + MANIFEST_FILE, marked.to_json().encode("utf-8"))
         return service.insert_model(
             conn,
             project_id=project_id,
@@ -459,8 +450,7 @@ def _store(
             best_model=fields["best_model"],
             stop_reason=fields["stop_reason"],
             storage_prefix=prefix,
-            # The signature governs; the record can only lower trust, never raise it.
-            trusted=signed_here and fields["trusted"] and not manifest.unverified,
+            trusted=trusted,
             config=fields["config"],
             leaderboard=fields["leaderboard"],
             trials=fields["trials"],

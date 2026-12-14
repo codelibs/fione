@@ -1234,6 +1234,8 @@ def refusals() -> Iterator[None]:
         raise Refused("explain.busy") from None
     except TooLarge:
         raise Refused("explain.too_large") from None
+    except explain.TextTooLong:
+        raise Refused("explain.long_text") from None
     except ModelNotFound:
         raise Refused("explain.model_gone") from None
     except UntrustedArtifactError:
