@@ -498,3 +498,11 @@ def test_a_dataset_answers_with_its_fingerprint_and_source(client, owner, projec
     assert first["source"] is None
     shown = client.get(f"{base(project)}/{first['id']}", headers=owner).json()
     assert (shown["digest"], shown["source"]) == (first["digest"], None)
+
+
+def test_the_profile_of_a_wide_dataset_samples_fewer_rows(client, owner, project, monkeypatch):
+    monkeypatch.setattr(routes_datasets, "PROFILE_CELLS", 2_400)
+    text = "a,b,c,d\n" + "1,2,3,4\n" * 900
+    dataset = upload(client, project, text.encode(), headers=owner).json()
+    profile = client.get(f"{base(project)}/{dataset['id']}/profile", headers=owner).json()
+    assert (profile["n_rows"], profile["sample_rows"]) == (900, 600)

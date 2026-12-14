@@ -35,6 +35,9 @@ _WIDE_FIELD = (
     r"[/.-]\d{2}(?![\d:/.-])"
 )
 _MIN_SPREAD = 0.25
+# A longer cell is no date. The patterns here and the date parser take far longer than the length
+# of a cell: a long run of digits would hold the web process for hours.
+_MAX_DATE_CHARS = 100
 _DATE_SIGNAL = (
     _YEAR_SIGNAL + r"|(?i:\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b)"
     r"|\d+月"
@@ -115,6 +118,7 @@ def looks_like_dates(nonnull: pd.Series, need_year: bool = False) -> bool:
     if len(nonnull) < _MIN_VALUES:
         return False
     sample = _spread(nonnull).astype(str)
+    sample = sample.where(sample.str.len() <= _MAX_DATE_CHARS, "")
     signal = _YEAR_SIGNAL if need_year else _DATE_SIGNAL
     needed = _MIN_PARSED if need_year else _MIN_SIGNAL
     signalled = sample.str.contains(signal, regex=True)
@@ -149,6 +153,7 @@ def parse_datetimes(s: pd.Series, dayfirst: bool | None = None) -> pd.Series:
     if dayfirst is None:
         dayfirst = is_day_first(s)
     index = s.index
+    s = s.where(s.astype(str).str.len() <= _MAX_DATE_CHARS)
     s = s.astype(str).str.replace(_JAPANESE_DATE, r"\1-\2-\3", regex=True).where(s.notna())
     s = s.str.replace(_COLON_BEFORE_TIME, r"\1 \2", regex=True)
     s = s.reset_index(drop=True)

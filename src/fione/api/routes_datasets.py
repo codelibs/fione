@@ -41,6 +41,10 @@ MAX_PREVIEW_ROWS = 200
 # Profiles describe a sample of the rows of a dataset spread over all of it, so a request costs
 # bounded memory.
 PROFILE_SAMPLE_ROWS = 100_000
+# The profile is computed in the web process: fewer rows for wide data, so it costs about
+# PROFILE_CELLS cells whatever the shape, but never under PROFILE_MIN_ROWS rows.
+PROFILE_CELLS = 2_000_000
+PROFILE_MIN_ROWS = 500
 _MAX_NAME_LEN = 100
 
 Reader = Annotated[ProjectContext, Depends(project_access("read"))]
@@ -247,7 +251,8 @@ def profile(
     request: Request,
     target: str | None = Query(None, max_length=1000),
 ) -> dict:
-    """Profile (EDA) of a sample of 100,000 rows from across the dataset: kinds, statistics,
+    """Profile (EDA) of a sample of rows from across the dataset, at most 100,000 and fewer for
+    wide data (about 2 million cells): kinds, statistics,
     histograms, correlations and, with ``target``, leak suspects and ``derived`` (the number
     column and the category columns the target may be computed from, or null), ``paired`` (the
     two columns that fix it together, or null) and ``products`` (the pairs of number columns whose
@@ -259,7 +264,8 @@ def profile(
     per dataset and target in the app's leak-check cache (the UI's), unless its time budget
     ran out. Its entries have keys of their own: this sample is not the one the UI checks."""
     dataset = _dataset(conn, ctx, dataset_id)
-    frame = read_dataset_runs(request.app.state.storage, dataset, PROFILE_SAMPLE_ROWS)
+    rows = max(PROFILE_MIN_ROWS, PROFILE_CELLS // max(1, dataset.n_cols))
+    frame = read_dataset_runs(request.app.state.storage, dataset, min(rows, PROFILE_SAMPLE_ROWS))
     with service_errors():
         result = profile_dataset(frame)
         if target is not None:
@@ -297,7 +303,7 @@ def profile(
 def column_profile(
     dataset_id: IdPath, column: str, ctx: Reader, conn: Conn, request: Request
 ) -> dict:
-    """One column's profile with its histogram, from the same sample as ``/profile``."""
+    """One column's profile with its histogram, from a sample of up to 100,000 rows."""
     dataset = _dataset(conn, ctx, dataset_id)
     if column not in {name for name, _ in dataset.schema}:
         raise not_found("column not found")
