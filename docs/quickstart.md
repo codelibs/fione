@@ -103,10 +103,11 @@ docker compose -f docker/compose.yaml --env-file docker/.env exec -T fione pytho
 This writes `iris.csv`: 150 rows, four measurements and the `species` column.
 
 No file at hand? Under **Try with sample data** on **Projects**, two buttons each create a project
-with made-up data: one predicts yes or no (will a member leave?), one a number (the drinks a shop
-sells in a day). Each project holds 400 rows of training data and 20 rows to predict, with column
-names in the language of the screen. In the project press **Continue to data analysis** and go on from step 3 below;
-at step 6, choose the dataset of rows to predict and press **Use this dataset**.
+with made-up data: one predicts yes or no (will a member leave?), one a number (the drinks a
+shop sells in a day). Each project holds 400 rows of training data and 20 rows to predict, with
+column names in the language of the screen. In the project press **Continue to data analysis**
+and go on from item 3 of *Train a model* below; in *Make predictions*, choose the dataset of rows
+to predict and press **Use this dataset**.
 
 ## 5. Train a model (EasyML)
 

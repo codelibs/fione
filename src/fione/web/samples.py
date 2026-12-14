@@ -11,6 +11,7 @@ import random
 
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
 from fione import history, i18n
@@ -101,7 +102,10 @@ async def create_sample_project(request: Request, conn: Conn, example: str) -> R
             upload = UploadFile(io.BytesIO(data), filename=f"{name}.csv")
             await ingest_upload(request, conn, project.id, name, type_, upload)
     except BaseException as e:
-        projects.delete_project(conn, request.app.state.storage, auth.user, project.id)
+        # off the event loop: it removes stored files, which may be remote
+        await run_in_threadpool(
+            projects.delete_project, conn, request.app.state.storage, auth.user, project.id
+        )
         if isinstance(e, ApiError):  # over max_upload_bytes
             raise UiError(e.status, "upload.error.too_large") from e
         raise

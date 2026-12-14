@@ -108,6 +108,26 @@ def test_over_the_upload_limit_no_project_is_left(make_client):
     assert project_count(client) == 0
 
 
+def test_a_failure_after_the_first_dataset_leaves_nothing(editor, monkeypatch):
+    client, csrf = editor
+    ingest, stored = samples.ingest_upload, []
+
+    async def second_fails(request, conn, pid, *args):
+        if stored:
+            raise OSError("storage is gone")
+        stored.append(pid)
+        return await ingest(request, conn, pid, *args)
+
+    monkeypatch.setattr(samples, "ingest_upload", second_fails)
+    with pytest.raises(OSError, match="storage is gone"):
+        client.post(PATHS[0], headers=hx(csrf))
+    assert project_count(client) == 0
+    with closing(connect(client)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM datasets").fetchone()[0] == 0
+    prefix = f"projects/{stored[0]}/"
+    assert not list(client.app.state.storage.list(prefix))
+
+
 @pytest.mark.parametrize(
     ("example", "lang", "task"),
     [("members", "ja", "classification"), ("drinks", "en", "regression")],
