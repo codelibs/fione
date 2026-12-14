@@ -41,7 +41,8 @@ class ModuleError(ValueError):
 
 # Text read as a date: a day as 2015-07-01 or 2015/07/01 (a time of day may follow), or 20150701.
 # A month, a year, a quarter or a day-first date would be read as other days, so they are refused.
-DATE_TEXT = re.compile(r"\s*(\d{4}[-/]\d{1,2}[-/]\d{1,2}([ T].*)?|\d{8})\s*")
+# ``.*+`` gives nothing back: the blanks after it would otherwise be tried from every position.
+DATE_TEXT = re.compile(r"\s*(\d{4}[-/]\d{1,2}[-/]\d{1,2}([ T].*+)?|\d{8})\s*")
 
 
 def read_dates(
