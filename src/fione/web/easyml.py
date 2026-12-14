@@ -342,14 +342,16 @@ def _analysis(request: Request, conn, ctx: Ctx, dataset: Dataset, target: str | 
     reasons = {col.name: col.kind for col in found.ignore}  # id, constant: unchecked
     warnings = {}  # score-based leak suspects: they stay checked
     # A forecast_rows table holds only what was known before the date of each row: a value
-    # that repeats the target's there (the season's) is no leak, so none is unchecked.
+    # that repeats the target's there (the season's) is no leak, so none is unchecked. Except the
+    # columns its "known" names: that they are settled beforehand is the user's word only.
     made = store.module_job_of(conn, dataset.id, "forecast_rows")
     forecast = made is not None and made.payload["params"]["target"] == chosen
+    named = made.payload["params"].get("known", []) if forecast else []
     for suspect in found.profile.leak_suspects:
         key = leak_code(suspect.reason)  # reasons in SCORE_REASONS only warn
         if suspect.reason in SCORE_REASONS:
             warnings[suspect.column] = (key, suspect.score)
-        elif not forecast:
+        elif not forecast or suspect.column in named:
             reasons.setdefault(suspect.column, key)
     columns = []
     for i, col in enumerate(found.profile.columns, start=1):
