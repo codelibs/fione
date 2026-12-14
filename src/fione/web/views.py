@@ -492,6 +492,7 @@ def install(app: FastAPI) -> None:
         modules_ui,
         oauth_ui,
         report,
+        samples,
         sharing_ui,
         surrogate_ui,
         whatif,
@@ -510,6 +511,7 @@ def install(app: FastAPI) -> None:
     app.include_router(admin_ui.router)
     app.include_router(databases_ui.router)
     app.include_router(sharing_ui.router)
+    app.include_router(samples.router)
     app.include_router(report.router)
     app.include_router(assistant_ui.router)
     app.include_router(oauth_ui.router)

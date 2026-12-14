@@ -1,0 +1,13 @@
+<section class="card card-padded stack" aria-labelledby="sample-title">
+  <h2 class="section-header__title" id="sample-title">{{ t('sample.title') }}</h2>
+  <p class="text-muted text-sm">{{ t('sample.hint') }}</p>
+  <div class="cluster">
+    {% for example in ('members', 'drinks') %}
+    <form hx-post="/ui/projects/sample/{{ example }}" hx-swap="none" hx-disabled-elt="find button">
+      <button type="submit" class="btn btn-secondary">
+        <span class="spinner" aria-hidden="true"></span>{{ t('sample.' ~ example ~ '.button') }}
+      </button>
+    </form>
+    {% endfor %}
+  </div>
+</section>
