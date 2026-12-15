@@ -15,6 +15,7 @@ import numpy as np
 import optuna
 import pandas as pd
 
+from fione.engine import explain
 from fione.engine.events import jsonable
 from fione.engine.model import TrainedModel
 from fione.predict.batch import PredictInputError, batch_predict, unreadable_numbers
@@ -205,6 +206,16 @@ def _frame(model: TrainedModel, held: dict, variables: list, picks: list[dict]) 
     return pd.DataFrame({c: data[c] for c in model.columns})
 
 
+def _batch(held: dict, variables: list) -> int:
+    """The rows of one prediction: fewer where the texts are long, since every row carries them
+    and the time limit is only looked at between predictions."""
+    longest = {column: series.iloc[0] for column, series in held.items()}
+    for variable in variables:
+        if variable.choices is not None:
+            longest[variable.column] = max(variable.choices, key=lambda c: len(str(c)))
+    return explain.text_rows(pd.DataFrame(longest, index=range(_BATCH)), waiting=False)
+
+
 def _warning(kind: str, column: str, message: str) -> dict:
     return {"kind": kind, "column": column, "message": message}
 
@@ -307,12 +318,13 @@ def search_inputs(
     deadline = time.monotonic() + time_limit
     tried: list[tuple[float, int, dict, float]] = []  # loss, order, pick, prediction
     done, stopped = 0, "trials"
+    batch = _batch(held, variables)
     while done < trials:
         if done and time.monotonic() >= deadline:
             stopped = "time"
             break
         asked, picks = [], []
-        for _ in range(min(_BATCH, trials - done)):
+        for _ in range(min(batch, trials - done)):
             trial = study.ask()
             asked.append(trial)
             picks.append({v.column: v.suggest(trial) for v in variables})

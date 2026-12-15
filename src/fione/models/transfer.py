@@ -20,8 +20,8 @@ from outside, so:
 signature check and the absence of the manifest's ``unverified`` mark ANDed, so a record cannot
 vouch for a file whose signature fails. ``record.json`` is not signed, so the mark is in the
 signed manifest, and every way the files of an unverified model leave the install
-(``mark_unverified``: this export, the serving bundle, the MLflow export) puts it there: such
-a model never comes back as trusted. The record's key set is exact, so
+(``mark_unverified``: this export, the serving bundle, the MLflow export) puts it there: a
+file written with it never comes back as trusted. The record's key set is exact, so
 exports without ``trusted`` are refused, except for the
 optional ``diagnostics``: written only when the model has them, required to be a version-1
 object of the manifest's task when present, holding only the engine's fields nested no deeper
