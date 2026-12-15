@@ -77,3 +77,15 @@ def test_errors_survive_pickling():
 def test_body_skips_empty_chunks():
     body = io.BufferedReader(_Body(iter([b"a,b\n1,", b"", b"2\n"])))
     assert body.read() == b"a,b\n1,2\n"
+
+
+def test_ids_and_names_are_one_path_segment_each():
+    client, seen = scripted(lambda request: httpx.Response(200, json={}))
+    client.set_model_alias("p", "x/../../../tokens", 1)
+    client.dataset("p", "1/../../../users")
+    client.project("../tokens")
+    assert [request.url.raw_path for request in seen] == [
+        b"/api/v1/projects/p/model-aliases/x%2F..%2F..%2F..%2Ftokens",
+        b"/api/v1/projects/p/datasets/1%2F..%2F..%2F..%2Fusers",
+        b"/api/v1/projects/..%2Ftokens",
+    ]

@@ -165,6 +165,32 @@ def test_throttle_is_keyed_by_client_address(make_client):
     assert client.post(LOGIN, json={**bad, "password": PW}, headers=two).status_code == 200
 
 
+def test_addresses_within_one_ipv6_64_share_the_login_throttle(make_client):
+    client = make_client(trust_proxy=True)
+    add_user(client, "alice")
+    bad = {"username": "alice", "password": "wrong-password"}
+    for n in range(1, 6):
+        headers = {"X-Forwarded-For": f"2001:db8:1:2::{n}"}
+        assert client.post(LOGIN, json=bad, headers=headers).status_code == 401
+    good = {**bad, "password": PW}
+    same = {"X-Forwarded-For": "2001:db8:1:2:abcd::1"}
+    other = {"X-Forwarded-For": "2001:db8:1:3::1"}
+    assert client.post(LOGIN, json=good, headers=same).status_code == 429
+    assert client.post(LOGIN, json=good, headers=other).status_code == 200
+
+
+def test_addresses_within_one_ipv6_64_share_the_setup_throttle(make_client):
+    client = make_client(login_max_failures=2, trust_proxy=True)
+    token = setup_token(client)
+    body = {"username": "root", "password": PW, "setup_token": "wrong"}
+    for n in (1, 2):
+        headers = {"X-Forwarded-For": f"2001:db8:1:2::{n}"}
+        assert client.post(FIRST, json=body, headers=headers).status_code == 403
+    headers = {"X-Forwarded-For": "2001:db8:1:2::3"}
+    r = client.post(FIRST, json={**body, "setup_token": token}, headers=headers)
+    assert r.status_code == 429 and admins(client) == []
+
+
 def test_forwarded_for_is_ignored_unless_trusted(client):
     add_user(client, "alice")
     bad = {"username": "alice", "password": "wrong-password"}

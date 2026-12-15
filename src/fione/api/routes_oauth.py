@@ -4,7 +4,6 @@
 the OAuth shape, ``{"error", "error_description"}``.
 """
 
-import ipaddress
 import json
 from typing import Annotated
 from urllib.parse import parse_qsl
@@ -14,6 +13,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
 from fione.api.deps import Conn, client_ip
+from fione.api.security import throttle_address
 from fione.auth import oauth
 from fione.auth.roles import Scope
 from fione.switches import mcp_switches
@@ -87,17 +87,6 @@ def _media_type(request: Request) -> str:
     return request.headers.get("content-type", "").split(";")[0].strip().lower()
 
 
-def _source(address: str) -> str:
-    """What registrations are counted by: an IPv6 address by its /64, which one host holds."""
-    try:
-        parsed = ipaddress.ip_address(address)
-    except ValueError:
-        return address
-    if parsed.version == 6 and not parsed.ipv4_mapped:
-        return str(ipaddress.ip_network(f"{address}/64", strict=False))
-    return address
-
-
 @router.post(REGISTER_PATH)
 def register(request: Request, conn: Conn, body: Body) -> JSONResponse:
     served_issuer(request, conn)
@@ -105,7 +94,7 @@ def register(request: Request, conn: Conn, body: Body) -> JSONResponse:
     if _media_type(request) != "application/json":
         return _refused("invalid_client_metadata", "Content-Type must be application/json")
     # every registration counts (success is never called): this many per address and window
-    retry = request.app.state.register_throttle.attempt((_source(client_ip(request)), ""))
+    retry = request.app.state.register_throttle.attempt((throttle_address(client_ip(request)), ""))
     if retry is not None:
         message = "too many registrations; try again later"
         return _refused("temporarily_unavailable", message, 429, {"Retry-After": str(retry)})

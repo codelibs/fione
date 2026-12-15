@@ -1093,3 +1093,25 @@ def test_a_cell_longer_than_the_csv_modules_limit_is_read_in_its_columns(conn, s
     padded = "id,text,label\n" + f'0,"{long}",1\n' + "1,short\n"  # a short row to pad
     ds, df = load(conn, storage, project, padded.encode())
     assert ds.n_rows == 2 and df["text"].iloc[0] == long and pd.isna(df["label"].iloc[1])
+
+
+def test_a_json_line_over_the_cap_is_refused(conn, storage, project, monkeypatch):
+    monkeypatch.setattr(ingest, "JSON_ARRAY_MAX_BYTES", 20)
+    data = b'{"a": 1}\n{"a": "' + b"x" * 30 + b'"}\n'
+    with pytest.raises(IngestError, match="line 2 is over 20 characters"):
+        load(conn, storage, project, data)
+    assert storage.list("projects/") == []
+
+
+def test_json_with_too_many_keys_is_refused(conn, storage, project, monkeypatch):
+    monkeypatch.setattr(ingest, "JSON_MAX_COLUMNS", 3)
+    with pytest.raises(IngestError, match="more than 3 keys"):
+        load(conn, storage, project, b'{"a": 1, "b": 2}\n{"c": 3, "d": 4}\n')
+    assert storage.list("projects/") == []
+
+
+def test_json_whose_table_is_far_larger_than_the_file_is_refused(conn, storage, project):
+    data = "".join(f'{{"k{i}": 1}}\n' for i in range(1000)).encode()  # 1,000 rows x 1,000 keys
+    with pytest.raises(ValueError, match="too large once unpacked"):
+        load(conn, storage, project, data, max_bytes=100_000)
+    assert storage.list("projects/") == []

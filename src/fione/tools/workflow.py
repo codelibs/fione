@@ -21,6 +21,7 @@ from fione.models import aliases
 from fione.models import service as models
 from fione.models.live import Busy, TooLarge, Untrusted
 from fione.models.service import ModelNotFound
+from fione.modules.registry import redact
 from fione.predict.batch import (
     ROW_NOTICES,
     PredictInputError,
@@ -127,7 +128,7 @@ def _describe(ctx: ToolContext, job: Job) -> dict:
         "kind": clean_text(job.kind),
         "status": job.status.value,
         "project_id": job.project_id,
-        "message": clean_text(job.message, _MESSAGE_CHARS)
+        "message": clean_text(redact(job.message), _MESSAGE_CHARS)
         if job.message and ctx.allow_samples
         else None,
         "result": result,

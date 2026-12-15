@@ -78,7 +78,7 @@ from fione.jobs import store
 from fione.jobs.store import JobStatus
 from fione.models import explanations
 from fione.models import service as models
-from fione.modules.registry import MAX_OUTPUT_CELLS
+from fione.modules.registry import MAX_OUTPUT_CELLS, redact
 from fione.predict.shift import SHIFT_AUC, SHIFT_MAX_COLUMNS, sample_of, separation
 from fione.projects import ingest
 from fione.projects import service as projects
@@ -636,7 +636,7 @@ def _event_value(key: str, value, etype: str, allow_samples: bool, depth: int, s
         if key in _EVENT_ENUMS or (etype == "stopped" and key == "reason"):
             return clean_text(value)
         if allow_samples and key in _EVENT_TEXT:
-            return clean_text(value, _MESSAGE_CHARS)
+            return clean_text(redact(value), _MESSAGE_CHARS)
         return _DROP
     if depth >= _EVENT_DEPTH:
         return _DROP
@@ -679,7 +679,9 @@ def _get_training_events(ctx: ToolContext, args: dict) -> dict:
     }
     if job.message:
         # a failure message can quote the user's data (a class label, a cell)
-        block["message"] = clean_text(job.message, _MESSAGE_CHARS) if ctx.allow_samples else None
+        block["message"] = (
+            clean_text(redact(job.message), _MESSAGE_CHARS) if ctx.allow_samples else None
+        )
         block["message_hidden"] = not ctx.allow_samples
     return {
         "job": block,
@@ -1944,6 +1946,32 @@ def _warning(code: str, message: str, **params) -> dict:
     """A proposal's warning: ``message`` is English for the model; the card translates the
     ``code`` with its ``params``."""
     return {"code": code, "message": message, "params": params}
+
+
+# The warnings that name classes of the target, which are cell values: the message without them.
+_LABEL_WARNINGS = {
+    "single_row_class": (
+        "the target has classes of only 1 row ({n} in all), which training refuses: each class "
+        "needs at least 2 rows. Remove those rows first"
+    ),
+    "group_one_value_class": (
+        "with group_column '{group}', training refuses to run because of classes of the target "
+        "that each occur under one value of it only ({n} in all)"
+    ),
+    "cost_class": (
+        "decision 'cost': a miss (the class listed last given the other) costs {miss} and a "
+        "false alarm {alarm}; check that the classes are the right way round"
+    ),
+}
+
+
+def _without_labels(warning: dict) -> dict:
+    """``warning`` with counts in place of class labels, for where no cell values may go."""
+    message = _LABEL_WARNINGS.get(warning["code"])
+    if message is None:
+        return warning
+    params = {k: v for k, v in warning["params"].items() if k in ("n", "group", "miss", "alarm")}
+    return _warning(warning["code"], message.format(**params), **params)
 
 
 def _metric_for(name, y: pd.Series, task: str, survival: bool = False) -> str:
@@ -3369,6 +3397,8 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
                 rows=f"{dataset.n_rows:,}",
             )
         )
+    if not ctx.allow_samples:
+        warnings = [_without_labels(w) for w in warnings]
     notes = args.get("notes")
     return {
         "proposal": True,

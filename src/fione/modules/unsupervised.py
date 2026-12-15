@@ -166,8 +166,17 @@ def _model_matrix(df: pd.DataFrame, columns: list[str], means: np.ndarray) -> np
 # --- k-means ------------------------------------------------------------------------------
 
 
+NEAREST_CELLS = 2**20  # distances held at once: 1,000 clusters would otherwise take 16 KB a row
+
+
 def _nearest(scaled: np.ndarray, centers: np.ndarray) -> np.ndarray:
-    return np.argmin((centers**2).sum(axis=1) - 2.0 * scaled @ centers.T, axis=1)
+    norms = (centers**2).sum(axis=1)
+    rows = max(1, NEAREST_CELLS // len(centers))
+    labels = np.empty(len(scaled), dtype=np.intp)
+    for start in range(0, len(scaled), rows):
+        part = scaled[start : start + rows]
+        labels[start : start + rows] = np.argmin(norms - 2.0 * part @ centers.T, axis=1)
+    return labels
 
 
 def _cluster(df: pd.DataFrame, state: dict, output_columns: list[str]) -> pd.DataFrame:

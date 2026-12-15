@@ -1926,3 +1926,22 @@ def test_a_path_under_a_folder_named_as_the_target_is_a_leak():
     # paths whose folders are not the target give nothing away
     df["kind"] = ["a", "b", "c", "d"] * 30
     assert profile_dataset(df, target="kind").leak_suspects == []
+
+
+def test_a_long_run_of_digits_is_told_from_a_date_quickly():
+    values = pd.Series(["1" * 100_000 + str(i) for i in range(5)])
+    started = time.perf_counter()
+    assert not frames.looks_like_dates(values)
+    assert time.perf_counter() - started < 5
+
+
+def test_a_long_text_among_dates_is_read_as_no_date():
+    dates = [f"2024-01-{d:02d}" for d in range(1, 29)]
+    values = pd.Series([*dates, "2024-01-01" + " " * 200])  # a date, but for its length
+    parsed = parse_datetimes(values)
+    assert parsed.notna().tolist() == [True] * 28 + [False]
+
+
+@pytest.mark.parametrize("value", ["3月5日 10:00:00", "2024年3月5日", "March 5 2024"])
+def test_a_date_still_carries_its_signal(value):
+    assert pd.Series([value]).str.contains(frames._DATE_SIGNAL, regex=True).all()
