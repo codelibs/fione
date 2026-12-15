@@ -1,7 +1,7 @@
 """Moving a trained model between installs: export it as a zip, import such a zip (spec 5.3).
 
-An export zip holds ``manifest.json`` and ``model.joblib`` (the artifact as stored, but see
-``unverified`` below) and ``record.json`` (the row's metadata). Importing means accepting a pickle
+An export zip holds ``manifest.json`` and ``model.joblib`` (the artifact as stored, but for
+``vouched`` below) and ``record.json`` (the row's metadata). Importing means accepting a pickle
 from outside, so:
 
 * only an admin may do it;
@@ -13,16 +13,14 @@ from outside, so:
 * a model signed by another install (or by an unknown party) is refused unless the admin
   vouches for the file with ``trust_foreign``. Its integrity is still checked, the manifest is
   re-signed under this install's secret so it loads normally, and the row is flagged
-  ``trusted=0``. The manifest of every model imported as ``trusted=0`` carries the mark
-  ``unverified`` under that signature.
+  ``trusted=0``.
 
-``record.json`` also carries ``trusted`` (a required bool): the stored flag is that value, the
-signature check and the absence of the manifest's ``unverified`` mark ANDed, so a record cannot
-vouch for a file whose signature fails. ``record.json`` is not signed, so the mark is in the
-signed manifest, and every way the files of an unverified model leave the install
-(``mark_unverified``: this export, the serving bundle, the MLflow export) puts it there: a
-file written with it never comes back as trusted. The record's key set is exact, so
-exports without ``trusted`` are refused, except for the
+``record.json`` also carries ``trusted`` (a required bool). It is not signed, so it cannot
+raise trust by itself: the stored flag is that value ANDed with the signature check and with
+the manifest's ``vouched``, which this install writes under the signature when it exports a
+model it trusts. A file without that mark (a model that was not trusted, a file made by an
+install that does not write it, one whose record was edited) comes in as ``trusted=0``. The
+record's key set is exact, so exports without ``trusted`` are refused, except for the
 optional ``diagnostics``: written only when the model has them, required to be a version-1
 object of the manifest's task when present, holding only the engine's fields nested no deeper
 than it writes them. They travel in ``record.json`` and not in the pickle, which the
@@ -54,8 +52,8 @@ from fione.engine.artifact import (
     MANIFEST_FILE,
     MODEL_FILE,
     Manifest,
-    mark_unverified,
     resign_manifest,
+    set_vouched,
     verify_artifact,
     verify_manifest_hmac,
 )
@@ -139,8 +137,8 @@ def _write_export(storage: Storage, record: ModelRecord, secret: bytes, out: Bin
             except KeyError as e:
                 raise ModelNotFound(f"model {record.id}: {name} is missing from storage") from e
             with source, zf.open(_info(name, kind), "w", force_zip64=name == MODEL_FILE) as dest:
-                if name == MANIFEST_FILE and not record.trusted:
-                    dest.write(mark_unverified(source.read(), secret))
+                if name == MANIFEST_FILE:
+                    dest.write(set_vouched(source.read(), secret, bool(record.trusted)))
                 else:
                     shutil.copyfileobj(source, dest, CHUNK)
         zf.writestr(_info(RECORD_FILE, zipfile.ZIP_DEFLATED), _record_json(record))
@@ -149,7 +147,7 @@ def _write_export(storage: Storage, record: ModelRecord, secret: bytes, out: Bin
 def export_model(
     storage: Storage, record: ModelRecord, secret: bytes, *, tmp_dir: Path | None = None
 ) -> Iterator[bytes]:
-    """The model as a zip, in 1 MiB chunks; ``secret`` signs the mark of an unverified one.
+    """The model as a zip, in 1 MiB chunks; ``secret`` signs the ``vouched`` mark of a trusted one.
 
     The zip is built in a temp file when the first chunk is asked for (so a generator that is
     never started makes nothing, and a missing object raises ``ModelNotFound`` from that first
@@ -434,11 +432,13 @@ def _store(
         storage.put(prefix + MANIFEST_FILE, manifest_bytes)  # last: the artifact is complete
         manifest = verify_artifact(storage, prefix, secret, require_hmac=not trust_foreign)
         signed_here = verify_manifest_hmac(manifest, secret)
-        # The signature governs; the record and the mark can only lower trust, never raise it.
-        trusted = signed_here and fields["trusted"] and not manifest.unverified
-        if not trusted:  # signed here, the mark included: not signed here needs trust_foreign
-            marked = resign_manifest(replace(manifest, unverified=True), secret)
-            storage.put(prefix + MANIFEST_FILE, marked.to_json().encode("utf-8"))
+        # Only a manifest signed here with the mark gives trust; the record can only lower it.
+        trusted = signed_here and manifest.vouched and fields["trusted"]
+        if manifest.vouched or not trusted:
+            # The mark belongs to the export alone, so the stored copy never has it (and one that
+            # this install did not sign needs ``trust_foreign``, then a signature of its own).
+            unmarked = resign_manifest(replace(manifest, vouched=False), secret)
+            storage.put(prefix + MANIFEST_FILE, unmarked.to_json().encode("utf-8"))
         return service.insert_model(
             conn,
             project_id=project_id,

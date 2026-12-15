@@ -1065,9 +1065,7 @@ def record_for(name: str = "Iris model", model_id: int = 7, prefix: str = PREFIX
 def bundle_of(storage, tmp_path, name="Iris model", **kw):
     settings = Settings(data_dir=tmp_path / "data")
     (tmp_path / "work").mkdir(exist_ok=True)
-    return make_serving_bundle(
-        storage, record_for(name), settings, SECRET, tmp_dir=tmp_path / "work", **kw
-    )
+    return make_serving_bundle(storage, record_for(name), settings, tmp_dir=tmp_path / "work", **kw)
 
 
 @pytest.fixture
@@ -1103,7 +1101,7 @@ def test_the_bundle_serves_the_same_predictions(jp_model, stored, tmp_path):
 def test_the_run_command_names_the_image_tag_and_the_mount(jp_model, stored, tmp_path):
     storage, _ = stored(jp_model)
     settings = Settings(data_dir=tmp_path, serving_image="registry.example/fione-serving")
-    bundle = make_serving_bundle(storage, record_for(), settings, SECRET)
+    bundle = make_serving_bundle(storage, record_for(), settings)
     assert bundle.run_command == (
         'docker run --rm -p 8081:8080 -e FIONE_SERVING_API_KEY -v "$PWD/model:/model:ro" '
         f"registry.example/fione-serving:{TAG}"
@@ -1206,7 +1204,7 @@ def test_an_unsafe_serving_image_is_refused(jp_model, stored, tmp_path, image):
     storage, _ = stored(jp_model)
     settings = Settings(data_dir=tmp_path, serving_image=image)
     with pytest.raises(BundleError, match="image name"):
-        make_serving_bundle(storage, record_for(), settings, SECRET)
+        make_serving_bundle(storage, record_for(), settings)
 
 
 @pytest.mark.parametrize(
@@ -1216,7 +1214,7 @@ def test_an_unsafe_serving_image_is_refused(jp_model, stored, tmp_path, image):
 def test_a_registry_image_name_is_accepted(jp_model, stored, tmp_path, image):
     storage, _ = stored(jp_model)
     settings = Settings(data_dir=tmp_path, serving_image=image)
-    bundle = make_serving_bundle(storage, record_for(), settings, SECRET)
+    bundle = make_serving_bundle(storage, record_for(), settings)
     assert shlex.split(bundle.run_command)[-1] == f"{image}:{TAG}"
 
 
@@ -1233,9 +1231,9 @@ def test_a_missing_artifact_is_model_not_found(jp_model, stored, tmp_path):
     storage, _ = stored(jp_model)
     settings = Settings(data_dir=tmp_path)
     with pytest.raises(ModelNotFound):
-        make_serving_bundle(storage, record_for(prefix="models/404/"), settings, SECRET)
+        make_serving_bundle(storage, record_for(prefix="models/404/"), settings)
     storage.delete(PREFIX + MODEL_FILE)
-    bundle = make_serving_bundle(storage, record_for(), settings, SECRET, tmp_dir=tmp_path)
+    bundle = make_serving_bundle(storage, record_for(), settings, tmp_dir=tmp_path)
     with pytest.raises(ModelNotFound):
         b"".join(bundle.open())
     assert [p.name for p in tmp_path.glob("fione-serving-*")] == []

@@ -54,9 +54,10 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - **Imported models** that were not made by this installation load only if an administrator
   ticks the trust option on import; the model is then marked "Imported, unverified". Loading
   a model file runs code, so trust only files you know.
-  The mark stays with the model: its export, serving bundle and MLflow export have it under the
-  signature, so editing the files does not take it away. An installation or serving image that
-  does not know the mark refuses such a file.
+  A model export comes back as trusted only if this installation wrote a mark of trust under
+  its signature when it exported a trusted model; editing the files cannot add the mark. An
+  export signed here without the mark (of an unverified model, or made without it) is imported
+  as unverified. An installation that does not know the mark refuses an export that has it.
 - **A model's diagnostics hold training values.** They keep the class labels and, for
   regression, up to 2,000 actual target values sampled from the training rows, with the
   model's predictions for them. Every reader of the project sees them (the Metrics tab and
@@ -556,7 +557,7 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - 派生特徴量（文字列の語と話題、件数、和・比、グループ平均など）は、元の列にまとめて寄与度・重要度を数えます。複数の列から作る特徴量は、それらの列に等分します。このバージョンで学習したモデルは、派生特徴量の有無にかかわらず、それより前のインストールで使わないでください（警告なしに読み込めますが、予測や説明が正しくなくなります）。派生特徴量を採用するかの判定は、交差検証と同じ行を（別の分割と厳しい基準で）使うため、学習のスコアはやや楽観的です。小さいデータでは損失の 1% 程度の本物の改善でも基準を満たさず、採用されないことがあります。
 - 説明には学習データが必要です。インポートしたモデルや学習データを削除したモデルは、「説明」タブの「説明を計算」で、列のそろったデータセットを選んでください。説明ジョブが保存するのは、最大 1,000 行の寄与度による重要度と、上位 10 列の部分依存です。曲線のグリッドは 1 万行のサンプルから作り、そのうち 300 行（列の多いモデルではもっと少なく）で平均します。1 MiB を超える結果は、目印なしで削られます。
 - テキストが長いと、説明が読む行数は少なくなります（テキストの特徴量は長さに応じて時間がかかるため）。1 回の説明で読むのは、100 文字を超える値の合計で約 400 万文字までです。部分依存はより少ない行で平均し（グリッドの点ごとに各行を読み直します）、説明ジョブの重要度とルールはより少ない行（ルールは最低 21 行）から作り、結果画面は先頭の行のうち少ない行だけに理由を付けます。`POST /api/v1/models/{id}/contributions` は、受け付ける行数を示して 422 を返します。テキストを途中で切ることはありません。最も少ない行数でも約 1,600 万文字を超える場合（部分依存は 1 行をグリッドの点の数だけ読むため、1 行が 100 万文字未満でも超えることがあります）、画面と API は断ります（API は 422）。説明ジョブはそのまま読みます。ルールにはジョブがないため、そのようなデータからは作れません。列が非常に多い表のルールはサンプルから作ります（行 × 入力で 1,000 万まで。カテゴリ列は値ごとに数えます。最低 20 行）。
-- この環境が署名していないモデルを管理者が信頼して取り込むと、未確認の印が付きます。この印はモデルに残ります。エクスポート、サービング用バンドル、MLflow エクスポートでは署名の対象に含めるため、ファイルを編集しても外れません。この印を知らないインストールや serving イメージは、そのようなファイルを拒否します。
+- この環境が署名していないモデルを管理者が信頼して取り込むと、未確認の印が付きます。モデルのエクスポートが信頼済みとして戻るのは、このインストールが、信頼済みのモデルをエクスポートするときに署名の対象として信頼の印を書いた場合だけです。ファイルを編集しても印は付けられません。このインストールが署名した印のないエクスポート（未確認のモデルのもの、印なしで作ったもの）は、未確認として取り込みます。この印を知らないインストールは、印のあるエクスポートを拒否します。
 - 部分依存のグリッドは 2〜98 パーセンタイルまでで、数値の列には欠損値の点がありません。時刻は UTC です。学習で見なかったカテゴリもグリッドに入ることがあります。その場で計算する曲線はグリッドも平均も最大 300 行から作るので、保存した曲線と点が少し違うことがあります。
 - Web プロセスがモデルを読み込むようになりました（閲覧者の操作でも）。結果画面での先頭 5 行の理由、最大 100 行の寄与度、1 列の部分依存を、サーバー全体で 1 件ずつ計算します。待てるのは 4 件まで、最大 15 秒で、それ以外はすぐに「混雑」（HTTP 503）になります。読み込んだままにするのは 2 モデル・512 MiB までです。ファイルが 512 MiB を超えるモデル、信頼を確認していないインポート、行 × クラス × 列が多すぎるモデルはそこでは断り、書き込み権限が必要な説明ジョブでだけ説明します。列が数千あるデータセットでは、部分依存 1 回の読み込みだけで数百 MiB 使うことがあります。説明ジョブはジョブ一覧に出ますが、ダッシュボードの最近のジョブには出ません。
 - バッチ予測で「各予測の内訳を含める」を選ぶと付く列は `contrib_<列>` と `contrib_bias`（入力に `bias` という列があると `contrib_bias_2`）で、その後ろに、行の予測を大きく動かした入力の名前 `reason_1`〜`reason_3`(入力が 3 未満のモデルではその数まで)と大きさ `reason_<i>_effect` が付きます(大きさが 0 の入力は、その行の予測を動かしていません)。名前がぶつかる入力列は `input_<名前>` になります。1 行あたり入力の列数 + 1 個の float64 の列が増え（2,000 列のモデルで 10 万行なら約 1.6 GB）、最大 10 万行、4 スレッドまで（Linear、TextLinear、DeepLearning は数値ライブラリ任せ）で計算するので、通常の予測よりかなり遅くなります。

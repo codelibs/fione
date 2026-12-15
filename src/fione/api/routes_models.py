@@ -212,7 +212,6 @@ def serving_bundle_of(request: Request, record: ModelRecord) -> Bundle:
         request.app.state.storage,
         record,
         settings,
-        request.app.state.secret,
         tmp_dir=tmp_dir(settings),
     )
 
