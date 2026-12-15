@@ -126,7 +126,7 @@ services:
   # length is what the assistant's tools need; Ollama's own default is 4096 and cuts silently.
   ollama:
     profiles: ["ollama"]
-    image: ollama/ollama:0.40.4
+    image: ollama/ollama:0.40.22
     environment:
       OLLAMA_CONTEXT_LENGTH: "16384"
     volumes:
