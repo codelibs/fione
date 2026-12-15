@@ -932,9 +932,11 @@ previous reading, a result near an earlier estimate. Set "Learn the difference f
 the column back. The models then spend their effort on the step rather than on repeating the column,
 and a value of the column beyond the training range still moves the prediction with it.
 
-- The column stays an input, must be numeric, and must hold a number on every row, in the training
-  data and on the rows to predict. Batch prediction refuses data with a row that has none, and Fione
-  Serving answers such a row with an error of its own.
+- The column stays an input, must be numeric and must hold a number on every row, in the training
+  data and on the rows to predict. Training refuses a column of one value on every row, and the
+  time column where other columns carry its trend: the models would not read them. Batch
+  prediction refuses data with a row that has no number, and Fione Serving answers such a row with
+  an error of its own.
 - Models are ranked by RMSE (*Automatic*), MAE, MSE, the median absolute error or, for a quantile,
   the pinball loss: the errors that are the same for the difference and for the target.
 - The model's scores, the diagnostics, the leaderboard and the predictions are of the target. The

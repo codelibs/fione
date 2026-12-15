@@ -131,11 +131,24 @@ def test_options_the_column_cannot_go_with(over):
         (lambda df: df.assign(last=df["last"].astype(str) + "x"), "number"),
         (lambda df: df.assign(last=df["last"].where(df.index > 2)), "without one: 3"),
         (lambda df: df.assign(price=df["price"].astype(str) + "x"), "number"),
+        (lambda df: df.assign(last=100.0), "not an input"),
     ],
 )
 def test_data_the_column_cannot_be_used_on(change, says):
     with pytest.raises(ConfigError, match=says):
         AutoML(_config(), lambda e: None).fit(change(_prices(100)))
+
+
+def test_a_base_column_the_models_do_not_read_is_refused():
+    """A time column is no input of its own where another column carries its trend."""
+    t = np.arange(300) + 0.5
+    df = pd.DataFrame({"t": t, "day": 2 * t + 1, "x": np.random.default_rng(0).normal(size=300)})
+    df["y"] = df["t"] + df["x"]
+    config = TrainConfig(
+        target="y", base_column="t", time_column="t", max_runtime_secs=30, max_models=1, nfolds=3
+    )
+    with pytest.raises(ConfigError, match="not an input"):
+        AutoML(config, lambda e: None).fit(df)
 
 
 def test_whole_numbers_are_a_regression_and_extra_rows_learn_the_same_step():
