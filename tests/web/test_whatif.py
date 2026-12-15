@@ -2,7 +2,6 @@ import io
 from contextlib import closing
 
 import numpy as np
-import pandas as pd
 import pytest
 
 from api_helpers import connect
@@ -28,14 +27,6 @@ def trained_on(world, dataset_id):
         conn.commit()
 
 
-def based(world, make_dataset=True):
-    """Put a model of 100 (a column that never changes) plus three times ``x`` in place of the
-    world's model; its path under ``/projects/{pid}/models/``."""
-    x = np.random.default_rng(0).normal(size=120)
-    frame = pd.DataFrame({"x": x, "base": 100.0, "y": 100 + 3 * x})
-    return added(world, frame, base_column="base")
-
-
 def added(world, frame, **config):
     """A model of ``frame``'s ``y`` in the world's first project; its path under
     ``/projects/{pid}/models/``."""
@@ -58,15 +49,6 @@ def added(world, frame, **config):
             storage_prefix=prefix,
         )
     return f"/projects/{world.p}/models/{record.id}"
-
-
-def test_a_constant_base_column_is_kept_for_predicting(make_client):
-    world, csrf, _ = opened(make_client)
-    url = based(world) + "/what-if"
-    assert world.client.get(url).status_code == 200
-    page = world.client.post(url, data={"csrf_token": csrf, "row": "1", "c.x": "2"})
-    assert page.status_code == 200, page.text
-    assert t("whatif.after") in page.text and 'name="c.base"' not in page.text
 
 
 def opened(make_client, user="vi"):

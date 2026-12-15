@@ -5650,6 +5650,75 @@ def test_propose_finds_the_group_number_beside_many_categories(env):
     assert result["config"]["cv_group_column"] == "person"
 
 
+@pytest.mark.parametrize("fixes_the_target", [False, True])
+def test_propose_finds_a_group_number_with_fewer_values_than_the_other_numbers(
+    env, monkeypatch, fixes_the_target
+):
+    # 30 groups of 20 rows beside eight whole-number measurements of many more values each: the
+    # column the test rows do not share has the fewest values of all
+    monkeypatch.setattr(builtin, "SCREEN_COLUMNS", 3)  # (the columns are read in several passes)
+    frame = _table()
+    rng = np.random.default_rng(1)
+    frame["batch"] = 2 * np.repeat(np.arange(30), 20)  # even numbers: the odd ones are unused
+    if fixes_the_target:  # (the leak rule leaves the column out too: once is enough)
+        frame["y"] = (frame["batch"] // 2) % 2
+    measures = [f"m{i}" for i in range(8)]
+    for name in measures:
+        frame[name] = rng.integers(0, 200, len(frame))
+    test = pd.DataFrame({"x": 0.0, "z": 0.0, "c": "a", "batch": 2 * np.arange(29) + 1})
+    for name in measures:
+        test[name] = frame[name].head(len(test))
+    result = _propose_train_and_test(env, frame, test)
+    assert result["config"]["cv_group_column"] == "batch"
+    assert result["config"]["ignored_columns"].count("batch") == 1
+
+
+def test_propose_reads_no_column_of_the_training_rows_for_one_the_test_leaves_empty(
+    env, monkeypatch
+):
+    frame = _table()
+    rng = np.random.default_rng(1)
+    measures = [f"m{i}" for i in range(8)]
+    for name in measures:
+        frame[name] = rng.integers(0, 200, len(frame))
+    test = pd.DataFrame({"x": 0.0, "z": 0.0, "c": "a"}, index=range(30))
+    for name in measures:
+        test[name] = np.nan
+    asked = []
+    compare = builtin.other_values_in_test
+
+    def spy(storage, conn, dataset, column, *args):
+        asked.append(column)
+        return compare(storage, conn, dataset, column, *args)
+
+    monkeypatch.setattr(builtin, "other_values_in_test", spy)
+    _propose_train_and_test(env, frame, test)
+    assert not set(asked) & set(measures)
+
+
+def test_propose_compares_a_bounded_number_of_columns_with_all_the_training_rows(env, monkeypatch):
+    # six counters that go on beyond the training rows: their test values are all new, so none
+    # is ruled out early, and each comparison reads a whole column of the training rows
+    monkeypatch.setattr(builtin, "COMPARED_IN_FULL", 3)
+    frame = _table()
+    counters = [f"n{i}" for i in range(6)]
+    for i, name in enumerate(counters):
+        frame[name] = np.arange(len(frame)) // 4 + i
+    test = pd.DataFrame({"x": 0.0, "z": 0.0, "c": "a"}, index=range(30))
+    for i, name in enumerate(counters):
+        test[name] = 1_000 + np.arange(30) + i
+    asked = []
+    compare = builtin.other_values_in_test
+
+    def spy(storage, conn, dataset, column, *args):
+        asked.append(column)
+        return compare(storage, conn, dataset, column, *args)
+
+    monkeypatch.setattr(builtin, "other_values_in_test", spy)
+    _propose_train_and_test(env, frame, test)
+    assert len(set(asked) & set(counters)) == 3
+
+
 def test_propose_does_not_group_by_a_date_written_as_a_whole_number(env):
     # a day as 20240115 on 5 rows each, the test on the days between: values the training rows
     # lack, repeated over rows and inside their range, but a time and no person: no group

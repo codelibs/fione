@@ -1330,6 +1330,8 @@ def repeated_id_column(profile: DatasetProfile, target: str) -> ColumnProfile | 
 
 
 REPEATED_ID_CANDIDATES = 5  # columns whose test values are compared with the training rows
+SCREEN_COLUMNS = 100  # columns read at once to rule out those whose test values are no news
+COMPARED_IN_FULL = 20  # columns of a kind then compared with all the training rows, at most
 
 
 def repeated_id_choice(
@@ -1412,8 +1414,10 @@ def new_values_column(
     are about new values of it (job titles no training row has, say; patients that are not in
     the training rows), which shuffled validation never shows it, so its score looks better than
     the predictions. A column named like an id whose values are on two rows or more is
-    ``repeated_id_choice``'s. Of the categories and texts, then of the numbers, the ones with the
-    most values first, at most ``REPEATED_ID_CANDIDATES`` of each are compared; else None."""
+    ``repeated_id_choice``'s. Every such column is compared with a sample of the training rows;
+    of those it does not rule out, the categories and texts and then the numbers, at most
+    ``COMPARED_IN_FULL`` of each, the ones with the most values first, with all of them; else
+    None."""
     candidates = sorted(
         (
             col
@@ -1431,15 +1435,16 @@ def new_values_column(
         ),
         key=lambda col: -col.n_unique,
     )
-    # A few of each kind are compared, the categories and texts first: the numbers of a table
-    # (amounts, counts) and its categories each have many values, and neither must push the
-    # other out of the columns compared.
+    names = [col.name for col in candidates]
+    possible = _possibly_new_in_test(storage, conn, dataset, names, sample_rows)
+    # Each of the rest is compared with all the training rows, so a few of each kind, the
+    # categories and texts first: neither kind must push the other out.
     compared = [
         col
         for numeric in (False, True)
-        for col in [c for c in candidates if (c.kind == "numeric") is numeric][
-            :REPEATED_ID_CANDIDATES
-        ]
+        for col in [
+            c for c in candidates if c.name in possible and (c.kind == "numeric") is numeric
+        ][:COMPARED_IN_FULL]
     ]
     for col in compared:
         if not other_values_in_test(storage, conn, dataset, col.name, sample_rows):
@@ -1456,6 +1461,39 @@ def new_values_column(
         if len(keys) and float(keys.duplicated(keep=False).mean()) >= REPEATED_ROWS_SHARE:
             return col
     return None
+
+
+def _possibly_new_in_test(
+    storage, conn, dataset: Dataset, columns: list[str], sample_rows: int
+) -> set[str]:
+    """Those of ``columns`` that ``other_values_in_test`` may be true of: a test dataset of the
+    project holds values of it (in the sample ``test_seen_shares`` takes), and none has more than
+    ``TEST_UNSEEN_SHARE`` of them among the values of a sample of ``dataset``'s rows. The whole of
+    the training rows holds no fewer of them, so the rest are ruled out, and a wide table is read
+    in blocks of columns instead of once per column."""
+    if dataset.type != DatasetType.TRAIN:
+        return set()
+    tests = [
+        d for d in projects.list_datasets(conn, dataset.project_id) if d.type == DatasetType.TEST
+    ]
+    held_values, seen = set(), set()
+    for start in range(0, len(columns), SCREEN_COLUMNS):
+        block = columns[start : start + SCREEN_COLUMNS]
+        train = None
+        for other in tests:
+            held = {name for name, _ in other.schema}
+            if not (shared := [c for c in block if c in held]):
+                continue
+            if train is None:
+                train = ingest.read_dataset_runs(storage, dataset, sample_rows, block)
+            test = ingest.read_dataset_runs(storage, other, sample_rows, shared)
+            for name in shared:
+                if not len(values := _value_keys(test[name])):
+                    continue
+                held_values.add(name)
+                if values.isin(set(_value_keys(train[name]))).mean() > TEST_UNSEEN_SHARE:
+                    seen.add(name)
+    return held_values - seen
 
 
 def _test_within_range(
@@ -2987,7 +3025,8 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
         # input it would read them as the rarest of its values, so it is left out too
         column = clean_text(fresh.name)
         overrides["cv_group_column"] = fresh.name
-        ignored.append(fresh.name)
+        if fresh.name not in ignored:
+            ignored.append(fresh.name)
         suggestions.append(
             {"column": column, "reason": "new values in the test data", "code": "new_in_test"}
         )
