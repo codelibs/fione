@@ -25,7 +25,7 @@ dependencies = [
     "threadpoolctl>=3.7.0",
     # fione/web/uploads.py subclasses Starlette's multipart parser and uses its internals:
     # check that file (and its test) before allowing a newer minor version.
-    "starlette>=1.9.0,<1.10",
+    "starlette>=1.9.0,<1.11",
     "uvicorn>=0.54.0",
     "xgboost>=3.4.1",
     "openpyxl>=3.1.5",
