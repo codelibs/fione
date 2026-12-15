@@ -8,7 +8,7 @@
 name: fione-s3-test
 services:
   seaweedfs:
-    image: chrislusf/seaweedfs:4.48
+    image: chrislusf/seaweedfs:4.57
     container_name: fione-test-seaweedfs
     # Single container: master + volume + filer + S3 gateway on one data dir.
     command: >

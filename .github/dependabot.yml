@@ -1,8 +1,44 @@
-# Keeps the actions in .github/workflows current: the third-party ones are pinned to commit
-# SHAs (the version as a comment), which Dependabot updates together.
+# Keeps the actions in .github/workflows, the container images in docker/ and the Python
+# packages in uv.lock current. The third-party actions are pinned to commit SHAs (the version
+# as a comment), which Dependabot updates together.
 version: 2
+
+# One pull request for all container images: the Dockerfiles and the Compose files share
+# the Python image.
+multi-ecosystem-groups:
+  container-images:
+    schedule:
+      interval: weekly
+
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+
+  - package-ecosystem: docker
+    directory: /docker
+    multi-ecosystem-group: container-images
+    patterns: ["*"]
+    # A new Python minor version is a change of its own (pyproject.toml, uv.lock, CI).
+    ignore:
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+
+  - package-ecosystem: docker-compose
+    directory: /docker
+    multi-ecosystem-group: container-images
+    patterns: ["*"]
+    ignore:
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+
+  # Minor and patch updates together; each major update in a pull request of its own.
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      python-packages:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
