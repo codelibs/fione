@@ -1866,10 +1866,12 @@ class AutoML:
             raise NoModelError(
                 "time budget too small to train any model: it ran out while the data was prepared"
             ) from None
-        if c.base_column in prep.dropped:  # no input to learn from, yet predictions add it back
+        if c.base_column is not None and c.base_column not in prep.columns:
+            # no input to learn from, yet predictions add the column back
             raise ConfigError(
-                f"base_column '{c.base_column}' holds one value on every training row, so the "
-                "models learn nothing from it: train without a base_column"
+                f"base_column '{c.base_column}' is not an input of the models (it holds one "
+                "value on every training row, or it is the time_column): choose another column "
+                "or train without a base_column"
             )
         self._notice_dropped_columns(prep, X)
         self._notice_time_trend(prep)
