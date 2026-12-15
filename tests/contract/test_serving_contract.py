@@ -1213,9 +1213,8 @@ def test_an_unsafe_serving_image_is_refused(jp_model, stored, tmp_path, image):
 )
 def test_a_registry_image_name_is_accepted(jp_model, stored, tmp_path, image):
     storage, _ = stored(jp_model)
-    bundle = make_serving_bundle(
-        storage, record_for(), Settings(data_dir=tmp_path, serving_image=image)
-    )
+    settings = Settings(data_dir=tmp_path, serving_image=image)
+    bundle = make_serving_bundle(storage, record_for(), settings)
     assert shlex.split(bundle.run_command)[-1] == f"{image}:{TAG}"
 
 

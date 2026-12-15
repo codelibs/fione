@@ -18,6 +18,7 @@ from fione import i18n
 from fione.api import routes_models
 from fione.auth import service as auth_service
 from fione.auth.roles import Role
+from fione.engine import explain
 from fione.engine.config import TrainConfig
 from fione.engine.diagnostics import diagnostics
 from fione.jobs import store
@@ -1254,6 +1255,18 @@ def test_pd_busy_message(world):
         live.slot.release()
     assert "Another explanation is being computed right now" in html
     assert "pd-chart" not in html
+
+
+def test_pd_says_that_texts_are_too_long_to_explain(world, monkeypatch):
+    trained_on = record_like(world, world.p, dataset_id=world.ids[world.p]["train"])
+    world.login("vi")
+
+    def too_long(frame, **kwargs):
+        raise explain.TextTooLong
+
+    monkeypatch.setattr(explain, "text_rows", too_long)
+    html = pd_fragment(world, trained_on, column=IRIS_COLUMNS[0])
+    assert i18n.t("explain.long_text", "en") in html and "pd-chart" not in html
 
 
 def test_untrusted_model_is_not_loaded_in_the_web_process(world, spy):

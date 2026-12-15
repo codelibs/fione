@@ -1,6 +1,7 @@
 """The web UI's pages: redirects, auth screens, the home page, logout, language and the
 security of the HTML (escaping, CSP, CSRF)."""
 
+import json
 import re
 from contextlib import closing
 from html.parser import HTMLParser
@@ -463,6 +464,14 @@ def test_htmx_is_configured_for_the_csp(admin_client):
     assert '"includeIndicatorStyles":false' in meta[0]["content"]
     assert '"allowEval":false' in meta[0]["content"]
     assert '"attributesToSettle":["class"]' in meta[0]["content"]
+
+
+def test_htmx_keeps_no_page_in_the_browser_storage(admin_client):
+    """Its history cache would keep pages in sessionStorage past the sign-out; Back loads the
+    page from the server instead."""
+    meta = Page(admin_client.get("/login").text).find("meta", name="htmx-config")
+    config = json.loads(meta[0]["content"])
+    assert config["historyCacheSize"] == 0 and config["refreshOnHistoryMiss"] is True
 
 
 def test_html_lang_follows_the_language(admin_client):

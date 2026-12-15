@@ -165,7 +165,10 @@ def export_response(request: Request, record: ModelRecord):
     """The model's export zip as a download (the caller has checked read access). Built
     before the headers are sent: a missing file raises ``ModelNotFound``."""
     chunks = export_model(
-        request.app.state.storage, record, tmp_dir=tmp_dir(request.app.state.settings)
+        request.app.state.storage,
+        record,
+        request.app.state.secret,
+        tmp_dir=tmp_dir(request.app.state.settings),
     )
     return attachment(chunks, ZIP, content_disposition(record.name, ".zip", "model"))
 
@@ -206,7 +209,10 @@ def serving_bundle_of(request: Request, record: ModelRecord) -> Bundle:
     """The serving bundle of a model the caller may read (``BundleError`` if unsafe)."""
     settings = request.app.state.settings
     return make_serving_bundle(
-        request.app.state.storage, record, settings, tmp_dir=tmp_dir(settings)
+        request.app.state.storage,
+        record,
+        settings,
+        tmp_dir=tmp_dir(settings),
     )
 
 

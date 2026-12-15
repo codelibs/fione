@@ -610,7 +610,8 @@ def test_the_ice_output_is_one_of_the_kept_outputs(monkeypatch):
     average[1, 7] = 0.5  # varies most among the kept
     calls = []
 
-    def fake(model, background, column, *, max_rows, class_index=None):
+    def fake(model, background, column, *, max_rows, class_index=None, waiting):
+        assert waiting is False  # no request waits for a job
         calls.append((class_index, max_rows))
         ice_output = 2 if class_index is None else class_index
         ice = np.full((3, 2), float(ice_output))
@@ -830,3 +831,13 @@ def test_cancel_during_save_enqueues_no_explain_job(
     assert run_job(training_job, enabled).status is JobStatus.CANCELLED
     assert conn.execute("SELECT COUNT(*) FROM models").fetchone()[0] == 0
     assert explain_jobs(conn) == 0
+
+
+def test_long_texts_lower_the_rows_of_the_importance(
+    conn, run_job, owner, project, record, monkeypatch
+):
+    monkeypatch.setattr(explain, "text_sample", lambda frame, **kw: np.arange(0, len(frame), 10))
+    done = run_job(submit(conn, owner, project, record))
+    assert done.status is JobStatus.DONE, done.message
+    n = len(training_frame())
+    assert explanations.get_explanation(conn, record.id).payload["n_rows"] == len(range(0, n, 10))

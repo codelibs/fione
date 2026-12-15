@@ -2,7 +2,8 @@
 
 Pages get a strict Content-Security-Policy (no inline scripts or styles, no framing) and are
 never cached, since they carry per-user data and the CSRF token. Static files may be cached.
-API responses (``/api/...``, including the OpenAPI docs page) are left as they are.
+API responses (``/api/...``) are left as they are; the API reference page sets the same
+headers itself (``fione.api.routes_docs``).
 """
 
 from starlette.datastructures import MutableHeaders

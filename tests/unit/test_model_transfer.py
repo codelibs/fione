@@ -32,11 +32,15 @@ from fione.engine.artifact import (
 from fione.engine.diagnostics import diagnostics
 from fione.models import service as models
 from fione.models import transfer
+from fione.models.bundle import make_serving_bundle
+from fione.models.mlflow_export import export_mlflow
 from fione.models.transfer import ModelImportError, export_model, import_model
 from fione.predict import batch_predict
 from fione.projects import service as projects
 from fione.projects.service import ProjectNotFound
+from fione.pyfunc import Predictor
 from fione.storage import open_storage
+from fione_serving.loader import load
 
 MIB = 1 << 20
 FOREIGN_SECRET = b"f" * 32
@@ -76,8 +80,8 @@ def add_model(env, model, name="m", prefix=None, secret=None):
     )
 
 
-def exported(env, record) -> bytes:
-    return b"".join(export_model(env.storage, record, tmp_dir=env.tmp))
+def exported(env, record, secret=None) -> bytes:
+    return b"".join(export_model(env.storage, record, secret or env.secret, tmp_dir=env.tmp))
 
 
 def parts(data: bytes) -> dict[str, bytes]:
@@ -314,10 +318,10 @@ def test_trust_foreign_imports_resigns_and_flags_the_model(dest, source, unpickl
 def test_trust_foreign_with_a_valid_signature_stays_trusted(dest, source):
     rec = do_import(dest, source.zip, trust_foreign=True)
     assert rec.trusted == 1
+    stored = source.env.storage.get(source.record.storage_prefix + "manifest.json")
     assert (
-        read_manifest(dest.storage, rec.storage_prefix).hmac
-        == json.loads(source.parts["manifest.json"])["hmac"]
-    )  # nothing to re-sign
+        read_manifest(dest.storage, rec.storage_prefix).hmac == json.loads(stored)["hmac"]
+    )  # the export's mark is dropped, which gives the stored manifest back
 
 
 def test_trust_foreign_still_checks_the_file_hash(dest, source):
@@ -733,7 +737,12 @@ def test_the_export_is_a_zip_of_manifest_model_and_record(source):
         "record.json": zipfile.ZIP_DEFLATED,
     }
     env, record = source.env, source.record
-    assert source.parts["manifest.json"] == env.storage.get(record.storage_prefix + "manifest.json")
+    stored = json.loads(env.storage.get(record.storage_prefix + "manifest.json"))
+    manifest = json.loads(source.parts["manifest.json"])
+    assert manifest["vouched"] is True  # the one field the export adds, under the signature
+    assert {k: v for k, v in manifest.items() if k not in ("vouched", "hmac")} == {
+        k: v for k, v in stored.items() if k != "hmac"
+    }
     assert source.parts["model.joblib"] == env.storage.get(record.storage_prefix + MODEL_FILE)
     body = json.loads(source.parts["record.json"])
     assert set(body) == {"name", *COPIED, "metrics", "importance", "trusted", "diagnostics"}
@@ -750,7 +759,7 @@ def fake_record(env, record, prefix, size):
 
 def test_the_export_is_yielded_in_one_mebibyte_chunks(source, tmp_path):
     record = fake_record(source.env, source.record, "projects/x/models/big/", 2 * MIB + 5000)
-    chunks = list(export_model(source.env.storage, record, tmp_dir=tmp_path))
+    chunks = list(export_model(source.env.storage, record, source.secret, tmp_dir=tmp_path))
     assert len(chunks) == 3 and all(len(c) == MIB for c in chunks[:2]) and 0 < len(chunks[2]) <= MIB
     assert len(parts(b"".join(chunks))["model.joblib"]) == 2 * MIB + 5000
     assert list(tmp_path.iterdir()) == []
@@ -758,7 +767,7 @@ def test_the_export_is_yielded_in_one_mebibyte_chunks(source, tmp_path):
 
 def test_the_temp_file_exists_only_while_the_export_is_read(source, tmp_path):
     record = fake_record(source.env, source.record, "projects/x/models/temp/", 2 * MIB)
-    chunks = export_model(source.env.storage, record, tmp_dir=tmp_path)
+    chunks = export_model(source.env.storage, record, source.secret, tmp_dir=tmp_path)
     assert list(tmp_path.iterdir()) == []  # nothing is made before the first read
     next(chunks)
     assert len(list(tmp_path.iterdir())) == 1
@@ -769,7 +778,7 @@ def test_the_temp_file_exists_only_while_the_export_is_read(source, tmp_path):
 def test_a_consumer_that_fails_mid_read_leaves_no_temp_file(source, tmp_path):
     record = fake_record(source.env, source.record, "projects/x/models/fail/", 2 * MIB)
     with pytest.raises(RuntimeError):
-        for _ in export_model(source.env.storage, record, tmp_dir=tmp_path):
+        for _ in export_model(source.env.storage, record, source.secret, tmp_dir=tmp_path):
             raise RuntimeError("client went away")
     assert list(tmp_path.iterdir()) == []
 
@@ -780,12 +789,12 @@ def test_an_export_of_a_model_with_missing_objects_fails_readably(source, tmp_pa
     record = fake_record(source.env, source.record, prefix, 100)
     source.env.storage.delete(prefix + missing)
     with pytest.raises(models.ModelNotFound, match=str(record.id)):
-        b"".join(export_model(source.env.storage, record, tmp_dir=tmp_path))
+        b"".join(export_model(source.env.storage, record, source.secret, tmp_dir=tmp_path))
     assert list(tmp_path.iterdir()) == []
 
 
 def test_the_export_does_not_need_the_secret_or_unpickle(source, tmp_path, unpickles):
-    b"".join(export_model(source.env.storage, source.record, tmp_dir=tmp_path))
+    b"".join(export_model(source.env.storage, source.record, source.secret, tmp_dir=tmp_path))
     assert unpickles == []
 
 
@@ -861,10 +870,7 @@ def test_a_record_saying_untrusted_wins_over_a_valid_signature(dest, source):
     data = rebuilt(source.parts, record=record_with(source, trusted=False))
     rec = do_import(dest, data)
     assert rec.trusted == 0
-    assert (
-        read_manifest(dest.storage, rec.storage_prefix).hmac
-        == json.loads(source.parts["manifest.json"])["hmac"]
-    )
+    assert verify_artifact(dest.storage, rec.storage_prefix, dest.secret).vouched is False
 
 
 def test_a_record_claiming_trusted_does_not_override_the_signature(dest, source):
@@ -983,3 +989,143 @@ def test_an_already_imported_name_is_imported_again(dest, source):
     first = do_import(dest, source.zip)
     second = do_import(dest, exported(dest, first))
     assert second.name == "日本語モデル (imported) (imported)"
+
+
+# --- trust is a mark under the signature -------------------------------------------------------
+
+
+def unverified(dest, source):
+    """A model of an unknown signer, imported on the admin's word."""
+    record = do_import(dest, source.zip, secret=FOREIGN_SECRET, trust_foreign=True)
+    assert record.trusted == 0
+    return record
+
+
+def test_editing_the_record_does_not_make_an_exported_unverified_model_trusted(dest, source):
+    data = exported(dest, unverified(dest, source), secret=FOREIGN_SECRET)
+    record = json.loads(parts(data)["record.json"]) | {"trusted": True}
+    again = do_import(
+        dest,
+        rebuilt(parts(data), record=json.dumps(record).encode()),
+        secret=FOREIGN_SECRET,
+    )
+    assert again.trusted == 0
+    verify_artifact(dest.storage, again.storage_prefix, FOREIGN_SECRET)
+
+
+def test_a_file_without_the_mark_is_never_trusted_whatever_its_record_says(dest, source):
+    """A manifest signed here that was not exported as trusted (a file made before the mark
+    existed, or of a model that was not trusted) comes in untrusted, even with an edited record."""
+    stored = source.env.storage.get(source.record.storage_prefix + "manifest.json")
+    assert b"vouched" not in stored
+    forged = rebuilt(source.parts, manifest=stored)  # its record says trusted
+    assert json.loads(source.parts["record.json"])["trusted"] is True
+    rec = do_import(dest, forged)
+    assert rec.trusted == 0
+    assert verify_artifact(dest.storage, rec.storage_prefix, dest.secret).vouched is False
+
+
+def test_adding_the_mark_breaks_the_signature(dest, source):
+    stored = json.loads(source.env.storage.get(source.record.storage_prefix + "manifest.json"))
+    edited = rebuilt(source.parts, manifest=json.dumps(stored | {"vouched": True}).encode())
+    with pytest.raises(UntrustedArtifactError):
+        do_import(dest, edited)
+    assert do_import(dest, edited, secret=FOREIGN_SECRET, trust_foreign=True).trusted == 0
+
+
+def test_removing_the_mark_lowers_trust(dest, source):
+    manifest = json.loads(source.parts["manifest.json"])
+    del manifest["vouched"]
+    manifest["hmac"] = _sign(manifest, dest.secret)
+    assert (
+        do_import(dest, rebuilt(source.parts, manifest=json.dumps(manifest).encode())).trusted == 0
+    )
+
+
+def test_a_mark_of_another_install_does_not_carry_over(dest, source):
+    """Vouched by the install that made the file; the admin's word is not that install's."""
+    record = do_import(dest, source.zip, secret=FOREIGN_SECRET, trust_foreign=True)
+    assert record.trusted == 0
+    assert read_manifest(dest.storage, record.storage_prefix).vouched is False
+    data = exported(dest, record, secret=FOREIGN_SECRET)
+    assert "vouched" not in json.loads(parts(data)["manifest.json"])
+    assert do_import(dest, data, secret=FOREIGN_SECRET).trusted == 0
+
+
+@pytest.mark.parametrize("value", [False, 0, 1, "true", None])
+def test_a_manifest_takes_no_mark_but_true(dest, source, value):
+    manifest = json.loads(source.parts["manifest.json"]) | {"vouched": value}
+    manifest["hmac"] = _sign(manifest, dest.secret)
+    with pytest.raises(UntrustedArtifactError):
+        do_import(dest, rebuilt(source.parts, manifest=json.dumps(manifest).encode()))
+
+
+def test_a_trusted_model_stays_trusted_through_further_exports(dest, source):
+    record = do_import(dest, source.zip)
+    assert record.trusted == 1
+    for _ in range(2):
+        record = do_import(dest, exported(dest, record))
+        assert record.trusted == 1
+
+
+def test_an_untrusted_model_is_exported_without_the_mark(dest, source):
+    record = set_trusted(dest, do_import(dest, source.zip), False)
+    assert read_manifest(dest.storage, record.storage_prefix).vouched is False  # never stored
+    data = exported(dest, record)
+    assert "vouched" not in json.loads(parts(data)["manifest.json"])
+    assert do_import(dest, data).trusted == 0
+
+
+def ways_out(dest, record, secret):
+    """The manifest and model file of ``record`` as each way out of the install gives them."""
+    bundle = make_serving_bundle(dest.storage, record, Settings(data_dir=dest.tmp))
+    mlflow = b"".join(export_mlflow(dest.storage, record, secret, tmp_dir=dest.tmp))
+    archives = {
+        "export": b"".join(export_model(dest.storage, record, secret, tmp_dir=dest.tmp)),
+        "bundle": b"".join(bundle.open()),
+        "mlflow": mlflow,
+    }
+    for way, data in archives.items():
+        found = {name.rsplit("/", 1)[-1]: content for name, content in parts(data).items()}
+        yield way, found["manifest.json"], found["model.joblib"]
+
+
+@pytest.mark.parametrize("stored", ["at import", "not trusted here"])
+def test_no_way_out_makes_a_file_that_comes_back_trusted_but_for_a_trusted_export(
+    dest, source, stored
+):
+    if stored == "at import":
+        record, secret = unverified(dest, source), FOREIGN_SECRET
+    else:  # trusted=0 in the database, over a manifest signed here
+        record, secret = set_trusted(dest, do_import(dest, source.zip), False), dest.secret
+    for way, manifest, model in ways_out(dest, record, secret):
+        forged = rebuilt(source.parts, manifest=manifest, model=model)  # record says trusted
+        assert do_import(dest, forged, secret=secret).trusted == 0, way
+
+
+def test_only_the_transfer_export_of_a_trusted_model_carries_the_mark(dest, source):
+    record = do_import(dest, source.zip)
+    kept = dest.storage.get(record.storage_prefix + "manifest.json")
+    for way, manifest, _ in ways_out(dest, record, dest.secret):
+        if way == "export":
+            assert json.loads(manifest)["vouched"] is True
+            assert do_import(dest, rebuilt(source.parts, manifest=manifest)).trusted == 1
+        else:
+            assert manifest == kept, way
+
+
+def test_a_model_of_another_install_still_loads_everywhere(dest, source, tmp_path):
+    record = unverified(dest, source)
+    frame = features(5)
+    expected = batch_predict(source.model, frame)
+    trained = models.load_trained(dest.storage, record, FOREIGN_SECRET)  # web and job worker
+    pd.testing.assert_frame_equal(batch_predict(trained, frame), expected)
+    for way, manifest, model in ways_out(dest, record, FOREIGN_SECRET):
+        folder = tmp_path / way
+        folder.mkdir()
+        (folder / "manifest.json").write_bytes(manifest)
+        (folder / "model.joblib").write_bytes(model)
+        tag = json.loads(manifest)["image_tag"]
+        served = load(folder, tag).model
+        pd.testing.assert_frame_equal(batch_predict(served, frame), expected)
+        pd.testing.assert_frame_equal(batch_predict(Predictor(folder).model, frame), expected)

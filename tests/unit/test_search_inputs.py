@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 from predict_models import LABELS, binary, classifier, regressor, training_frame
 
+from fione.engine import explain
 from fione.engine.automl import AutoML
 from fione.engine.config import TrainConfig
 from fione.engine.prep import Prep
@@ -220,3 +221,27 @@ def test_a_base_row_without_a_number_is_refused_without_its_value():
     with pytest.raises(PredictInputError) as refused:
         search_inputs(regressor(), {X: WIDE}, goal="maximize", base=base)
     assert WIDTH in str(refused.value) and "cell-value" not in str(refused.value)
+
+
+@pytest.mark.parametrize("where", ["fixed", "choices"])
+def test_long_texts_are_predicted_in_smaller_batches(where, monkeypatch):
+    model = classifier()
+    text_column = next(c for c in model.columns if c not in model.prep.numeric_columns)
+    number = next(c for c in model.columns if c in model.prep.numeric_columns)
+    long = "word " * 100
+    sizes = []
+
+    def counting(model, frame, *args):
+        sizes.append(len(frame))
+        return batch_predict(model, frame, *args)
+
+    monkeypatch.setattr("fione.predict.search_inputs.batch_predict", counting)
+    monkeypatch.setattr(explain, "TEXT_CHARS", 3 * len(long))
+    vary = {number: {"min": 0, "max": 1}}
+    fixed = {}
+    if where == "fixed":
+        fixed[text_column] = long
+    else:
+        vary[text_column] = {"choices": [long, "a"]}
+    found = search_inputs(model, vary, goal="maximize", class_name=LABELS[1], fixed=fixed, trials=7)
+    assert found["trials"] == 7 and sizes == [3, 3, 1]

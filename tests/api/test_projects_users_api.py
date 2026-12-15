@@ -124,6 +124,25 @@ def test_an_admin_cannot_demote_or_delete_themselves(client, people):
     assert r.status_code == 200  # keeping one's role is no change
 
 
+def test_an_admin_cannot_reset_their_own_password(client, people):
+    """It needs the current one (POST /api/v1/auth/password); resetting another's does not."""
+    root, root_id = h(people, "root"), people["root"][0].id
+    for body in ({"password": "reset-password-1"}, {"role": "admin", "password": "another-one-1"}):
+        r = client.patch(f"/api/v1/users/{root_id}", json=body, headers=root)
+        assert r.status_code == 409
+        assert r.json()["code"] == "conflict" and "/api/v1/auth/password" in r.json()["error"]
+    login(client, "root", PW)  # nothing changed
+    changed = {"current_password": PW, "new_password": "reset-password-1"}
+    client.cookies.clear()
+    assert client.post("/api/v1/auth/password", json=changed, headers=root).status_code == 200
+    r = client.patch(
+        f"/api/v1/users/{people['editor'][0].id}",
+        json={"password": "reset-password-2"},
+        headers=root,
+    )
+    assert r.status_code == 200
+
+
 def test_deleting_an_owner_of_projects_or_jobs_is_409(client, people):
     root = h(people, "root")
     project = new_project(client, people)
@@ -179,6 +198,9 @@ def test_share_unshare_and_effective_access(client, people):
     for name, access in expected.items():
         r = client.get(f"/api/v1/projects/{project}", headers=h(people, name))
         assert r.json()["access"] == access, name
+        # who it is shared with is for owner access (the owner and administrators) only
+        assert r.json().get("members") == (detail["members"] if access == "owner" else None), name
+        assert ("members" in r.json()) == (access == "owner"), name
     # read but not write: no upload, no delete, no sharing
     assert upload(client, project, headers=h(people, "outsider")).status_code == 403
     assert upload(client, project, headers=h(people, "viewer")).status_code == 403

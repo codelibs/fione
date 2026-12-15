@@ -22,6 +22,7 @@ from fione import db, history
 from fione.api import (
     routes_auth,
     routes_datasets,
+    routes_docs,
     routes_explain,
     routes_jobs,
     routes_models,
@@ -188,9 +189,7 @@ def create_app(settings: Settings | None = None, *, start_runner: bool | None = 
         title="Fione",
         version=__version__,
         lifespan=lifespan,
-        docs_url="/api/docs",
-        # Under /api with the docs page: outside it, the UI's strict CSP would apply.
-        swagger_ui_oauth2_redirect_url="/api/docs/oauth2-redirect",
+        docs_url=None,  # routes_docs serves it, from the app's own files
         redoc_url=None,
         openapi_url="/api/openapi.json",
     )
@@ -239,6 +238,7 @@ def create_app(settings: Settings | None = None, *, start_runner: bool | None = 
         methods=["POST", "GET", "DELETE"],
         include_in_schema=False,
     )
+    app.include_router(routes_docs.router)
     app.include_router(routes_oauth.router)
     web.install(app)
     return app

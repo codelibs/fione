@@ -1,11 +1,15 @@
 """The operation history: who changed what, and which tools MCP clients called."""
 
 import json
+from types import SimpleNamespace
+
+from starlette.requests import Request
 
 from api_helpers import CSV, PW, add_user, connect, login
 from fione import db, history
 from fione.auth import service as auth_service
 from fione.auth.roles import Role, Scope
+from fione.web import admin_ui
 
 HISTORY = "/api/v1/system/history"
 
@@ -205,3 +209,231 @@ def test_a_string_sent_under_the_wrong_name_is_not_kept(make_client):
     assert "secret" not in json.dumps(rows(client))
     assert (uploaded["name"], uploaded["type"]) == ("d", "train")  # what the tool declares
     assert uploaded["data"] == predicted["rows"] == unknown["anything"] == f"<{len(data)} chars>"
+
+
+# --- what a security change was about -----------------------------------------------------
+
+NEW_PASSWORD = "another-password-9"
+
+
+def changed(client) -> list[dict]:
+    """The row of every recorded change but the sign-ins."""
+    return [row for row in rows(client) if not row["action"].endswith("/login")]
+
+
+def changes(client) -> list[tuple[str, dict]]:
+    """(action, detail) of every recorded change but the sign-ins."""
+    return [(row["action"], json.loads(row["detail"])) for row in changed(client)]
+
+
+def test_a_security_change_through_the_api_says_what_it_was_about(client):
+    viewer = add_user(client, "vi", Role.VIEWER)
+    headers = signed_in(client, "boss", Role.ADMIN)
+    pid = client.post("/api/v1/projects", json={"name": "p"}, headers=headers).json()["id"]
+    share = f"/api/v1/projects/{pid}/share"
+    client.post(share, json={"username": "vi", "access": "editor"}, headers=headers)
+    client.delete(f"{share}/vi", headers=headers)
+    new = {"username": "new", "password": PW, "role": "viewer"}
+    uid = client.post("/api/v1/users", json=new, headers=headers).json()["id"]
+    client.patch(f"/api/v1/users/{uid}", json={"role": "editor"}, headers=headers)
+    client.patch(f"/api/v1/users/{uid}", json={"password": NEW_PASSWORD}, headers=headers)
+    made = client.post(
+        "/api/v1/tokens", json={"name": "nightly   job", "scopes": ["write"]}, headers=headers
+    ).json()
+    client.delete(f"/api/v1/tokens/{made['id']}", headers=headers)
+    conn = connect(client)
+    try:
+        theirs = auth_service.create_token(conn, viewer.id, "theirs", scopes=[])[0]
+    finally:
+        conn.close()
+    client.delete(f"/api/v1/tokens/{theirs.id}", headers=headers)
+
+    own = {"token_id": made["id"], "token_name": "nightly job", "scopes": "read write"}
+    route = "/api/v1/projects/{project_id}/share"
+    assert changes(client)[1:] == [
+        (f"POST {route}", {"user": "vi", "access": "editor"}),
+        (f"DELETE {route}/{{username}}", {"user": "vi", "access": "editor"}),
+        ("POST /api/v1/users", {"user": "new", "role": "viewer"}),
+        ("PATCH /api/v1/users/{user_id}", {"user_id": str(uid), "user": "new", "role": "editor"}),
+        (
+            "PATCH /api/v1/users/{user_id}",
+            {"user_id": str(uid), "user": "new", "password_reset": True},
+        ),
+        ("POST /api/v1/tokens", own),
+        ("DELETE /api/v1/tokens/{token_id}", own | {"token_id": str(made["id"])}),
+        (
+            "DELETE /api/v1/tokens/{token_id}",
+            {"token_id": str(theirs.id), "token_name": "theirs", "scopes": "read", "user": "vi"},
+        ),
+    ]
+    assert [(r["username"], r["via"], r["outcome"], r["project_id"]) for r in changed(client)] == [
+        ("boss", "api", outcome, project)
+        for outcome, project in [
+            ("201", None),  # the project itself
+            ("204", pid),
+            ("204", pid),
+            ("201", None),
+            ("200", None),
+            ("200", None),
+            ("201", None),
+            ("204", None),
+            ("204", None),
+        ]
+    ]
+    kept = json.dumps(rows(client))
+    assert NEW_PASSWORD not in kept and PW not in kept and made["token"] not in kept
+
+
+def test_a_role_and_a_password_changed_at_once_are_both_named(client):
+    other = add_user(client, "vi", Role.VIEWER)
+    headers = signed_in(client, "boss", Role.ADMIN)
+    body = {"role": "editor", "password": NEW_PASSWORD}
+    assert client.patch(f"/api/v1/users/{other.id}", json=body, headers=headers).status_code == 200
+    detail = {"user_id": str(other.id), "user": "vi", "role": "editor", "password_reset": True}
+    assert changes(client) == [("PATCH /api/v1/users/{user_id}", detail)]
+
+
+def test_removing_a_member_under_another_case_changes_nothing_and_is_recorded(client):
+    add_user(client, "vi", Role.VIEWER)
+    add_user(client, "boss", Role.ADMIN)
+    csrf = login(client, "boss")
+    headers = {"X-CSRF-Token": csrf}
+    pid = client.post("/api/v1/projects", json={"name": "p"}, headers=headers).json()["id"]
+    share = f"/api/v1/projects/{pid}/share"
+    client.post(share, json={"username": "vi", "access": "viewer"}, headers=headers)
+
+    assert client.delete(f"{share}/VI", headers=headers).status_code == 404
+    form = {"csrf_token": csrf, "username": "Vi"}
+    assert client.post(f"/projects/{pid}/members/remove", data=form).status_code == 404
+
+    last = changed(client)[-2:]
+    assert [(r["outcome"], r["via"], json.loads(r["detail"])) for r in last] == [
+        ("404", "api", {}),
+        ("404", "web", {}),
+    ]
+    members = client.get(f"/api/v1/projects/{pid}", headers=headers).json()["members"]
+    assert [m["username"] for m in members] == ["vi"]
+
+
+def test_a_refused_security_change_names_no_target(client):
+    headers = signed_in(client, "boss", Role.ADMIN)
+    pid = client.post("/api/v1/projects", json={"name": "p"}, headers=headers).json()["id"]
+    share = f"/api/v1/projects/{pid}/share"
+    body = {"username": "ghost", "access": "editor"}
+    assert client.post(share, json=body, headers=headers).status_code == 422
+    assert client.delete(f"{share}/ghost", headers=headers).status_code == 404
+    assert [detail for _, detail in changes(client)[1:]] == [{}, {}]
+
+
+def test_the_first_administrator_is_recorded_by_name(make_client):
+    client = make_client(setup_token="setup-token-for-the-test")
+    body = {"username": "root", "password": PW, "setup_token": "setup-token-for-the-test"}
+    assert client.post("/api/v1/auth/first-admin", json=body).status_code == 200
+    assert changes(client) == [("POST /api/v1/auth/first-admin", {"user": "root", "role": "admin"})]
+    assert "setup-token-for-the-test" not in json.dumps(rows(client))
+
+
+def test_a_security_change_through_the_web_says_what_it_was_about(client, monkeypatch):
+    add_user(client, "vi", Role.VIEWER)
+    add_user(client, "boss", Role.ADMIN)
+    csrf = login(client, "boss")
+
+    def post(url, **form):
+        r = client.post(url, data={"csrf_token": csrf, **form}, follow_redirects=False)
+        assert r.status_code == 303, r.text
+
+    made = client.post("/api/v1/projects", json={"name": "p"}, headers={"X-CSRF-Token": csrf})
+    pid = made.json()["id"]
+    post(f"/projects/{pid}/members", username="vi", access="viewer")
+    post(f"/projects/{pid}/members/remove", username="vi")
+    post("/admin/users", username="new", password=PW, role="viewer")
+    conn = connect(client)
+    try:
+        uid = next(u.id for u in auth_service.list_users(conn) if u.username == "new")
+    finally:
+        conn.close()
+    post(f"/admin/users/{uid}/role", role="editor")
+    post(f"/admin/users/{uid}/password", password=NEW_PASSWORD)
+    post("/account/tokens", name="laptop", train="on")
+    conn = connect(client)
+    try:
+        users = auth_service.list_users(conn)
+        (token,) = [t for u in users for t in auth_service.list_tokens(conn, u.id)]
+    finally:
+        conn.close()
+    post(f"/account/tokens/{token.id}/revoke")
+    post("/admin/system/mcp", name="mcp_write", enabled="false")
+    connection = {
+        "name": "warehouse",
+        "kind": "postgresql",
+        "host": "db.example.com",
+        "port": "",
+        "database": "sales",
+        "user": "reader",
+        "password": "database-secret-7",
+        "tls": "verify",
+        "timeout_secs": "300",
+    }
+    post("/admin/databases", **connection)
+    post("/admin/databases/1", **connection)
+    post("/admin/databases/1/delete")
+    monkeypatch.setattr(admin_ui, "needs_consent", lambda request: True)
+    monkeypatch.setattr(admin_ui, "llm_status", lambda request: SimpleNamespace(host="llm.invalid"))
+    post("/admin/setup/assistant", host="llm.invalid")
+
+    found = changed(client)[1:]
+    assert {(r["username"], r["via"], r["outcome"]) for r in found} == {("boss", "web", "303")}
+    assert [r["project_id"] for r in found] == [pid, pid] + [None] * 10
+    mine = {"token_id": token.id, "token_name": "laptop", "scopes": "read train"}
+    assert changes(client)[1:] == [
+        ("POST /projects/{pid}/members", {"user": "vi", "access": "viewer"}),
+        ("POST /projects/{pid}/members/remove", {"user": "vi", "access": "viewer"}),
+        ("POST /admin/users", {"user": "new", "role": "viewer"}),
+        ("POST /admin/users/{uid}/role", {"uid": str(uid), "user": "new", "role": "editor"}),
+        (
+            "POST /admin/users/{uid}/password",
+            {"uid": str(uid), "user": "new", "password_reset": True},
+        ),
+        ("POST /account/tokens", mine),
+        ("POST /account/tokens/{tid}/revoke", mine | {"tid": str(token.id)}),
+        ("POST /admin/system/mcp", {"switch": "mcp_write", "enabled": False}),
+        ("POST /admin/databases", {"connection": "warehouse"}),
+        ("POST /admin/databases/{cid}", {"cid": "1", "connection": "warehouse"}),
+        ("POST /admin/databases/{cid}/delete", {"cid": "1", "connection": "warehouse"}),
+        ("POST /admin/setup/assistant", {"llm_host": "llm.invalid"}),
+    ]
+    kept = json.dumps(rows(client))
+    for secret in (PW, NEW_PASSWORD, "database-secret-7", "db.example.com", csrf):
+        assert secret not in kept
+    page = client.get("/admin/history").text
+    assert '<div>user="new"</div><div>password_reset=True</div>' in page
+
+
+def test_what_a_change_names_is_cleaned_and_bounded():
+    request = Request({"type": "http", "state": {}})
+    history.note_target(request, user="a\nb\x00 " + "c" * 500, enabled=True)
+    history.note_target(request, role="viewer")
+    noted = request.state.history_target
+    assert noted["user"].startswith("a b c") and len(noted["user"]) == 80
+    assert (noted["enabled"], noted["role"]) == (True, "viewer")
+
+
+def test_a_name_cannot_pass_for_another_pair_on_the_history_page(make_client):
+    client = make_client(mcp_enabled=True, mcp_write_enabled=True)
+    add_user(client, "boss", Role.ADMIN)
+    headers = {"X-CSRF-Token": login(client, "boss")}
+    name = 'ci", user="root\\'
+    body = {"name": name, "scopes": []}
+    assert client.post("/api/v1/tokens", json=body, headers=headers).status_code == 201
+    conn = connect(client)
+    try:
+        token = auth_service.create_token(conn, auth_service.list_users(conn)[0].id, "t")[1]
+    finally:
+        conn.close()
+    arguments = {'a="1", user': "x, role=admin"}
+    rpc(client, token, "tools/call", {"name": "nothing_here", "arguments": arguments})
+
+    page = client.get("/admin/history").text
+    # quoted, the quotes and backslashes of the value escaped: each pair on a line of its own
+    assert '<div>token_name="ci\\&#34;, user=\\&#34;root\\\\"</div>' in page
+    assert '<div>"a=\\&#34;1\\&#34;, user"="&lt;13 chars&gt;"</div>' in page

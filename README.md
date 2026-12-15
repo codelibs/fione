@@ -136,12 +136,13 @@ Dependencies must be under Apache-2.0, MIT, BSD, ISC, PSF or 0BSD; GPL, LGPL, AG
 non-commercial licences are not allowed, and anything else is decided case by case.
 `scripts/check_licenses.py` checks the installed packages and fails on a forbidden one.
 
-The web UI ships two JavaScript libraries, served from the application itself (no CDN), as
-listed in [VENDOR.md](src/fione/web/static/vendor/VENDOR.md):
+The web UI and the API reference (`/api/docs`) ship three JavaScript libraries, served from the
+application itself (no CDN), as listed in [VENDOR.md](src/fione/web/static/vendor/VENDOR.md):
 
 | Library | Version | Licence |
 |---|---|---|
 | htmx | 2.0.11 | 0BSD |
 | Apache ECharts (with ZRender and parts of d3) | 6.1.0 | Apache-2.0 (ZRender and d3: BSD-3-Clause) |
+| Swagger UI (with the libraries bundled in it) | 5.36.0 | Apache-2.0 (bundled: MIT, BSD-3-Clause, Apache-2.0) |
 
 The Compose stack also runs SeaweedFS (Apache-2.0) and, with the `ollama` profile, Ollama (MIT).

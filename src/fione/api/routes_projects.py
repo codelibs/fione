@@ -6,6 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
 
+from fione import history
 from fione.api.deps import Conn, CurrentUser, ProjectContext, project_access
 from fione.api.errors import not_found, service_errors
 from fione.api.schemas import ProjectIn, ShareIn, members_out, project_out
@@ -41,15 +42,17 @@ def create_project(body: ProjectIn, user: CurrentUser, conn: Conn) -> dict:
 
 @router.get("/{project_id}")
 def get_project(ctx: Reader, conn: Conn) -> dict:
-    """The project with its owner, members and the caller's effective ``access``
-    (``owner`` for admins)."""
+    """The project with its owner and the caller's effective ``access`` (``owner`` for admins);
+    with owner access also its ``members``."""
     owner = auth_service.get_user(conn, ctx.project.owner_id)
-    return {
+    out = {
         **project_out(ctx.project),
         "owner": owner.username if owner else None,
         "access": ctx.access.value,
-        "members": members_out(service.list_members(conn, ctx.project.id)),
     }
+    if ctx.access == ProjectAccess.OWNER:  # as the web UI: only owners see who it is shared with
+        out["members"] = members_out(service.list_members(conn, ctx.project.id))
+    return out
 
 
 def _stop_jobs(request: Request, conn, project_id: str) -> None:
@@ -107,16 +110,19 @@ def delete_project_and_jobs(request: Request, conn, user, project_id: str) -> No
 
 
 @router.post("/{project_id}/share", status_code=204)
-def share_project(body: ShareIn, ctx: Owner, conn: Conn) -> None:
+def share_project(body: ShareIn, ctx: Owner, request: Request, conn: Conn) -> None:
     with service_errors():
         service.share_project(
             conn, ctx.user, ctx.project.id, body.username, ProjectAccess(body.access)
         )
+    history.note_target(request, user=body.username, access=body.access)
 
 
 @router.delete("/{project_id}/share/{username}", status_code=204)
-def unshare_project(username: str, ctx: Owner, conn: Conn) -> None:
+def unshare_project(username: str, ctx: Owner, request: Request, conn: Conn) -> None:
+    access = dict(service.list_members(conn, ctx.project.id)).get(username)  # before it goes
     with service_errors():
         removed = service.unshare_project(conn, ctx.user, ctx.project.id, username)
     if not removed:
         raise not_found("not a member of the project")
+    history.note_target(request, user=username, access=access)

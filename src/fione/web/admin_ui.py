@@ -132,6 +132,7 @@ def create_user(request: Request, conn: Conn, form: SmallForm) -> Response:
             errors["username"] = f"users.error.username_{e.code}"
     if errors:
         return _users_view(request, conn, auth, status=422, errors=errors, new=new)
+    history.note_target(request, user=username, role=role)
     pages = max(1, math.ceil(auth_service.count_users(conn) / USERS_PER_PAGE))
     return RedirectResponse(f"/admin/users?done=created&page={pages}", 303)
 
@@ -169,6 +170,7 @@ def change_role(request: Request, conn: Conn, uid: str, form: SmallForm) -> Resp
         raise UiError(404, "error.not_found") from None
     except UserConflict as e:
         return _refused(request, conn, auth, form, user, f"users.refused.{e.code}", n=e.count)
+    history.note_target(request, user=user.username, role=role)
     return _back(form, "role")
 
 
@@ -176,8 +178,8 @@ def change_role(request: Request, conn: Conn, uid: str, form: SmallForm) -> Resp
 def reset_password(request: Request, conn: Conn, uid: str, form: SmallForm) -> Response:
     """Set a new password, which ends the user's sessions. Like the API, no current password
     is asked for, so there is no throttle; the hashing holds a ``password_work`` slot. Not
-    for one's own account (the API allows it): that goes through the account page, which
-    asks for the current password."""
+    for one's own account (nor by the API): that goes through the account page, which asks
+    for the current password."""
     auth = _post_admin(request, conn, form)
     user = _target(conn, uid)
     if user.id == auth.user.id:  # one's own needs the current one: the account page
@@ -191,6 +193,7 @@ def reset_password(request: Request, conn: Conn, uid: str, form: SmallForm) -> R
             auth_service.set_password(conn, user.id, password)
     except UserNotFound:
         raise UiError(404, "error.not_found") from None
+    history.note_target(request, user=user.username, password_reset=True)
     return _back(form, "password")
 
 
@@ -321,6 +324,7 @@ def mcp_switch(request: Request, conn: Conn, form: SmallForm) -> Response:
     if name not in ("mcp", "mcp_write") or enabled not in ("true", "false"):
         raise UiError(422, "error.generic")
     set_switch(conn, name, enabled == "true", auth.user.id)
+    history.note_target(request, switch=name, enabled=enabled == "true")
     return RedirectResponse("/admin/system#mcp-title", 303)
 
 
@@ -359,6 +363,7 @@ def consent(request: Request, conn: Conn, form: SmallForm) -> Response:
     if needs_consent(request):
         if field(form, "host") != llm_status(request).host:
             return _consent_view(request, auth, status=409, changed=True)
+        host = llm_status(request).host
         settings = request.app.state.settings
         assistant_store.record_consent(
             conn,
@@ -367,4 +372,5 @@ def consent(request: Request, conn: Conn, form: SmallForm) -> Response:
             model=settings.llm_model,
             base_url=settings.llm_base_url,
         )
+        history.note_target(request, llm_host=host)
     return RedirectResponse("/admin/system", 303)

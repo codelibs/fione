@@ -728,7 +728,7 @@ def seed(tmp_path_factory):
         secret = load_secret(settings)
         m = store_model(conn, storage, secret, p.id)
         m2 = store_model(conn, storage, secret, q.id)
-        export_zip = b"".join(export_model(storage, m))
+        export_zip = b"".join(export_model(storage, m, secret))
         owner_id = users["owner"].id
         jobs = {
             "JD": finished_job(conn, "automl", p.id, owner_id),

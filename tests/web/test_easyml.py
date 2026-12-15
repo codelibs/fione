@@ -24,6 +24,7 @@ from fione import i18n
 from fione.auth import service as auth
 from fione.auth.roles import Role
 from fione.data.profile import DerivedTarget, PairedTarget, ProductTarget
+from fione.engine import explain
 from fione.engine.artifact import save_model
 from fione.engine.automl import AutoML
 from fione.engine.config import TrainConfig
@@ -1722,6 +1723,24 @@ def test_why_rows_add_up(make_client):
         assert "<meter" in row and ("contrib-up" in row or "contrib-down" in row)
     assert "Predicted setosa" in html  # iris_test starts with setosa rows
     assert "percentage points" in html
+
+
+def test_why_explains_fewer_rows_of_long_texts(make_client, monkeypatch):
+    world = make_world(make_client())
+    world.login("vi")
+    monkeypatch.setattr(explain, "text_rows", lambda frame, **kw: 2)
+    assert why_fragment(world).count('class="card card-padded stack-tight why-row"') == 2
+
+
+def test_why_says_that_texts_are_too_long_to_explain(make_client, monkeypatch):
+    world = make_world(make_client())
+    world.login("vi")
+
+    def too_long(frame, **kwargs):
+        raise explain.TextTooLong
+
+    monkeypatch.setattr(explain, "text_rows", too_long)
+    assert i18n.t("explain.long_text", "en") in why_fragment(world)
 
 
 def test_why_row_keeps_the_rest_as_other_columns():

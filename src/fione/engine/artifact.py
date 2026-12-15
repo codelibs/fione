@@ -8,7 +8,8 @@ keyed by the server secret, over the rest of the manifest (so over those hashes 
 
 The HMAC covers the canonical JSON (sorted keys, no whitespace, UTF-8) of the manifest
 without its ``hmac`` field. ``Manifest.from_json`` rejects unknown fields, so no field can be
-added to a signed manifest without being covered.
+added to a signed manifest without being covered. ``vouched`` is written only when true, so a
+manifest without it has no such field.
 """
 
 import hashlib
@@ -56,9 +57,12 @@ class Manifest:
     columns: list[str]
     target: str
     created_at: str  # UTC, ISO 8601
+    # This install exported the model as one it trusts (see models.transfer): signed with the
+    # rest, so a file that lacks it, or whose copy of it was edited, is never taken as trusted.
+    vouched: bool = False
 
     def to_json(self) -> str:
-        return json.dumps(asdict(self), sort_keys=True, indent=2)
+        return json.dumps(_written(asdict(self)), sort_keys=True, indent=2)
 
     @classmethod
     def from_json(cls, text: str | bytes) -> "Manifest":
@@ -85,7 +89,8 @@ def _check_schema(raw: dict) -> None:
     files = raw.get("files")
     version = raw.get("format_version")
     valid = (
-        set(raw) == {f.name for f in Manifest.__dataclass_fields__.values()}
+        set(raw) | {"vouched"} == {f.name for f in Manifest.__dataclass_fields__.values()}
+        and raw.get("vouched", True) is True
         and isinstance(version, int)
         and not isinstance(version, bool)
         and all(isinstance(raw[k], str) for k in ("fione_version", "image_tag", "task", "target"))
@@ -133,16 +138,34 @@ def _classes_to_json(classes: list | None) -> tuple[list | None, str | None]:
     return [str(c) for c in plain], "str"
 
 
+def _written(raw: dict) -> dict:
+    """The fields of a manifest as its JSON has them: ``vouched`` only when true."""
+    return {k: v for k, v in raw.items() if k != "vouched" or v is not False}
+
+
 def _sign(raw: dict, secret: bytes) -> str:
     if not isinstance(secret, bytes | bytearray) or len(secret) < _MIN_SECRET_BYTES:
         raise ValueError(f"secret must be at least {_MIN_SECRET_BYTES} bytes")
-    body = {k: v for k, v in raw.items() if k != "hmac"}
+    body = {k: v for k, v in _written(raw).items() if k != "hmac"}
     canonical = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hmac.new(secret, canonical.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 def verify_manifest_hmac(manifest: Manifest, secret: bytes) -> bool:
     return hmac.compare_digest(_sign(asdict(manifest), secret), manifest.hmac)
+
+
+def set_vouched(text: bytes, secret: bytes, vouched: bool) -> bytes:
+    """The manifest ``text`` signed with ``vouched`` as given, for an export of a model that the
+    database trusts (or does not). A manifest that this install did not sign stays as it is:
+    signing it would vouch for it."""
+    try:
+        manifest = Manifest.from_json(text)
+    except UntrustedArtifactError:
+        return text
+    if not verify_manifest_hmac(manifest, secret):
+        return text
+    return resign_manifest(replace(manifest, vouched=vouched), secret).to_json().encode("utf-8")
 
 
 def _sha256_of(fileobj) -> str:

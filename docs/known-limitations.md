@@ -40,6 +40,8 @@ What this release does not do, or does with a catch. Japanese summary at the end
   or a one-time URL are not listed, nor are refused sign-ins and other requests without a
   valid sign-in or token, predictions of Fione Serving, or what a job does after it is queued.
   Administrators can read it, not edit it; anyone with access to the database file can.
+  A row for deleting a user holds the user's number, not the name, and one for connecting or
+  disconnecting an MCP client does not name the client.
 - **Fione Serving asks for no key unless you set `FIONE_SERVING_API_KEY`** (one shared key, no
   per-caller keys or expiry). It takes at most 16 prediction requests at once (503 beyond that)
   but has no limit per second or per caller; set those on a reverse proxy. A body that has not
@@ -52,6 +54,10 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - **Imported models** that were not made by this installation load only if an administrator
   ticks the trust option on import; the model is then marked "Imported, unverified". Loading
   a model file runs code, so trust only files you know.
+  A model export comes back as trusted only if this installation wrote a mark of trust under
+  its signature when it exported a trusted model; editing the files cannot add the mark. An
+  export signed here without the mark (of an unverified model, or made without it) is imported
+  as unverified. An installation that does not know the mark refuses an export that has it.
 - **A model's diagnostics hold training values.** They keep the class labels and, for
   regression, up to 2,000 actual target values sampled from the training rows, with the
   model's predictions for them. Every reader of the project sees them (the Metrics tab and
@@ -316,6 +322,18 @@ What this release does not do, or does with a catch. Japanese summary at the end
   there. A curve computed on request (a column without a stored curve, or the API) takes its
   grid as well as its rows from at most 300 rows (fewer for wide models), so its points can
   differ from those of a stored curve.
+- **Long texts lower the number of rows an explanation reads**, since the features of a text
+  cost by its length: about 4 million characters of values longer than 100 characters in one
+  explanation. Partial dependence then averages over fewer rows (every grid point reads each row
+  again), the explain job takes its importance from fewer rows, the rules are made from fewer
+  (at least 21) and the result page explains fewer of its first rows.
+  `POST /api/v1/models/{id}/contributions` answers 422 with the number of rows it takes. No text
+  is cut. Where even the fewest rows hold over about 16 million such characters (partial
+  dependence reads one row once per grid point, so a row of under a million can be too long), the
+  web pages and the API refuse (422 in the API); the explain job reads them all the same. The
+  rules have no job, so none are made from such data.
+- **The rules of a very wide table come from a sample**: at most 10 million values of rows ×
+  inputs (a column of categories counts once per category), but at least 20 rows.
 - **The web process now loads models.** Before explanations, it never loaded a model file.
   Now it loads trusted models to explain on request: the reasons for the first 5 rows when a
   prediction's result page is opened, contributions of up to 100 rows, and the partial
@@ -538,6 +556,8 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - 交差検証のスコアは、数百行のデータではかなり高く出ることがあります。同じ学習を繰り返しても同程度ずれることがあり、その場合は通知でお知らせします。
 - 派生特徴量（文字列の語と話題、件数、和・比、グループ平均など）は、元の列にまとめて寄与度・重要度を数えます。複数の列から作る特徴量は、それらの列に等分します。このバージョンで学習したモデルは、派生特徴量の有無にかかわらず、それより前のインストールで使わないでください（警告なしに読み込めますが、予測や説明が正しくなくなります）。派生特徴量を採用するかの判定は、交差検証と同じ行を（別の分割と厳しい基準で）使うため、学習のスコアはやや楽観的です。小さいデータでは損失の 1% 程度の本物の改善でも基準を満たさず、採用されないことがあります。
 - 説明には学習データが必要です。インポートしたモデルや学習データを削除したモデルは、「説明」タブの「説明を計算」で、列のそろったデータセットを選んでください。説明ジョブが保存するのは、最大 1,000 行の寄与度による重要度と、上位 10 列の部分依存です。曲線のグリッドは 1 万行のサンプルから作り、そのうち 300 行（列の多いモデルではもっと少なく）で平均します。1 MiB を超える結果は、目印なしで削られます。
+- テキストが長いと、説明が読む行数は少なくなります（テキストの特徴量は長さに応じて時間がかかるため）。1 回の説明で読むのは、100 文字を超える値の合計で約 400 万文字までです。部分依存はより少ない行で平均し（グリッドの点ごとに各行を読み直します）、説明ジョブの重要度とルールはより少ない行（ルールは最低 21 行）から作り、結果画面は先頭の行のうち少ない行だけに理由を付けます。`POST /api/v1/models/{id}/contributions` は、受け付ける行数を示して 422 を返します。テキストを途中で切ることはありません。最も少ない行数でも約 1,600 万文字を超える場合（部分依存は 1 行をグリッドの点の数だけ読むため、1 行が 100 万文字未満でも超えることがあります）、画面と API は断ります（API は 422）。説明ジョブはそのまま読みます。ルールにはジョブがないため、そのようなデータからは作れません。列が非常に多い表のルールはサンプルから作ります（行 × 入力で 1,000 万まで。カテゴリ列は値ごとに数えます。最低 20 行）。
+- この環境が署名していないモデルを管理者が信頼して取り込むと、未確認の印が付きます。モデルのエクスポートが信頼済みとして戻るのは、このインストールが、信頼済みのモデルをエクスポートするときに署名の対象として信頼の印を書いた場合だけです。ファイルを編集しても印は付けられません。このインストールが署名した印のないエクスポート（未確認のモデルのもの、印なしで作ったもの）は、未確認として取り込みます。この印を知らないインストールは、印のあるエクスポートを拒否します。
 - 部分依存のグリッドは 2〜98 パーセンタイルまでで、数値の列には欠損値の点がありません。時刻は UTC です。学習で見なかったカテゴリもグリッドに入ることがあります。その場で計算する曲線はグリッドも平均も最大 300 行から作るので、保存した曲線と点が少し違うことがあります。
 - Web プロセスがモデルを読み込むようになりました（閲覧者の操作でも）。結果画面での先頭 5 行の理由、最大 100 行の寄与度、1 列の部分依存を、サーバー全体で 1 件ずつ計算します。待てるのは 4 件まで、最大 15 秒で、それ以外はすぐに「混雑」（HTTP 503）になります。読み込んだままにするのは 2 モデル・512 MiB までです。ファイルが 512 MiB を超えるモデル、信頼を確認していないインポート、行 × クラス × 列が多すぎるモデルはそこでは断り、書き込み権限が必要な説明ジョブでだけ説明します。列が数千あるデータセットでは、部分依存 1 回の読み込みだけで数百 MiB 使うことがあります。説明ジョブはジョブ一覧に出ますが、ダッシュボードの最近のジョブには出ません。
 - バッチ予測で「各予測の内訳を含める」を選ぶと付く列は `contrib_<列>` と `contrib_bias`（入力に `bias` という列があると `contrib_bias_2`）で、その後ろに、行の予測を大きく動かした入力の名前 `reason_1`〜`reason_3`(入力が 3 未満のモデルではその数まで)と大きさ `reason_<i>_effect` が付きます(大きさが 0 の入力は、その行の予測を動かしていません)。名前がぶつかる入力列は `input_<名前>` になります。1 行あたり入力の列数 + 1 個の float64 の列が増え（2,000 列のモデルで 10 万行なら約 1.6 GB）、最大 10 万行、4 スレッドまで（Linear、TextLinear、DeepLearning は数値ライブラリ任せ）で計算するので、通常の予測よりかなり遅くなります。
@@ -554,7 +574,7 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - バッチ予測は、学習データセットが残っている場合に限り、予測する行を学習の行と比べます（100 行未満の予測、インポートしたモデル、Fione Serving、`predict` は対象外）。両方のサンプルを、モデルが読む数値とカテゴリの列（同じジョブの他の通知が挙げた列を除く）で調べ、見分けるのに使った列を挙げます。予測は止めません。注意が出ても予測が誤りとは限りません（時系列の後の期間を予測する場合などは出ます）。確認そのものが失敗した場合は、ログに残すだけです。
 - 負荷の高いマシンでは、同じ時間予算で学習できるブースティングの回数が減ります。いちばん影響を受けるのは CatBoost です。
 - API トークンは、有効期限を指定しない限り期限切れにならず、スコープを外さない限りすべてのスコープを持ちます。最後に使われた日時は 1 分単位の精度で記録します。不要なトークンは無効にしてください。スコープは大まかで、`write` はユーザーのロールで行えるすべての変更を対象にします。トークンを 1 つのプロジェクトに限定することはできません。
-- 操作履歴に残るのは、サインインしたユーザーの変更操作と、MCP クライアントのツール呼び出しです。画面・REST API・一度だけの URL での閲覧とダウンロード、失敗したサインインなど認証のない要求、Fione Serving の予測、ジョブを積んだ後の処理は残りません。データベースのファイルを扱える人は書き換えられます。
+- 操作履歴に残るのは、サインインしたユーザーの変更操作と、MCP クライアントのツール呼び出しです。画面・REST API・一度だけの URL での閲覧とダウンロード、失敗したサインインなど認証のない要求、Fione Serving の予測、ジョブを積んだ後の処理は残りません。データベースのファイルを扱える人は書き換えられます。ユーザーの削除の行に残るのは番号だけで名前はなく、MCP クライアントの接続と切断の行にはクライアント名がありません。
 - Fione Serving は `FIONE_SERVING_API_KEY` を設定しない限りキーを求めません（キーは共有の 1 つだけで、呼び出し元ごとのキーや期限はありません）。予測のリクエストは同時に 16 件まで（それ以上は 503）ですが、1 秒あたりや呼び出し元ごとの制限はないので、必要ならリバースプロキシで設定してください。本文が 30 秒以内に届ききらないリクエストは 408 になります。寄与度を求めるリクエストだけは同時に 2 件まで（それ以上は 503）ですが、計算中はモデルを占有するので、通常の予測はその間待たされます。最大のリクエストでは約 100 MiB のメモリを使います。画面に出る `-p 8081:8080` はすべてのネットワークインターフェースで公開するので、このマシンだけで使うなら `-p 127.0.0.1:8081:8080` にしてください。サーバーは平文の HTTP なので、他のマシンに提供するときは TLS のリバースプロキシを前に置いてください。
 - Excel のアップロードは先頭のシートだけを読み、数式は保存されている値として読みます（値を保存しないプログラムが書いたブックでは空のセルになります）。ブックの読み込みは Web プロセスで行い、同じ表の CSV よりずっと時間がかかります。Parquet の文字列の列は、すべての値が数でも文字列のままです（ファイルがそう宣言しているためです）。`DELTA_BYTE_ARRAY` で保存した文字列のリストの列は、読むまで大きさが分からないため、小さいもの以外は受け付けません。大きな `DELTA_BYTE_ARRAY` の文字列の列が多いファイルは数行ずつ読むため、100 万行で 1 分ほどかかることがあります。
 - アップロードの上限は、アップロードから作られる表の大きさにも適用されます。短い CSV や Excel の行を埋める空のセルも数えるため、列がとても多く、ほとんどの行が短い表は、ファイルが上限よりずっと小さくても受け付けないことがあります。
