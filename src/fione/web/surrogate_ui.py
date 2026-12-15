@@ -35,17 +35,15 @@ def rules(request: Request, conn: Conn, pid: str, mid: str) -> Response:
                 raise Refused("rules.no_data") from None
             with live.use(record) as model:
                 columns = list(model.columns)
-                base = model.config.base_column  # predicting needs it, even where constant
-                read = list(dict.fromkeys([*columns, *([base] if base else [])]))
                 names = {name for name, _ in dataset.schema}
-                if dataset.project_id != ctx.project.id or not set(read) <= names:
+                if dataset.project_id != ctx.project.id or not set(columns) <= names:
                     raise Refused("rules.no_data")
                 rows = read_dataset_spread(
-                    request.app.state.storage, dataset, ROWS, read, per_group=ROWS
+                    request.app.state.storage, dataset, ROWS, columns, per_group=ROWS
                 )
                 check_inputs(model, rows)
                 predicted = model.predict(rows)
-                found = surrogate_tree(rows[columns], predicted, model.classes_ is not None)
+                found = surrogate_tree(rows, predicted, model.classes_ is not None)
             if found is None:
                 raise Refused("rules.too_little")
     except Refused as e:

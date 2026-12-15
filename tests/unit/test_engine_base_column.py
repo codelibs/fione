@@ -131,6 +131,7 @@ def test_options_the_column_cannot_go_with(over):
         (lambda df: df.assign(last=df["last"].astype(str) + "x"), "number"),
         (lambda df: df.assign(last=df["last"].where(df.index > 2)), "without one: 3"),
         (lambda df: df.assign(price=df["price"].astype(str) + "x"), "number"),
+        (lambda df: df.assign(last=100.0), "one value"),
     ],
 )
 def test_data_the_column_cannot_be_used_on(change, says):
