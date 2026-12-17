@@ -2333,6 +2333,44 @@ def test_propose_tunes_the_decision_of_numbered_classes_ranked_by_the_kappa(env)
     assert decision("flag", sort_metric="qwk") == "argmax"  # two classes
 
 
+def test_propose_reads_ratings_as_numbers_for_the_rounded_kappa(env):
+    rng = np.random.default_rng(0)
+    grade = rng.integers(3, 9, 400)  # few whole numbers: a classification on their own
+    frame = pd.DataFrame(
+        {
+            "x": rng.normal(size=400),
+            "grade": grade,
+            "word": np.array(["low", "mid", "high"])[grade % 3],
+            "flag": grade % 2,
+        }
+    )
+    project = projects.create_project(env.conn, env.users.owner, "rounded")  # it gets a job
+    ds = ingest.ingest_batches(
+        env.storage, env.conn, project.id, "grades", DatasetType.TRAIN, [frame]
+    )
+
+    def config(target, **args):
+        args = {"dataset_id": ds.id, "target": target, **args}
+        return call(env, "propose_training_config", args)["config"]
+
+    assert config("grade")["task"] == "classification"
+    for given in ("rounded_qwk", "Rounded_QWK"):
+        named = config("grade", sort_metric=given)
+        assert (named["task"], named["sort_metric"], named["decision"]) == (
+            "regression",
+            "rounded_qwk",
+            "argmax",
+        )
+    for target in ("word", "flag"):  # text has no plain order; two classes have nothing to cut
+        with pytest.raises(ToolError, match="rounded_qwk"):
+            config(target, sort_metric="rounded_qwk")
+    # the training takes the proposal as it is, though the values alone would read as classes
+    start = {"project_id": project.id, "dataset_id": ds.id}
+    start["config"] = config("grade", sort_metric="rounded_qwk")
+    job = call_tool("start_training", start, ctx(env), actions=True)
+    assert job["status"] == "queued"
+
+
 def test_propose_balances_the_decision_of_three_classes_ranked_by_balanced_accuracy(env):
     rng = np.random.default_rng(0)
     kind = rng.choice(["a", "b", "c"], 600, p=[0.65, 0.2, 0.15])
