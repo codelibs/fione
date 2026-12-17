@@ -234,6 +234,9 @@ class FamilySpec:
             raise DeadlineExceeded
         return model
 
+    def release(self) -> None:
+        """Free what the family keeps only for its search."""
+
     def estimate_unit(self, params: dict, X_tr: pd.DataFrame, y_tr: np.ndarray) -> None:
         """Probe the unit time before the first fit on more than ``PROBE_ROWS`` rows."""
         if self.unit_secs is None and len(X_tr) > PROBE_ROWS:
@@ -1134,6 +1137,9 @@ TEXT_CHARS = 100_000  # character n-grams kept per text column in TextLinearChar
 _CJK = "\u3005-\u3007\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f"
 TEXT_TOKEN = rf"(?u)[{_CJK}]|[^\W{_CJK}]+|[^\w\s]"
 TEXT_CHAR_BUDGET = 5_000_000  # characters of text above which TextLinearChar is not tried
+# Stored entries of the TF-IDF matrices a text family keeps during its search, at about 12 bytes
+# each: up to about 1.2 GB more memory while the family is searched
+TEXT_MATRIX_ENTRIES = 100_000_000
 # Mean characters per space-separated token above which a column counts as written without
 # spaces: a sentence is then one "word" and the character n-grams are far too many.
 TEXT_CHAR_TOKEN = 30
@@ -1167,16 +1173,53 @@ class Levels:
         )
 
 
+def _transformed(vectorizer, texts: pd.Series):
+    return vectorizer.transform(texts).astype(np.float64)
+
+
+class _TextMatrices:
+    """The matrices a text family has read in its search, so that a later trial does not read the
+    same texts again: reading them takes far longer than fitting the linear model. Up to
+    ``TEXT_MATRIX_ENTRIES`` stored entries; a matrix that does not fit is read each time."""
+
+    def __init__(self):
+        self.kept: dict[tuple, object] = {}
+        self.entries = 0
+        self.open = True
+
+    def read(self, vectorizer, texts: pd.Series):
+        # the family keeps every vectorizer (``_words``), so no other object takes its id;
+        # the hashes of the texts in their order: the same texts reordered are other rows
+        rows = pd.util.hash_pandas_object(texts, index=False).to_numpy()
+        key = (id(vectorizer), len(texts), hash(rows.tobytes()))
+        matrix = self.kept.get(key)
+        if matrix is None:
+            matrix = _transformed(vectorizer, texts)
+            if self.open and self.entries + matrix.nnz <= TEXT_MATRIX_ENTRIES:
+                self.kept[key] = matrix
+                self.entries += matrix.nnz
+        return matrix
+
+    def release(self) -> None:
+        """Free the matrices, and keep no more."""
+        self.kept.clear()
+        self.entries, self.open = 0, False
+
+
 class TextModel:
     """TF-IDF of the text columns beside the dense columns of the text view, and a linear model
     on both. The dense columns enter multiplied by ``scale`` (see ``TextLinear.dense_pow``).
     ``baseline_`` is the training mean of every input of the linear model."""
 
     scale = 1.0  # of the dense columns beside the words (models saved without it read 1)
+    read = None  # set in the search: the matrices of the texts, kept from trial to trial
 
     def __init__(self, dense, texts, vectorizers, model, baseline, scale=1.0):
         self.dense, self.texts, self.vectorizers = dense, texts, vectorizers
         self.model, self.baseline_, self.scale = model, baseline, scale
+
+    def __getstate__(self):
+        return {name: value for name, value in self.__dict__.items() if name != "read"}
 
     @property
     def classes_(self):
@@ -1184,10 +1227,8 @@ class TextModel:
 
     def matrix(self, X: pd.DataFrame):
         parts = [sparse.csr_matrix(X[self.dense].to_numpy(np.float64) * self.scale)]
-        parts += [
-            v.transform(X[c]).astype(np.float64)
-            for c, v in zip(self.texts, self.vectorizers, strict=True)
-        ]
+        read = self.read or _transformed
+        parts += [read(v, X[c]) for c, v in zip(self.texts, self.vectorizers, strict=True)]
         return sparse.hstack(parts, format="csr")
 
     def predict_proba(self, X, **options):
@@ -1233,14 +1274,22 @@ class TextLinear(FamilySpec):
     # each tell something. The first two trials balance them, the third does not, then the
     # search chooses.
     dense_pow = 1.0  # when the parameters name none
+    _matrices = None  # of a saved family: it keeps none
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         # The words do not depend on C: each training set is read once, however many trials.
         self._words: dict[tuple, list[TfidfVectorizer]] = {}
+        self._matrices = _TextMatrices()
 
     def __getstate__(self):
-        return {**self.__dict__, "_words": {}}  # the cache is for the search, not for the model
+        # the caches are for the search, not for the model
+        state = {name: value for name, value in self.__dict__.items() if name != "_matrices"}
+        return {**state, "_words": {}}
+
+    def release(self) -> None:
+        if self._matrices is not None:
+            self._matrices.release()
 
     @classmethod
     def applies(cls, prep, X: pd.DataFrame) -> bool:
@@ -1284,6 +1333,9 @@ class TextLinear(FamilySpec):
         texts, vectorizers = [c for c, _ in read], [v for _, v in read]
         scale = len(dense) ** (-params.get("dense_pow", self.dense_pow) / 2) if dense else 1.0
         shell = TextModel(dense, texts, vectorizers, None, None, scale)
+        # a fold of the search: the next trial reads the same rows with the same words
+        read = None if X_va is None or self._matrices is None else self._matrices.read
+        shell.read = read
         M = shell.matrix(X_tr)
         if self.classification:
             model = LogisticRegression(C=params["C"], max_iter=self.max_iter)
@@ -1294,9 +1346,11 @@ class TextLinear(FamilySpec):
         with threadpool_limits(limits=SMALL_DATA_THREADS, user_api="blas"):
             model.fit(M, y_tr, sample_weight=sample_weight)
         deadline.remaining()  # consulted once, so that the unit time is measured (see ``fit``)
-        return TextModel(
+        fitted = TextModel(
             dense, texts, vectorizers, model, np.asarray(M.mean(axis=0)).ravel(), scale
         )
+        fitted.read = read
+        return fitted
 
     def _full_rounds(self, rounds: int) -> int:
         return 1
