@@ -2470,6 +2470,16 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
     columns = names[:_PROPOSE_MAX_COLUMNS]
     rows = min(_SAMPLE_ROWS, _PROPOSE_CELLS // max(1, len(columns)))
     found = propose(ctx.storage, dataset, target, columns, rows)
+    # the rounded kappa is a score of a regression: the numbers it is asked for are ratings,
+    # not the names of classes, however few they are
+    if (
+        str(args.get("sort_metric", "")).lower() == "rounded_qwk"
+        and found.task == "classification"
+        and pd.api.types.is_numeric_dtype(found.y)
+        and not pd.api.types.is_bool_dtype(found.y)
+        and found.y.nunique() > 2
+    ):
+        found = dataclasses.replace(found, task="regression")
     profile, task = found.profile, found.task
     event = _event_column(ctx, dataset, names, target, found, args.get("event_column"))
 
@@ -2880,8 +2890,8 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
                 "ordered_classes",
                 f"the classes are the whole numbers {low} to {high}; if their order matters (a "
                 "rating scored by quadratic weighted kappa), sort_metric 'qwk' with decision "
-                "'tuned' fits cut points on the expected class, and task 'regression' with "
-                "sort_metric 'rounded_qwk' is the alternative",
+                "'tuned' fits cut points on the expected class; sort_metric 'rounded_qwk', which "
+                "proposes task 'regression', is the alternative",
                 low=str(low),
                 high=str(high),
             )
