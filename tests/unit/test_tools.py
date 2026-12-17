@@ -2405,6 +2405,41 @@ def test_propose_balances_the_decision_of_three_classes_ranked_by_balanced_accur
     assert "rare_class" in codes(proposed("many", sort_metric="macro_f1"))
 
 
+def test_propose_tunes_the_threshold_of_two_classes_ranked_by_f1_or_mcc(env):
+    rng = np.random.default_rng(0)
+    frame = pd.DataFrame(
+        {
+            "x": rng.normal(size=600),
+            "rare": np.where(rng.random(600) < 0.06, "r", "n"),
+            "kind": rng.choice(["a", "b", "c"], 600, p=[0.65, 0.3, 0.05]),
+        }
+    )
+    frame["first"] = np.where(frame["rare"] == "r", "a", "n")  # the rare class listed first
+    ds = ingest.ingest_batches(
+        env.storage, env.conn, env.project.id, "rare", DatasetType.TRAIN, [frame]
+    )
+
+    def proposed(target, **args):
+        args = {"dataset_id": ds.id, "target": target, **args}
+        return call(env, "propose_training_config", args)
+
+    for given in ("f1", "F1", "mcc"):
+        named = proposed("rare", sort_metric=given)
+        assert named["config"]["decision"] == "tuned"
+        assert "rare_class" not in codes(named)  # the decision it would suggest is set
+    assert proposed("rare", sort_metric="f1", decision="argmax")["config"]["decision"] == "argmax"
+    assert proposed("rare")["config"]["decision"] == "argmax"
+    assert proposed("rare", sort_metric="auc")["config"]["decision"] == "argmax"
+    # f1 scores the class listed last: were it the common one, its best threshold would all but
+    # stop predicting the other; mcc scores both alike
+    first = proposed("first", sort_metric="f1")
+    assert first["config"]["decision"] == "argmax" and "rare_class" in codes(first)
+    assert proposed("first", sort_metric="mcc")["config"]["decision"] == "tuned"
+    # three classes have no single threshold
+    many = proposed("kind", sort_metric="mcc")
+    assert many["config"]["decision"] == "argmax" and "rare_class" in codes(many)
+
+
 @pytest.mark.parametrize(
     ("values", "expected"),
     [
