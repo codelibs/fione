@@ -765,6 +765,7 @@ TARGET_SKEW = metrics.TARGET_SKEW
 LOG1P_SKEW = 10.0
 # The metrics that count every class alike: the proposal sets decision="balanced" for them.
 BALANCED_METRICS = frozenset({"balanced_accuracy", "mean_per_class_error"})
+THRESHOLD_METRICS = frozenset({"f1", "mcc"})  # of two classes, decided by a threshold
 RARE_CLASS_SHARE = 0.10  # below this share of the rows, suggest decision="balanced"
 # ... and only when the class is also under this fraction of an even share (1 / classes): with
 # many classes every one of them is under RARE_CLASS_SHARE, rare or not.
@@ -1101,6 +1102,12 @@ def classes_in_one_group(y: pd.Series, groups: pd.Series) -> list:
     rows = frame["y"].value_counts()
     counts = frame.groupby("y")["g"].nunique(dropna=False)
     return [c for c in _sorted_labels(frame["y"]) if counts[c] < 2 and rows[c] > 1]
+
+
+def _last_class_share(y: pd.Series) -> float:
+    """The share of the rows that hold the class listed last (the one F1 scores)."""
+    y = y.dropna()
+    return float((y == _sorted_labels(y)[-1]).mean())
 
 
 def recommended_metric(y: pd.Series, task: str) -> str:
@@ -3299,6 +3306,18 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
         and found.y.nunique() > 2
     ):
         overrides["decision"] = "tuned"
+    # a threshold of 0.5 is seldom the best one for F1 or MCC, least of all with a rare class.
+    # F1 scores the class listed last: were that the common one, its best threshold would all but
+    # stop predicting the other
+    if (
+        "decision" not in args
+        and task == "classification"
+        and overrides["sort_metric"] in THRESHOLD_METRICS
+        and found.y.nunique() == 2
+        and (overrides["sort_metric"] == "mcc" or _last_class_share(found.y) <= 0.5)
+    ):
+        overrides["decision"] = "tuned"
+        warnings[:] = [w for w in warnings if w["code"] != "rare_class"]  # said by the decision
     # the class with the largest probability is not the best answer to a score that counts every
     # class alike: the best one has the largest probability relative to its share of the rows
     if (
