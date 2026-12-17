@@ -51,7 +51,9 @@ spec 5.1/5.7) and spends it in phases:
    not yet run, and only when its first trial is expected to fit in that share (``cost`` times
    the first trial of its reference family: TextLinear, Linear for LinearWide, LinearBoost,
    LinearOpen and LinearSpline, LinearBoost for LinearValues,
-   the boosting family itself for its L1 and Tweedie variants). A late
+   the boosting family itself for its L1 and Tweedie variants). TextLinearChar's first trial
+   may take more than its share, when the search time left holds it with the margin a fold
+   gets: on short texts it adds more than the text variants after it. A late
    family that does not apply to the data is not run and changes nothing; one that does not
    improve the ensemble gets weight 0 from ``caruana``.
    With few rows the folds are drawn again, with other seeds, ``repeats_for`` times (or
@@ -144,7 +146,7 @@ from fione.engine.config import (
 from fione.engine.diagnostics import diagnostics
 from fione.engine.ensemble import caruana
 from fione.engine.events import Event, EventSink, jsonable
-from fione.engine.families import FAMILIES, MAX_ROUNDS, FamilySpec
+from fione.engine.families import FAMILIES, MAX_ROUNDS, UNIT_SAFETY, FamilySpec
 from fione.engine.features import DateDifferences, repeated_blocks, select_groups
 from fione.engine.intervals import half_width
 from fione.engine.model import (
@@ -164,6 +166,7 @@ from fione.engine.prep import (
     validate_target,
 )
 from fione.engine.search import (
+    CAP_MARGIN,
     Clock,
     FamilyResult,
     Folds,
@@ -2645,16 +2648,20 @@ class AutoML:
             if extra and left <= 0:  # the search time is used: nothing to say about a pattern
                 continue
             share = left * weights[name] / sum(weights[f] for f in rest)
-            if late and not _late_fits(FAMILIES[name], share, results, self.explicit):
+            # What the first trial may take. A base family's may take more than the family's
+            # share (up to ``FIRST_TRIAL_SHARE`` of the time left): the cheap linear family
+            # comes first, then the boosting ones by priority, each finishing a trial while
+            # those after it get what remains.
+            allowed = (
+                _late_time(FAMILIES[name], share, left, results, self.explicit)
+                if late
+                else max(share, FIRST_TRIAL_SHARE * left)
+            )
+            if allowed is None:
                 # Without the reference result there was no estimate: not a matter of time.
                 if FAMILIES[name].reference in results and not extra:
                     skipped.append(name)
                 continue
-            # A base family's first trial may take more than the family's share (up to
-            # ``FIRST_TRIAL_SHARE`` of the time left): the cheap linear family comes first, then
-            # the boosting ones by priority, each finishing a trial while those after it get
-            # what remains.
-            allowed = share if late else max(share, FIRST_TRIAL_SHARE * left)
             if cut_sibling is not None and name in BOOSTED_FAMILIES and allowed <= cut_secs:
                 reasons[name] = "time"
                 if extra:  # an extra pattern that is not run says nothing
@@ -2686,7 +2693,7 @@ class AutoML:
                     stopping_score=stopping_score,
                     sample_weight=weight,
                     repeats=repeats,
-                    first_deadline=None if late else own.child(allowed),
+                    first_deadline=own.child(allowed),
                     quantile=c.quantile,
                     embedding=c.embedding_for(name),
                     monotone=self._monotone,
@@ -3092,16 +3099,28 @@ class AutoML:
                     sizes[name] += real
 
 
-def _late_fits(
-    spec: type[FamilySpec], share: float, results: dict[str, FamilyResult], explicit: bool
-) -> bool:
-    """Whether the first trial of a late family is expected to fit in ``share``: ``spec.cost``
-    times the first trial of its reference family (a first trial is never interrupted). Without
-    that family's result there is no estimate: only an explicit list of families runs it."""
+def _late_time(
+    spec: type[FamilySpec],
+    share: float,
+    left: float,
+    results: dict[str, FamilyResult],
+    explicit: bool,
+) -> float | None:
+    """The seconds the first trial of a late family may take, or None when it is not expected to
+    fit: it is expected to take ``spec.cost`` times the first trial of its reference family (a
+    first trial is never interrupted). It has its ``share``; a family that
+    ``may_start_beyond_share`` has ``left``, the search time left, when that holds the trial
+    with the margin a fold gets. Without the reference family's result there is no estimate:
+    only an explicit list of families runs it."""
     reference = results.get(spec.reference)
     if reference is None:
-        return explicit
-    return share >= spec.cost * reference.log[0]["elapsed"]
+        return share if explicit else None
+    needed = spec.cost * reference.log[0]["elapsed"]
+    if share >= needed:
+        return share
+    if spec.may_start_beyond_share and left >= CAP_MARGIN * UNIT_SAFETY * needed:
+        return left
+    return None
 
 
 def _no_time_message(name: str, allowed: float, needed: float | None) -> str:

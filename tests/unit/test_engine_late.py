@@ -680,7 +680,10 @@ def test_a_first_trial_may_take_half_of_the_time_left_but_a_late_family_gets_its
     # Linear is first: its share is 0.048 of the 85 s, and its first trial may have half of them.
     assert firsts["Linear"][0] == pytest.approx(0.048 * 85, rel=0.02)
     assert firsts["Linear"][1] == pytest.approx(42.5, rel=0.02)
-    assert all(firsts[name][1] is None for name in TEXT_LATE)
+    # A late family's first trial has its share too (the time its first trial is expected to take
+    # fits in it); only the character model may be given more, when the time left holds it.
+    for name in TEXT_LATE:
+        assert firsts[name][1] == pytest.approx(firsts[name][0], rel=0.02)
 
 
 def test_late_families_that_do_not_run_for_lack_of_time_are_reported_together(monkeypatch):
