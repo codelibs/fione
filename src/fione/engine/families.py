@@ -1173,8 +1173,9 @@ class Levels:
         )
 
 
-def _transformed(vectorizer, texts: pd.Series):
-    return vectorizer.transform(texts).astype(np.float64)
+def _transformed(vectorizer, texts: pd.Series, matrix=None):
+    """``matrix``: the one that fitting ``vectorizer`` on ``texts`` gave, when at hand."""
+    return (vectorizer.transform(texts) if matrix is None else matrix).astype(np.float64)
 
 
 class _TextMatrices:
@@ -1187,18 +1188,18 @@ class _TextMatrices:
         self.entries = 0
         self.open = True
 
-    def read(self, vectorizer, texts: pd.Series):
+    def read(self, vectorizer, texts: pd.Series, matrix=None):
         # the family keeps every vectorizer (``_words``), so no other object takes its id;
         # the hashes of the texts in their order: the same texts reordered are other rows
         rows = pd.util.hash_pandas_object(texts, index=False).to_numpy()
         key = (id(vectorizer), len(texts), hash(rows.tobytes()))
-        matrix = self.kept.get(key)
-        if matrix is None:
-            matrix = _transformed(vectorizer, texts)
-            if self.open and self.entries + matrix.nnz <= TEXT_MATRIX_ENTRIES:
-                self.kept[key] = matrix
-                self.entries += matrix.nnz
-        return matrix
+        kept = self.kept.get(key)
+        if kept is None:
+            kept = _transformed(vectorizer, texts, matrix)
+            if self.open and self.entries + kept.nnz <= TEXT_MATRIX_ENTRIES:
+                self.kept[key] = kept
+                self.entries += kept.nnz
+        return kept
 
     def release(self) -> None:
         """Free the matrices, and keep no more."""
@@ -1225,10 +1226,16 @@ class TextModel:
     def classes_(self):
         return self.model.classes_
 
-    def matrix(self, X: pd.DataFrame):
+    def matrix(self, X: pd.DataFrame, fitted=None):
+        """``fitted``: per text column, the matrix that fitting its vectorizer on ``X`` gave
+        (None: to be read). The list is emptied as it is used, so that each of those is freed
+        once converted."""
         parts = [sparse.csr_matrix(X[self.dense].to_numpy(np.float64) * self.scale)]
         read = self.read or _transformed
-        parts += [read(v, X[c]) for c, v in zip(self.texts, self.vectorizers, strict=True)]
+        fitted = fitted or [None] * len(self.texts)
+        parts += [
+            read(v, X[c], fitted.pop(0)) for c, v in zip(self.texts, self.vectorizers, strict=True)
+        ]
         return sparse.hstack(parts, format="csr")
 
     def predict_proba(self, X, **options):
@@ -1303,10 +1310,10 @@ class TextLinear(FamilySpec):
         words = len(prep.prose) * (cls.words + cls.chars)
         return words * max(1, outputs) * 8 + words * 100 + 1024
 
-    def _read(self, texts: pd.Series) -> list[TfidfVectorizer]:
+    def _read(self, texts: pd.Series, matrices: dict) -> list[TfidfVectorizer]:
         key = (len(texts), int(pd.util.hash_pandas_object(texts, index=False).sum()))
         if key not in self._words:
-            self._words[key] = self._vectorizers(texts)
+            self._words[key] = self._vectorizers(texts, matrices)
         return self._words[key]
 
     def space(self, trial):
@@ -1315,7 +1322,9 @@ class TextLinear(FamilySpec):
             "dense_pow": trial.suggest_float("dense_pow", 0.0, 1.0),
         }
 
-    def _vectorizers(self, texts: pd.Series) -> list[TfidfVectorizer]:
+    def _vectorizers(self, texts: pd.Series, matrices: dict | None = None) -> list[TfidfVectorizer]:
+        """Fitted on ``texts``. ``matrices`` receives the matrix of ``texts`` that fitting each
+        one gave, by its id."""
         found = [
             _tfidf(texts, max_features=self.words, ngram_range=(1, 2), token_pattern=TEXT_TOKEN)
         ]
@@ -1323,20 +1332,28 @@ class TextLinear(FamilySpec):
             found.append(
                 _tfidf(texts, max_features=self.chars, analyzer="char_wb", ngram_range=(2, 5))
             )
-        return found
+        if matrices is not None:
+            matrices.update((id(vectorizer), matrix) for vectorizer, matrix in found)
+        return [vectorizer for vectorizer, _ in found]
 
     def _fit(self, params, X_tr, y_tr, X_va, y_va, deadline, sample_weight=None, rounds=None):
         dense = [c for c in X_tr.columns if not is_text_column(c)]
         columns = [c for c in X_tr.columns if is_text_column(c)]
         # A column read in several ways appears once per way.
-        read = [(c, v) for c in columns for v in self._read(X_tr[c])]
-        texts, vectorizers = [c for c, _ in read], [v for _, v in read]
+        found, counted = [], []
+        for c in columns:
+            # of this column only: another with the same words has its texts in other rows
+            matrices = {}
+            for v in self._read(X_tr[c], matrices):
+                found.append((c, v))
+                counted.append(matrices.pop(id(v), None))
+        texts, vectorizers = [c for c, _ in found], [v for _, v in found]
         scale = len(dense) ** (-params.get("dense_pow", self.dense_pow) / 2) if dense else 1.0
         shell = TextModel(dense, texts, vectorizers, None, None, scale)
         # a fold of the search: the next trial reads the same rows with the same words
         read = None if X_va is None or self._matrices is None else self._matrices.read
         shell.read = read
-        M = shell.matrix(X_tr)
+        M = shell.matrix(X_tr, counted)
         if self.classification:
             model = LogisticRegression(C=params["C"], max_iter=self.max_iter)
         else:
@@ -1434,7 +1451,7 @@ class LinearWide(TextLinear):
     def space(self, trial):
         return {"C": trial.suggest_float("C", 1e-3, 1e2, log=True)}
 
-    def _vectorizers(self, texts: pd.Series) -> list[Levels]:
+    def _vectorizers(self, texts: pd.Series, matrices: dict | None = None) -> list[Levels]:
         return [Levels(texts)]
 
     def size_bytes(self, model) -> int:
@@ -1442,15 +1459,18 @@ class LinearWide(TextLinear):
         return model.model.coef_.size * 8 + levels * 100 + 1024
 
 
-def _tfidf(texts: pd.Series, **options) -> TfidfVectorizer:
-    """TF-IDF of ``texts`` (a vocabulary of one empty word when they hold no words)."""
+def _tfidf(texts: pd.Series, **options) -> tuple[TfidfVectorizer, object]:
+    """TF-IDF fitted on ``texts`` (a vocabulary of one empty word when they hold no words), and
+    the matrix of ``texts`` that fitting it gave (None: to be read)."""
     for min_df in (2, 1):
         vectorizer = TfidfVectorizer(sublinear_tf=True, min_df=min_df, dtype=np.float32, **options)
         try:
-            return vectorizer.fit(texts)
+            # ``fit`` counts every text too and keeps nothing of it
+            matrix = vectorizer.fit_transform(texts)
+            return vectorizer, matrix
         except ValueError:  # no words at all
             continue
-    return TfidfVectorizer(vocabulary={"": 0}, dtype=np.float32).fit([""])
+    return TfidfVectorizer(vocabulary={"": 0}, dtype=np.float32).fit([""]), None
 
 
 class TextLinearWide(TextLinear):
