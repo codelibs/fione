@@ -1,6 +1,7 @@
 import json
 import pickle
 import time
+import weakref
 
 import joblib
 import numpy as np
@@ -1825,6 +1826,7 @@ def test_text_linear_reads_the_texts_of_a_fold_once(monkeypatch):
     spec = TextLinear("classification", 3)
     trial(spec, 1.0)
     first = list(read)
+    assert first == [100]  # fitting the words gave the matrix of the training texts
     model, proba = trial(spec, 10.0)
     assert read == first  # the second trial read none of the texts again
     # the same texts in another order are other rows: they are read, not taken from the cache
@@ -1847,7 +1849,68 @@ def test_text_linear_reads_the_texts_of_a_fold_once(monkeypatch):
     trial(bounded, 1.0)
     del read[:]
     np.testing.assert_array_equal(trial(bounded, 10.0)[1], proba)
-    assert read == first
+    assert read == [200, 100]
+
+
+@pytest.mark.parametrize("family", ["TextLinear", "TextLinearChar"])
+def test_text_linear_fits_on_the_matrices_that_fitting_the_words_gave(monkeypatch, family):
+    from fione.engine import families
+    from fione.engine.prep import Prep
+
+    df = _posts()
+    X = df.drop(columns=["topic"])
+    X["reply"] = X["post"].to_numpy()[::-1]  # the same texts in other rows: the same words
+    y = pd.factorize(df["topic"])[0]
+    view = Prep().fit(X).text(X)
+    assert sum(families.is_text_column(c) for c in view.columns) == 2
+
+    def predicted():
+        spec = families.FAMILIES[family]("classification", 3)
+        model = spec.fit({"C": 1.0}, view, y, None, None, search.Deadline(60))
+        return spec.predict(model, view)
+
+    proba = predicted()
+    tfidf = families._tfidf
+    # without the matrices of the fit, every one is read from the fitted words
+    monkeypatch.setattr(families, "_tfidf", lambda *a, **kw: (tfidf(*a, **kw)[0], None))
+    np.testing.assert_array_equal(predicted(), proba)
+
+
+def test_text_linear_lets_each_counted_matrix_go_once_converted(monkeypatch):
+    from fione.engine import families
+    from fione.engine.prep import Prep
+
+    counted, alive = [], []
+    tfidf, fit = families._tfidf, families.LogisticRegression.fit
+    hstack = families.sparse.hstack
+
+    def recorded(*args, **kwargs):
+        vectorizer, matrix = tfidf(*args, **kwargs)
+        counted.append(weakref.ref(matrix))
+        return vectorizer, matrix
+
+    def count():
+        alive.append(sum(ref() is not None for ref in counted))
+
+    def stacked(*args, **kwargs):
+        count()
+        return hstack(*args, **kwargs)
+
+    def spy(self, *args, **kwargs):
+        count()
+        return fit(self, *args, **kwargs)
+
+    monkeypatch.setattr(families, "_tfidf", recorded)
+    monkeypatch.setattr(families.sparse, "hstack", stacked)
+    monkeypatch.setattr(families.LogisticRegression, "fit", spy)
+    df = _posts()
+    X = df.drop(columns=["topic"])
+    y = pd.factorize(df["topic"])[0]
+    view = Prep().fit(X).text(X)
+    spec = families.TextLinearChar("classification", 3)
+    spec.fit({"C": 1.0}, view, y, None, None, search.Deadline(60))
+    assert len(counted) == 2  # the words and the characters of the one column
+    assert alive == [0, 0]  # when the input of the linear model is stacked, and when it is fitted
 
 
 def test_a_search_lets_go_of_the_texts_it_has_read():
