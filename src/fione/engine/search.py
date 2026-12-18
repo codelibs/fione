@@ -551,6 +551,7 @@ def run_family(
         log.append(data)
         emit(Event("trial", data=data))
     emit(Event("stopped", data={"family": name, "reason": reason}))
+    spec.release()
     if best is None and reason == "time":
         # What the first trial needed, by the rule that refused it: every fold gets a unit.
         needed = len(folds) * spec.fold_need() if spec.unit_secs else None

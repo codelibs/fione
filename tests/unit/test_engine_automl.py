@@ -1796,6 +1796,66 @@ def test_text_linear_fits_the_words_once_per_training_set():
     assert spec.importance(model).argmax() == 0 and spec.size_bytes(model) > 0
 
 
+def test_text_linear_reads_the_texts_of_a_fold_once(monkeypatch):
+    from sklearn.feature_extraction.text import TfidfVectorizer
+
+    from fione.engine import families
+    from fione.engine.families import TextLinear
+    from fione.engine.prep import Prep
+
+    df = _posts()
+    X = df.drop(columns=["topic"])
+    y = pd.factorize(df["topic"])[0]
+    view = Prep().fit(X).text(X)
+    read = []
+    transform = TfidfVectorizer.transform
+
+    def counting(vectorizer, texts):
+        read.append(len(texts))
+        return transform(vectorizer, texts)
+
+    monkeypatch.setattr(TfidfVectorizer, "transform", counting)
+
+    def trial(spec, C):
+        model = spec.fit(
+            {"C": C}, view.iloc[:200], y[:200], view.iloc[200:], y[200:], search.Deadline(60)
+        )
+        return model, spec.predict(model, view.iloc[200:])
+
+    spec = TextLinear("classification", 3)
+    trial(spec, 1.0)
+    first = list(read)
+    model, proba = trial(spec, 10.0)
+    assert read == first  # the second trial read none of the texts again
+    # the same texts in another order are other rows: they are read, not taken from the cache
+    backwards = spec.predict(model, view.iloc[200:][::-1])
+    np.testing.assert_allclose(backwards, proba[::-1])
+    np.testing.assert_array_equal(proba, trial(TextLinear("classification", 3), 10.0)[1])
+    assert pickle.loads(pickle.dumps(model)).read is None  # no cache in the model file
+    assert pickle.loads(pickle.dumps(spec))._matrices is None
+    np.testing.assert_array_equal(
+        spec.predict(pickle.loads(pickle.dumps(model)), view), spec.predict(model, view)
+    )
+    spec.release()
+    del read[:]
+    np.testing.assert_array_equal(spec.predict(model, view.iloc[200:]), proba)
+    np.testing.assert_array_equal(spec.predict(model, view.iloc[200:]), proba)
+    assert read == [100, 100]  # released: read again, and not kept
+
+    monkeypatch.setattr(families, "TEXT_MATRIX_ENTRIES", 0)  # no room: as without the cache
+    bounded = TextLinear("classification", 3)
+    trial(bounded, 1.0)
+    del read[:]
+    np.testing.assert_array_equal(trial(bounded, 10.0)[1], proba)
+    assert read == first
+
+
+def test_a_search_lets_go_of_the_texts_it_has_read():
+    model = _fit(_posts(), families=["TextLinear"], target="topic", max_models=2)
+    (member, *_) = model.members
+    assert member.spec._matrices.entries == 0 and not member.spec._matrices.kept
+
+
 def test_text_linear_words_keep_each_punctuation_mark_and_one_letter_words():
     from fione.engine.families import TextLinear, TextLinearChar
 
