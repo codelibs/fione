@@ -142,6 +142,8 @@ class FamilySpec:
     shrinkable: ClassVar[bool] = False
     opt_in: ClassVar[bool] = False  # True: searched only when the settings ask for it
     probe_slack: ClassVar[float] = 1.0  # the probe's estimate may exceed a fold's time this much
+    # True: a late family whose first trial may take more than its share of the late time
+    may_start_beyond_share: ClassVar[bool] = False
     # 1, -1 or 0 for each column of the view, set for a fit with monotone_constraints; only the
     # boosting families are searched then
     monotone: tuple[int, ...] | None = None
@@ -1490,6 +1492,10 @@ class TextLinearChar(TextLinear):
     name = "TextLinearChar"
     chars = TEXT_CHARS
     cost = 5.0
+    # Of the late text models it adds the most on short texts, and its first trial takes more
+    # than its share of the late time at the budgets proposed for them: it may start beyond
+    # that share when the search time left holds it.
+    may_start_beyond_share = True
 
     @classmethod
     def applies(cls, prep, X: pd.DataFrame) -> bool:

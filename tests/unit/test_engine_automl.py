@@ -1919,6 +1919,34 @@ def test_a_search_lets_go_of_the_texts_it_has_read():
     assert member.spec._matrices.entries == 0 and not member.spec._matrices.kept
 
 
+@pytest.mark.parametrize(
+    ("late", "first", "runs"),
+    [
+        # about 385 s of search are left when the late families come; the character model's
+        # first trial is expected to take 5 times TextLinear's, and its share is half
+        (["TextLinearChar", "TextLinearPlain", "TextLinearWide"], 45.0, True),  # 225 s
+        # 300 s is less than what is left, but not with the margin a fold gets
+        (["TextLinearChar", "TextLinearPlain", "TextLinearWide"], 60.0, False),
+        # 250 s: the other variants keep to their share, here half of what is left
+        (["TextLinearPlain", "TextLinearWide"], 250.0, False),
+    ],
+)
+def test_only_the_character_model_may_start_beyond_its_share_of_the_late_time(
+    monkeypatch, late, first, runs
+):
+    run_family = automl_module.run_family
+
+    def slow_words(name, *args, **kwargs):
+        result = run_family(name, *args, **kwargs)
+        if name == "TextLinear":
+            result.log[0]["elapsed"] = first  # as if its first trial had taken this long
+        return result
+
+    monkeypatch.setattr(automl_module, "run_family", slow_words)
+    model = _fit(_posts(), families=["TextLinear", *late], target="topic", max_runtime_secs=600)
+    assert (late[0] in set(model.trials["family"])) is runs
+
+
 def test_text_linear_words_keep_each_punctuation_mark_and_one_letter_words():
     from fione.engine.families import TextLinear, TextLinearChar
 
