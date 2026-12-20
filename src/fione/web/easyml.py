@@ -1170,7 +1170,7 @@ def _scores(conn, ctx: Ctx, job: Job) -> dict | None:
     return {**found, "table": rows}
 
 
-def _notice_figures(kind: str, column: dict) -> dict:
+def _notice_figures(column: dict) -> dict:
     """One column of a notice about the rows to predict, its figures as the text shows them."""
     shown = {"column": column["column"]}
     for name in ("trained", "now", "share"):
@@ -1189,7 +1189,7 @@ def row_notice_text(data: dict, lang: str) -> str:
     if not columns:
         return str(data.get("message", ""))
     shown = i18n.t("result.notice.separator", lang).join(
-        i18n.t(f"result.notice.{kind}_column", lang, **_notice_figures(kind, column))
+        i18n.t(f"result.notice.{kind}_column", lang, **_notice_figures(column))
         for column in columns[:SHOWN_COLUMNS]
     )
     if len(columns) > SHOWN_COLUMNS:

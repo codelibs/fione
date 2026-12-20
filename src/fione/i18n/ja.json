@@ -522,7 +522,7 @@
   "result.notice.inputs_outside_column": "{column}(行の {share}、学習データは {low}〜{high})",
   "result.notice.categories_unseen": "予測する行に、学習データになかった値があります: {columns}。モデルはその値を区別できません。知っている値の別の書き方でないか確認するか、そうした値を含むデータで学習し直してください。",
   "result.notice.categories_unseen_column": "{column}(行の {share})",
-  "result.notice.rows_shifted": "予測する行は、学習した行と見分けられます(AUC {auc})。違いが大きい列は {columns} です。これらの行では、モデルのスコアが当てはまらないことがあります。列がどう違うかを確認し、違いが続くようなら最近の行で学習し直してください。",
+  "result.notice.rows_shifted": "予測する行は、学習した行と見分けられます(AUC {auc})。違いが大きい列: {columns}。これらの行では、モデルのスコアが当てはまらないことがあります。列がどう違うかを確認し、違いが続くようなら最近の行で学習し直してください。",
   "result.notice.rows_shifted_column": "{column}",
   "result.notice.separator": "、",
   "result.notice.more": "ほか {n} 列",
