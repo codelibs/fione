@@ -1537,6 +1537,48 @@ def test_the_result_page_warns_of_what_the_rows_to_predict_lack(make_client, kin
     assert "data-prediction-warning" in page and escape(note["message"]) in page
 
 
+@pytest.mark.parametrize(
+    ("note", "shown"),
+    [
+        (
+            {
+                "kind": "columns_emptier",
+                "columns": [{"column": "lag_1", "trained": 0.98, "now": 0.02}],
+            },
+            ["lag_1(値がある行: 学習データの 98%、今回 2%)"],
+        ),
+        (
+            {
+                "kind": "inputs_outside",
+                "columns": [{"column": "price", "share": 0.3, "low": 1.0, "high": 12.5}],
+            },
+            ["price(行の 30%、学習データは 1〜12.5)"],
+        ),
+        (
+            {"kind": "categories_unseen", "columns": [{"column": "color", "share": 0.4}]},
+            ["color(行の 40%)"],
+        ),
+        (
+            {"kind": "rows_shifted", "auc": 0.98, "columns": [{"column": c} for c in "abcdefg"]},
+            ["(AUC 0.98)", "a、b、c、d、e ほか 2 列"],
+        ),
+    ],
+)
+def test_the_result_page_says_its_notices_in_the_readers_language(make_client, note, shown):
+    from fione.engine.events import Event
+
+    world = make_world(make_client())
+    world.login("ed")
+    world.client.cookies.set("fione_lang", "ja")
+    note = {"message": "the engine message", **note}
+    with closing(connect(world.client)) as conn:
+        store.append_event(conn, world.ids[world.p]["predict_job"], Event("notice", data=note))
+    page = world.client.get(world.path("/projects/{p}/jobs/{predict_job}/result")).text
+    assert "the engine message" not in page
+    for part in shown:
+        assert escape(part) in page
+
+
 def test_the_result_page_shows_the_scores_of_labelled_data(make_client):
     world = make_world(make_client())
     world.login("ed")
