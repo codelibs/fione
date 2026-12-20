@@ -48,7 +48,13 @@ from fione.models.live import Busy, TooLarge, Untrusted
 from fione.models.rating import Baseline, Rating, star_rating, target_baseline
 from fione.models.service import ModelNotFound, ModelRecord
 from fione.modules.registry import redact
-from fione.predict.batch import PREDICT, ROW_NOTICES, check_inputs
+from fione.predict.batch import (
+    PREDICT,
+    ROW_NOTICES,
+    SHOWN_COLUMNS,
+    check_inputs,
+    number_text,
+)
 from fione.projects import databases
 from fione.projects import service as projects
 from fione.projects.ingest import (
@@ -1164,6 +1170,34 @@ def _scores(conn, ctx: Ctx, job: Job) -> dict | None:
     return {**found, "table": rows}
 
 
+def _notice_figures(column: dict) -> dict:
+    """One column of a notice about the rows to predict, its figures as the text shows them."""
+    shown = {"column": column["column"]}
+    for name in ("trained", "now", "share"):
+        if name in column:
+            shown[name] = f"{column[name]:.0%}"
+    for name in ("low", "high"):
+        if name in column:
+            shown[name] = number_text(column[name])
+    return shown
+
+
+def row_notice_text(data: dict, lang: str) -> str:
+    """A notice about the rows to predict in ``lang``, written from its figures; its own
+    (English) message when it comes without them."""
+    kind, columns = data.get("kind"), data.get("columns")
+    if not columns:
+        return str(data.get("message", ""))
+    shown = i18n.t("result.notice.separator", lang).join(
+        i18n.t(f"result.notice.{kind}_column", lang, **_notice_figures(column))
+        for column in columns[:SHOWN_COLUMNS]
+    )
+    if len(columns) > SHOWN_COLUMNS:
+        shown += " " + i18n.t("result.notice.more", lang, n=len(columns) - SHOWN_COLUMNS)
+    auc = f"{data['auc']:.2f}" if "auc" in data else ""
+    return i18n.t(f"result.notice.{kind}", lang, columns=shown, auc=auc)
+
+
 @router.get("/projects/{pid}/jobs/{jid}/result")
 def prediction_result(request: Request, conn: Conn, pid: str, jid: str) -> Response:
     ctx = _page(request, conn, pid)
@@ -1190,7 +1224,7 @@ def prediction_result(request: Request, conn: Conn, pid: str, jid: str) -> Respo
     admin = _admin(ctx)
     # notices about the rows to predict
     warnings = [
-        event_out(event_id, event, admin=admin)["data"]["message"]
+        row_notice_text(event_out(event_id, event, admin=admin)["data"], language(request))
         for event_id, event in store.events_since(conn, job.id)
         if event.type == "notice" and event.data.get("kind") in ROW_NOTICES
     ]

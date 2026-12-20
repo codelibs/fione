@@ -21,7 +21,7 @@ MAX_CONTRIBUTION_ROWS = 100_000  # contributions cost 30-300x a prediction
 CONTRIBUTION_CHUNK_ROWS = 5_000
 REASONS = 3  # inputs named for each row, the largest contributions first
 _SHOWN_VALUES = 3
-_SHOWN_COLUMNS = 5
+SHOWN_COLUMNS = 5  # columns a notice about the rows to predict names
 
 
 class PredictInputError(ValueError):
@@ -224,9 +224,9 @@ def emptier_notice(model: TrainedModel, df: pd.DataFrame) -> dict | None:
         return None
     shown = ", ".join(
         f"{column} ({trained:.0%} of the training rows, {now:.0%} here)"
-        for column, trained, now in found[:_SHOWN_COLUMNS]
+        for column, trained, now in found[:SHOWN_COLUMNS]
     )
-    more = len(found) - _SHOWN_COLUMNS
+    more = len(found) - SHOWN_COLUMNS
     if more > 0:
         shown += f" and {more} more"
     message = (
@@ -247,10 +247,10 @@ def outside_notice(model: TrainedModel, df: pd.DataFrame) -> dict | None:
     if not found:
         return None
     shown = ", ".join(
-        f"{column} ({share:.0%} of the rows, trained on {_number(low)} to {_number(high)})"
-        for column, share, low, high in found[:_SHOWN_COLUMNS]
+        f"{column} ({share:.0%} of the rows, trained on {number_text(low)} to {number_text(high)})"
+        for column, share, low, high in found[:SHOWN_COLUMNS]
     )
-    more = len(found) - _SHOWN_COLUMNS
+    more = len(found) - SHOWN_COLUMNS
     if more > 0:
         shown += f" and {more} more"
     message = (
@@ -280,9 +280,9 @@ def unseen_notice(model: TrainedModel, df: pd.DataFrame) -> dict | None:
         return None
     found.sort(key=lambda item: -item[1])
     shown = ", ".join(
-        f"{column} ({share:.0%} of the rows)" for column, share in found[:_SHOWN_COLUMNS]
+        f"{column} ({share:.0%} of the rows)" for column, share in found[:SHOWN_COLUMNS]
     )
-    more = len(found) - _SHOWN_COLUMNS
+    more = len(found) - SHOWN_COLUMNS
     if more > 0:
         shown += f" and {more} more"
     message = (
@@ -315,7 +315,7 @@ def row_warnings(model: TrainedModel, df: pd.DataFrame) -> list[list[dict]]:
     return found
 
 
-def _number(value: float) -> str:
+def number_text(value: float) -> str:
     """A number for people: a whole number as such, otherwise 4 significant digits."""
     return f"{value:.0f}" if float(value).is_integer() else f"{value:.4g}"
 
