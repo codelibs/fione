@@ -76,7 +76,7 @@ services:
     restart: unless-stopped
 
   seaweedfs:
-    image: chrislusf/seaweedfs:4.57
+    image: chrislusf/seaweedfs:4.58
     # Master, volume, filer and S3 gateway on one data dir (the command of compose.s3-test.yaml;
     # -ip.bind=0.0.0.0 is needed, or the S3 port answers on the container's loopback only).
     # The S3 identity is written from the environment at each start, readable by SeaweedFS
@@ -126,7 +126,7 @@ services:
   # length is what the assistant's tools need; Ollama's own default is 4096 and cuts silently.
   ollama:
     profiles: ["ollama"]
-    image: ollama/ollama:0.40.22
+    image: ollama/ollama:0.40.24
     environment:
       OLLAMA_CONTEXT_LENGTH: "16384"
     volumes:
