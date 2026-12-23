@@ -37,8 +37,10 @@ What this release does not do, or does with a catch. Japanese summary at the end
   Revoke tokens you no longer need on the Account page.
 - **The operation history does not cover everything.** It lists the changes of signed-in
   users and the tool calls of MCP clients. Reads and downloads through the web UI, the REST API
-  or a one-time URL are not listed, nor are refused sign-ins and other requests without a
-  valid sign-in or token, predictions of Fione Serving, or what a job does after it is queued.
+  or a one-time URL are not listed, nor are computations that store nothing (Try other values, the
+  input search, contributions and partial dependence on request), refused sign-ins and other requests
+  without a valid sign-in or token, predictions of Fione Serving, or what a job does after it is
+  queued.
   Administrators can read it, not edit it; anyone with access to the database file can.
   A row for deleting a user holds the user's number, not the name, and one for connecting or
   disconnecting an MCP client does not name the client.
@@ -574,7 +576,7 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - バッチ予測は、学習データセットが残っている場合に限り、予測する行を学習の行と比べます（100 行未満の予測、インポートしたモデル、Fione Serving、`predict` は対象外）。両方のサンプルを、モデルが読む数値とカテゴリの列（同じジョブの他の通知が挙げた列を除く）で調べ、見分けるのに使った列を挙げます。予測は止めません。注意が出ても予測が誤りとは限りません（時系列の後の期間を予測する場合などは出ます）。確認そのものが失敗した場合は、ログに残すだけです。
 - 負荷の高いマシンでは、同じ時間予算で学習できるブースティングの回数が減ります。いちばん影響を受けるのは CatBoost です。
 - API トークンは、有効期限を指定しない限り期限切れにならず、スコープを外さない限りすべてのスコープを持ちます。最後に使われた日時は 1 分単位の精度で記録します。不要なトークンは無効にしてください。スコープは大まかで、`write` はユーザーのロールで行えるすべての変更を対象にします。トークンを 1 つのプロジェクトに限定することはできません。
-- 操作履歴に残るのは、サインインしたユーザーの変更操作と、MCP クライアントのツール呼び出しです。画面・REST API・一度だけの URL での閲覧とダウンロード、失敗したサインインなど認証のない要求、Fione Serving の予測、ジョブを積んだ後の処理は残りません。データベースのファイルを扱える人は書き換えられます。ユーザーの削除の行に残るのは番号だけで名前はなく、MCP クライアントの接続と切断の行にはクライアント名がありません。
+- 操作履歴に残るのは、サインインしたユーザーの変更操作と、MCP クライアントのツール呼び出しです。画面・REST API・一度だけの URL での閲覧とダウンロード、何も保存しない計算(値を変えて試す、入力の探索、その場で計算する寄与度と部分依存)、失敗したサインインなど認証のない要求、Fione Serving の予測、ジョブを積んだ後の処理は残りません。データベースのファイルを扱える人は書き換えられます。ユーザーの削除の行に残るのは番号だけで名前はなく、MCP クライアントの接続と切断の行にはクライアント名がありません。
 - Fione Serving は `FIONE_SERVING_API_KEY` を設定しない限りキーを求めません（キーは共有の 1 つだけで、呼び出し元ごとのキーや期限はありません）。予測のリクエストは同時に 16 件まで（それ以上は 503）ですが、1 秒あたりや呼び出し元ごとの制限はないので、必要ならリバースプロキシで設定してください。本文が 30 秒以内に届ききらないリクエストは 408 になります。寄与度を求めるリクエストだけは同時に 2 件まで（それ以上は 503）ですが、計算中はモデルを占有するので、通常の予測はその間待たされます。最大のリクエストでは約 100 MiB のメモリを使います。画面に出る `-p 8081:8080` はすべてのネットワークインターフェースで公開するので、このマシンだけで使うなら `-p 127.0.0.1:8081:8080` にしてください。サーバーは平文の HTTP なので、他のマシンに提供するときは TLS のリバースプロキシを前に置いてください。
 - Excel のアップロードは先頭のシートだけを読み、数式は保存されている値として読みます（値を保存しないプログラムが書いたブックでは空のセルになります）。ブックの読み込みは Web プロセスで行い、同じ表の CSV よりずっと時間がかかります。Parquet の文字列の列は、すべての値が数でも文字列のままです（ファイルがそう宣言しているためです）。`DELTA_BYTE_ARRAY` で保存した文字列のリストの列は、読むまで大きさが分からないため、小さいもの以外は受け付けません。大きな `DELTA_BYTE_ARRAY` の文字列の列が多いファイルは数行ずつ読むため、100 万行で 1 分ほどかかることがあります。
 - アップロードの上限は、アップロードから作られる表の大きさにも適用されます。短い CSV や Excel の行を埋める空のセルも数えるため、列がとても多く、ほとんどの行が短い表は、ファイルが上限よりずっと小さくても受け付けないことがあります。

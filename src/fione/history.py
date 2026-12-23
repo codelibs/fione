@@ -4,10 +4,10 @@ one-time URL, and every tool an MCP client calls.
 The code that identifies a request's user leaves it on the request (``note_user``), and the MCP
 endpoint the call it ran (``note_call``). ``Recorder`` writes one row once the request is
 answered: a request without a user (refused sign-ins included) is not recorded, and neither are
-reads outside MCP (so is a POST marked ``computes_only``), except one that changes something
-(``note_change``). A row holds the route,
-never the path: a one-time URL's path is its credential. Its ``detail`` holds the numeric ids of
-the path and, for a change to who can do what, what it was about (``note_target``).
+reads outside MCP nor a POST marked ``computes_only``, except one that changes something
+(``note_change``). A row holds the route, never the path: a one-time URL's path is its
+credential. Its ``detail`` holds the numeric ids of the path and, for a change to who can do
+what, what it was about (``note_target``).
 """
 
 import json
