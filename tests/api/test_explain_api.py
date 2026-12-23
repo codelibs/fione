@@ -815,3 +815,18 @@ def test_texts_too_long_for_one_request_are_refused(env, monkeypatch):
         assert r.json()["error"] == (
             "the texts of these rows are too long to explain here; use the explain job"
         )
+
+
+def test_computations_that_change_nothing_are_not_in_the_operation_history(env):
+    model = env.model()
+
+    def recorded():
+        with closing(connect(env.client)) as conn:
+            return [r[0] for r in conn.execute("SELECT action FROM operation_history")]
+
+    before = recorded()
+    body = {"instances": instances()}
+    assert contributions(env, model.id, body).status_code == 200
+    assert pd_request(env, model.id, {"column": COLUMN, "dataset_id": env.d}).status_code == 200
+    assert input_search(env, model.id, {**SEARCH, "dataset_id": env.d, "row": 0}).status_code == 200
+    assert recorded() == before
