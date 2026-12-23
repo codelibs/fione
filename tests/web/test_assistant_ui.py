@@ -1408,3 +1408,14 @@ def test_a_line_break_in_a_question_counts_once(chat):
     with closing(connect(chat.client)) as conn:
         asked = conn.execute("SELECT content FROM chat_messages WHERE role = 'user'").fetchone()[0]
     assert "\r" not in asked and asked.count("\n") == 1499
+
+
+def test_a_line_break_in_a_first_question_counts_once(chat):
+    chat.fake.script = [{"text": "ok", "chunks": 1}]
+    r = chat.client.post(
+        f"/projects/{chat.p}/assistant/conversations",
+        data={"csrf_token": chat.csrf, "text": "a\r\n" * 1500},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+    poll(chat, int(r.headers["location"].rsplit("=", 1)[1]))
