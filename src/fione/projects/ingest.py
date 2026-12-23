@@ -223,11 +223,13 @@ def _inspect(path: Path) -> tuple[str, str, bool]:
 
 
 def unique_names(raw: list[str]) -> list[str]:
+    """``raw`` as column names: trimmed, never empty or repeated, and on one line. A browser
+    sends a form's line breaks back as other characters, so such a name could not be chosen."""
     names: list[str] = []
     used: set[str] = set()
     suffixes: dict[str, int] = {}  # where to go on for a name that repeats
     for position, name in enumerate(raw, start=1):
-        name = name.strip() or f"column_{position}"
+        name = " ".join(name.splitlines()).strip() or f"column_{position}"
         candidate = name
         if candidate in used:
             suffix = suffixes.get(name, 2)

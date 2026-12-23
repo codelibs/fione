@@ -62,7 +62,8 @@ types; lists and objects become their JSON text. For both, the upload limit appl
 unpacked size. A workbook is also refused when a part declares its own DTD (Excel writes none) or
 holds far more than a sheet can, such as a row of over 16,384 cells. Any CSV with a header row works, in UTF-8, Shift_JIS, EUC-JP or Windows-1252 (a file that none of
 the first three reads, such as one saved by Excel in a Western language), and a quoted cell may hold
-line breaks, as a text of several paragraphs does. A row with fewer fields than the header gets
+line breaks, as a text of several paragraphs does (in a column's name, a two-line header, a line
+break becomes a space). A row with fewer fields than the header gets
 empty cells at its end, as a spreadsheet reads it (and empty names at the header's end are
 dropped); a row with more fields is refused. JSON works too: an array of objects (`[{"a": 1}, ...]`, up
 to 200 MB) or JSON Lines (one object per line, a line up to about 200 million characters, the file up to
