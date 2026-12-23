@@ -716,6 +716,8 @@ def test_the_account_page_lists_and_disconnects_clients(client):
     assert "127.0.0.1:43210" in page and RESOURCE in page
     assert tokens["access_token"] not in page
     gid = re.search(r"/account/clients/(\d+)/revoke", page).group(1)
+    row = page.split("<tbody>")[1].split("</tr>")[0]  # the action stands before the details
+    assert row.index("/revoke") < row.index("127.0.0.1:43210")
     path = f"/account/clients/{gid}/revoke"
     assert client.post(path, data={"csrf_token": "no"}).status_code == 403
 
