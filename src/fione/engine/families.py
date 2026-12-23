@@ -715,6 +715,9 @@ class CatBoost(FamilySpec):
         )
         if self.monotone:
             objective["monotone_constraints"] = list(self.monotone)
+            # a category combined with another column puts that column's values into a feature
+            # no constraint covers, and the predictions can then fall along it
+            objective["max_ctr_complexity"] = 1
         model = cls(
             **objective,
             iterations=MAX_ROUNDS if stopping else rounds,
