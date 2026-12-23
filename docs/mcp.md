@@ -221,8 +221,8 @@ can tell the rows from the training rows, with its `auc`). Each names columns, w
 rows where it has them, never a value. The result page shows the same.
 
 **Predicting.** `predict` takes `rows`, each an object with a value for every column the model
-reads (other keys are ignored), and returns one prediction per row in order: `predict` and, for
-classification, `p_<class>` for each class. A row unlike the training rows also has `warnings`,
+reads (other keys are ignored; `null` or `""` is a missing value), and returns one prediction per
+row in order: `predict` and, for classification, `p_<class>` for each class. A row unlike the training rows also has `warnings`,
 a list of `{"column", "problem"}`: `unseen_value` (a text value the training rows never held, in a
 column whose values repeat) or `outside_range` (a number below the least or above the greatest
 training value). No value is named. The rows are not stored. The result must fit in

@@ -261,6 +261,12 @@ def test_an_unseen_category_predicts(jp):
     assert row["label"] in LABELS and len(row["class_probabilities"]) == 3
 
 
+def test_empty_text_is_read_as_a_missing_value(jp):
+    rows = [dict(JP_ROW, color=""), dict(JP_ROW, color=None)]
+    blank, null = strict(invoke(jp, rows).text)["predictions"]
+    assert blank == null and "warnings" not in blank
+
+
 def test_a_row_unlike_the_training_rows_is_predicted_with_warnings(jp):
     rows = [JP_ROW, dict(JP_ROW, color="purple", x=99.0), {"x": 0.3}]
     plain, unfamiliar, missing = strict(invoke(jp, rows).text)["predictions"]

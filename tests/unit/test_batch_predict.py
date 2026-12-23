@@ -579,3 +579,12 @@ def test_the_reasons_are_the_largest_contributions_of_each_row(cls):
 
     taken = batch.included_columns(cls, ["reason_1", "x"], contributions=True)
     assert taken == {"input_reason_1": "reason_1", "x": "x"}
+
+
+def test_empty_text_in_a_row_is_missing_unless_the_training_rows_held_it(reg):
+    rows = [{**features(1).iloc[0].to_dict(), "color": ""}]
+    assert batch.instances_frame(reg, rows)["color"].isna().all()
+    held = copy.copy(reg)
+    held.prep = copy.copy(reg.prep)
+    held.prep.categories = {**reg.prep.categories, "color": [*reg.prep.categories["color"], ""]}
+    assert batch.instances_frame(held, rows)["color"].tolist() == [""]
