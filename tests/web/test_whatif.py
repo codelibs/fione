@@ -4,7 +4,7 @@ from contextlib import closing
 import numpy as np
 import pytest
 
-from api_helpers import connect
+from api_helpers import connect, make_unloadable
 from fione import i18n
 from fione.engine.artifact import save_model
 from fione.engine.automl import AutoML
@@ -136,3 +136,14 @@ def test_what_a_field_stands_for(text, original, numeric, value):
 def test_a_number_field_takes_finite_numbers_only(text):
     with pytest.raises(ValueError):
         _typed(text, 1.0, True)
+
+
+def test_a_model_of_another_version_says_to_train_it_again(make_client):
+    world, _, url = opened(make_client)
+    state = world.client.app.state
+    with closing(connect(world.client)) as conn:
+        record = models.get_model(conn, int(url.split("/")[-2]))
+    make_unloadable(state.storage, record.storage_prefix, state.secret)
+    page = world.client.get(url)
+    assert page.status_code == 422
+    assert "another version of Fione" in page.text and "Train it again" in page.text

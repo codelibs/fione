@@ -1490,6 +1490,7 @@
   "explain.no_dataset": "モデルの学習データがもうないため、ここでは計算できません。",
   "explain.model_gone": "モデルのファイルがありません。",
   "explain.broken": "モデルのファイルの検証に失敗しました。",
+  "explain.incompatible": "このモデルは別のバージョンの Fione で作られたため、ここでは開けません。もう一度学習してください。",
   "explain.recompute.title": "説明を計算",
   "explain.recompute.hint": "選んだデータの最大 10,000 行でジョブとして実行し、終わると保存された説明を置き換えます。",
   "explain.recompute.dataset": "データ",

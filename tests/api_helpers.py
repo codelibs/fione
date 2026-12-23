@@ -4,6 +4,7 @@ import base64
 import hashlib
 import time
 import uuid
+from dataclasses import replace
 from functools import cache
 
 from sklearn.datasets import load_iris
@@ -13,7 +14,13 @@ from fione.auth import oauth
 from fione.auth import service as auth
 from fione.auth.roles import ALL_SCOPES, Role
 from fione.config import Settings
-from fione.engine.artifact import save_model
+from fione.engine.artifact import (
+    MANIFEST_FILE,
+    MODEL_FILE,
+    read_manifest,
+    resign_manifest,
+    save_model,
+)
 from fione.engine.automl import AutoML
 from fione.engine.config import TrainConfig
 from fione.models import service as models
@@ -153,3 +160,20 @@ def wait_job(client, job_id, headers, timeout=60.0) -> dict:
         if time.monotonic() > deadline:
             raise AssertionError(f"job {job_id} still {job['status']}")
         time.sleep(0.1)
+
+
+# What a job, a page or a tool says of a model that only another version can load.
+OTHER_VERSION = (
+    "this model was made by another version of Fione and cannot be loaded; train it again"
+)
+
+
+def make_unloadable(storage, prefix: str, secret: bytes) -> None:
+    """Make the saved model one this code cannot load, as a model of another version may be: a
+    correctly signed artifact whose pickle names a module that does not exist."""
+    data = b"cfione.engine.no_such_module\nModel\n."
+    manifest = read_manifest(storage, prefix)
+    files = {**manifest.files, MODEL_FILE: hashlib.sha256(data).hexdigest()}
+    changed = resign_manifest(replace(manifest, files=files), secret)
+    storage.put(prefix + MODEL_FILE, data)
+    storage.put(prefix + MANIFEST_FILE, changed.to_json().encode("utf-8"))

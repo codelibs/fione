@@ -9,7 +9,7 @@ import pandas as pd
 
 from fione.config import load_secret
 from fione.engine import explain
-from fione.engine.artifact import UntrustedArtifactError
+from fione.engine.artifact import IncompatibleModelError, UntrustedArtifactError
 from fione.engine.config import ConfigError
 from fione.engine.events import Event
 from fione.engine.model import TrainedModel
@@ -151,6 +151,8 @@ def batch_predict(ctx: JobContext) -> None:
     start = time.monotonic()
     try:
         model = models_service.load_trained(ctx.storage, record, load_secret(ctx.settings))
+    except IncompatibleModelError as e:
+        raise JobUserError(str(e)) from e
     except UntrustedArtifactError as e:
         raise JobUserError("the model file failed verification") from e
     if contributions:  # as the explain job: never more threads than its small calls need

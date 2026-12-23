@@ -248,10 +248,22 @@ def _read_verified(storage: Storage, prefix: str, manifest: Manifest, names: lis
     return contents
 
 
+class IncompatibleModelError(ValueError):
+    """The model's files are intact, but this code cannot load them: a model is a pickle of the
+    code of the version that trained it, Fione's and its libraries'."""
+
+
 def _unpickle(data: bytes) -> TrainedModel:
     # The bytes that were hashed are the bytes that are loaded, so the file cannot change
     # between the check and the use.
-    return joblib.load(io.BytesIO(data))
+    try:
+        return joblib.load(io.BytesIO(data))
+    except MemoryError:
+        raise
+    except Exception as e:  # a pickle of other code fails in many ways
+        raise IncompatibleModelError(
+            "this model was made by another version of Fione and cannot be loaded; train it again"
+        ) from e
 
 
 def resign_manifest(manifest: Manifest, secret: bytes) -> Manifest:

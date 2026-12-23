@@ -34,7 +34,12 @@ from fione.auth.roles import ProjectAccess, Role
 from fione.data.profile import LEAK_STRONG, SCORE_REASONS, LeakCheck, leak_code
 from fione.engine import explain
 from fione.engine import metrics as engine_metrics
-from fione.engine.artifact import MODEL_FILE, UntrustedArtifactError, read_manifest
+from fione.engine.artifact import (
+    MODEL_FILE,
+    IncompatibleModelError,
+    UntrustedArtifactError,
+    read_manifest,
+)
 from fione.engine.automl import MEDIAN_ORDER
 from fione.engine.config import TargetError, TrainConfig
 from fione.engine.prep import validate_target
@@ -1274,6 +1279,8 @@ def refusals() -> Iterator[None]:
         raise Refused("explain.model_gone") from None
     except UntrustedArtifactError:
         raise Refused("explain.broken") from None
+    except IncompatibleModelError:
+        raise Refused("explain.incompatible") from None
     except ValueError as e:  # PredictInputError, ConfigError and the engine's limits
         if isinstance(e, pa.ArrowException | UnicodeError):
             raise
