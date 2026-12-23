@@ -58,11 +58,11 @@ def instances_frame(
 
 
 def blank_as_missing(model: TrainedModel, frame: pd.DataFrame) -> pd.DataFrame:
-    """``frame`` with ``""`` in a text input read as missing, as an uploaded file reads an empty
-    cell; a column whose training rows held ``""`` keeps it."""
+    """``frame``, of input columns, with ``""`` in a text one read as missing, as an uploaded
+    file reads an empty cell; a column whose training rows held ``""`` keeps it."""
     numeric = set(model.prep.numeric_columns)
     learned = {**model.prep.categories, **model.prep.frequencies}
-    for column in model.columns:
+    for column in frame.columns:
         if column not in numeric and "" not in learned.get(column, ()):
             frame[column] = frame[column].mask(frame[column].eq(""))
     return frame
