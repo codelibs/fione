@@ -16,6 +16,7 @@ import hashlib
 import hmac
 import io
 import json
+import logging
 import os
 import re
 import tempfile
@@ -28,6 +29,8 @@ import joblib
 from fione.engine.model import TrainedModel
 from fione.storage.base import Storage
 from fione.version import __version__
+
+log = logging.getLogger(__name__)
 
 FORMAT_VERSION = 1
 MODEL_FILE = "model.joblib"
@@ -261,6 +264,7 @@ def _unpickle(data: bytes) -> TrainedModel:
     except MemoryError:
         raise
     except Exception as e:  # a pickle of other code fails in many ways
+        log.warning("a model could not be unpickled", exc_info=True)
         raise IncompatibleModelError(
             "this model was made by another version of Fione and cannot be loaded; train it again"
         ) from e

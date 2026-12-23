@@ -588,7 +588,8 @@ def test_an_event_column_model_keeps_its_event_column_and_predicts_the_same_afte
     pd.testing.assert_series_equal(loaded.predict(df), model.predict(df))
 
 
-def test_a_model_this_code_cannot_unpickle_says_to_train_again(saved, storage):
+def test_a_model_this_code_cannot_unpickle_says_to_train_again(saved, storage, caplog):
     make_unloadable(storage, PREFIX, SECRET)
     with pytest.raises(ValueError, match=OTHER_VERSION):
         load_model(storage, PREFIX, SECRET)
+    assert "ModuleNotFoundError" in caplog.text  # the cause is kept for the operator

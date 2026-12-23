@@ -42,7 +42,7 @@ from fione.api.schemas import (
 )
 from fione.auth.roles import Scope
 from fione.engine import explain
-from fione.engine.artifact import UntrustedArtifactError
+from fione.engine.artifact import IncompatibleModelError, UntrustedArtifactError
 from fione.engine.model import TrainedModel
 from fione.jobs.store import JobStatus
 from fione.models import explanations
@@ -105,6 +105,8 @@ def _explaining() -> Iterator[None]:
         raise ApiError(409, "too_large", message) from None
     except UntrustedArtifactError:
         raise ApiError(409, "conflict", "the model file failed verification") from None
+    except IncompatibleModelError as e:
+        raise ApiError(409, "conflict", str(e)) from None
     except ValueError as e:  # PredictInputError, ConfigError and the engine's limits
         if isinstance(e, pa.ArrowException | UnicodeError):
             raise

@@ -5,6 +5,7 @@ from pathlib import Path
 
 from fione.engine.artifact import (
     MODEL_FILE,
+    IncompatibleModelError,
     Manifest,
     UntrustedArtifactError,
     load_model_unverified_hash_only,
@@ -50,6 +51,9 @@ def load(model_dir: Path, image_tag: str) -> LoadedModel:
         model = load_model_unverified_hash_only(storage, "")
     except UntrustedArtifactError as e:
         raise ModelLoadError(f"cannot load the {where}: {e}") from e
+    except IncompatibleModelError as e:
+        cause = f"{type(e.__cause__).__name__}: {e.__cause__}"
+        raise ModelLoadError(f"cannot load the {where}: {e} ({cause})") from e
     except ModelLoadError:
         raise
     except Exception as e:  # a pickle that does not load here (library versions, damage)

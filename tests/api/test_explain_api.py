@@ -832,5 +832,5 @@ def test_a_model_of_another_version_is_a_clear_error(env):
     record = env.model()
     make_unloadable(env.storage, record.storage_prefix, env.client.app.state.secret)
     r = contributions(env, record.id, {"instances": instances()})
-    assert r.status_code == 422, r.text
-    assert r.json() == {"error": OTHER_VERSION, "code": "invalid"}
+    assert r.status_code == 409, r.text
+    assert r.json() == {"error": OTHER_VERSION, "code": "conflict"}
