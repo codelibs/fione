@@ -1685,3 +1685,19 @@ def test_threshold_card_is_only_for_binary_classification(world):
         world, task="regression", diagnostics=diagnostics("regression", y, y, None)
     )
     assert "threshold-title" not in page
+
+
+def test_a_line_break_in_a_description_counts_once(world):
+    csrf = world.login("ed")
+    url = world.path("/projects/{p}/models/{model}/details")
+    typed = "a\r\n" * 800  # a browser sends each break as two characters; the field counts one
+    r = world.client.post(
+        url,
+        data={"csrf_token": csrf, "name": "kept", "description": typed},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+    with closing(connect(world.client)) as conn:
+        assert (
+            models.get_model(conn, world.ids[world.p]["model"]).description == ("a\n" * 800).strip()
+        )

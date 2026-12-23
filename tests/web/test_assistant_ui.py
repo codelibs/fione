@@ -1397,3 +1397,14 @@ def test_the_assistants_answers_are_signed_assistant_not_guide(chat):
     who = re.findall(r'chat-message__who">(.*?)</p>', page_of(chat, f"?c={cid}").text, re.S)
     answers = [w for w in who if "mascot" in w]
     assert answers and all(w.endswith("Assistant") for w in answers), who
+
+
+def test_a_line_break_in_a_question_counts_once(chat):
+    chat.fake.script = [{"text": "ok", "chunks": 1}]
+    cid = new_conversation(chat)
+    typed = "a\r\n" * 1500  # 3,000 characters in the field, which allows 4,000
+    assert send(chat, cid, typed).status_code == 303
+    poll(chat, cid)
+    with closing(connect(chat.client)) as conn:
+        asked = conn.execute("SELECT content FROM chat_messages WHERE role = 'user'").fetchone()[0]
+    assert "\r" not in asked and asked.count("\n") == 1499

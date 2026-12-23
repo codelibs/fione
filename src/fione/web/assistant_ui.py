@@ -47,6 +47,7 @@ from fione.web.access import (
     Ctx,
     SmallForm,
     action,
+    area,
     dataset_in,
     field,
     job_in,
@@ -255,7 +256,7 @@ def new_conversation(request: Request, conn: Conn, pid: str, form: SmallForm) ->
     """Start a conversation, and ask its first question when the form has one."""
     same_site(request)
     ctx = action(request, conn, pid, field(form, "csrf_token"), need="read")
-    text = field(form, "text")
+    text = area(form, "text")
     try:
         conversation = store.create_conversation(conn, ctx.auth.user, pid)
     except ConversationNotFound:
@@ -292,7 +293,7 @@ def send(request: Request, conn: Conn, pid: str, cid: str, form: SmallForm) -> R
     the page with its status, a message and the question still in the form."""
     same_site(request)
     ctx = action(request, conn, pid, field(form, "csrf_token"), need="read")
-    return _ask(request, conn, ctx, _conversation(conn, ctx, cid), field(form, "text"))
+    return _ask(request, conn, ctx, _conversation(conn, ctx, cid), area(form, "text"))
 
 
 def _ask(request: Request, conn, ctx: Ctx, conversation: Conversation, text: str) -> Response:

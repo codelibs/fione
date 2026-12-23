@@ -43,6 +43,7 @@ from fione.web.access import (
     Ctx,
     SmallForm,
     action,
+    area,
     dataset_in,
     field,
     job_in,
@@ -251,7 +252,8 @@ async def upload_dataset(request: Request, conn: Conn, pid: str) -> Response:
 @router.post("/projects/{pid}/datasets/database")
 def import_database(request: Request, conn: Conn, pid: str, form: SmallForm) -> Response:
     ctx = action(request, conn, pid, field(form, "csrf_token"))
-    posted = {k: field(form, k) for k in ("connection", "query", "name", "kind")}
+    posted = {k: field(form, k) for k in ("connection", "name", "kind")}
+    posted["query"] = area(form, "query")
     try:
         job = databases.submit_import(
             conn,

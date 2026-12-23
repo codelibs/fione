@@ -146,6 +146,12 @@ def field(form: FormData, name: str) -> str:
     return value if isinstance(value, str) else ""
 
 
+def area(form: FormData, name: str) -> str:
+    """A text area's value. A browser sends each line break as two characters; one here, as
+    the field's length limit counts them."""
+    return field(form, name).replace("\r\n", "\n")
+
+
 def form_auth(request: Request, conn, form: FormData) -> Auth:
     """A form post outside a project: same site, then the session and its CSRF token."""
     same_site(request)

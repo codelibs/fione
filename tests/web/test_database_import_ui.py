@@ -86,3 +86,16 @@ def test_a_finished_import_leads_to_the_data(make_client):
     for job_id, next_url in zip(ids, ("datasets/9/analyze", "datasets/9"), strict=True):
         page = client.get(f"/projects/{project}/jobs/{job_id}")
         assert f'href="/projects/{project}/{next_url}"' in page.text
+
+
+def test_a_line_break_in_a_query_counts_once(make_client):
+    client = make_client(database_connections=connections())
+    project = world(client)
+    csrf = login(client, "ed")
+    form = {"csrf_token": csrf, "connection": "shop", "name": "may", "kind": "test"}
+    form["query"] = "SELECT 1\r\nFROM t"  # as a browser sends the two lines of the field
+    r = client.post(f"/projects/{project}/datasets/database", data=form, follow_redirects=False)
+    assert r.status_code == 303, r.text
+    with closing(connect(client)) as conn:
+        (job,) = store.list_jobs(conn, project)
+    assert job.payload["query"] == "SELECT 1\nFROM t"
