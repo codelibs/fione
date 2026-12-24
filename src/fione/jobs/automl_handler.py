@@ -77,7 +77,8 @@ def automl(ctx: JobContext) -> None:
             if extras
             else None
         )
-        engine = AutoML(config, emit=ctx.emit, should_stop=ctx.should_stop)
+        known = store.forecast_known(ctx.conn, dataset.id, config.target)
+        engine = AutoML(config, emit=ctx.emit, should_stop=ctx.should_stop, forecast_known=known)
         model = engine.fit(frame) if extra is None else engine.fit(frame, extra=extra)
     except USER_ERRORS as e:
         raise JobUserError(str(e)) from e

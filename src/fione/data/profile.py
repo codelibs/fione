@@ -173,6 +173,15 @@ def leak_code(reason: str) -> str:
     return "leak_" + _LEAK_CODES.get(reason, "other")
 
 
+def forecast_leaks(suspects: list, known: list[str] | None) -> list:
+    """``suspects`` as they apply to a ``forecast_rows`` table whose "known" columns are
+    ``known`` (None for any other table: all of them). There a column that fixes the target is
+    no leak unless named; the reasons that only warn stay."""
+    if known is None:
+        return suspects
+    return [s for s in suspects if s.reason in SCORE_REASONS or s.column in known]
+
+
 @dataclass
 class ColumnProfile:
     name: str

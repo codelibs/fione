@@ -21,9 +21,9 @@ from fione.api.deps import AuthDep, Conn, ProjectContext, project_access
 from fione.api.downloads import attachment, content_disposition, tmp_dir
 from fione.api.errors import ApiError, not_found, service_errors
 from fione.api.schemas import IdPath, dataset_out
-from fione.data.profile import SCORE_REASONS, leak_check, profile_dataset
+from fione.data.profile import SCORE_REASONS, forecast_leaks, leak_check, profile_dataset
 from fione.engine.events import jsonable
-from fione.jobs import images_handler
+from fione.jobs import images_handler, store
 from fione.jobs.store import Job
 from fione.projects import service
 from fione.projects.ingest import (
@@ -260,7 +260,8 @@ def profile(
     ``top_values`` (raw cell values) are included, unlike the LLM-facing tools. ``n_rows`` is the
     whole dataset's row count, ``sample_rows`` the number profiled. Each leak suspect's ``kind`` is
     ``exact`` (the column is left out of the EasyML defaults) or ``score`` (a warning only: a
-    strong legitimate column can score as high). The leak check, which can take seconds, is kept
+    strong legitimate column can score as high). Of a ``forecast_rows`` table only its ``known``
+    columns are ``exact`` suspects. The leak check, which can take seconds, is kept
     per dataset and target in the app's leak-check cache (the UI's), unless its time budget
     ran out. Its entries have keys of their own: this sample is not the one the UI checks."""
     dataset = _dataset(conn, ctx, dataset_id)
@@ -282,7 +283,9 @@ def profile(
             )
             result = replace(
                 result,
-                leak_suspects=check.suspects,
+                leak_suspects=forecast_leaks(
+                    check.suspects, store.forecast_known(conn, dataset.id, target)
+                ),
                 leak_partial=check.partial,
                 derived=check.derived,
                 derived_cut=check.derived_cut,
