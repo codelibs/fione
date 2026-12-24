@@ -98,9 +98,8 @@ one-time consent. See [The assistant](docs/assistant.md).
 This release covers the core: data, analysis, AutoML, models and their explanations,
 predictions, serving, jobs, users and sharing, a Python SDK, an MCP server and an optional LLM
 assistant.
-**Planned, not in this release**: ONNX export. No images are published yet;
-you build them from the repository (a version tag publishes the `fione` and `fione-serving`
-images).
+**Planned, not in this release**: ONNX export. A version tag publishes the
+`fione` and `fione-serving` images, for amd64 only; you can also build them from the repository.
 
 ## Development
 
