@@ -83,7 +83,8 @@ Responses are JSON. Request bodies need no particular `Content-Type`.
 ### `POST /invocations`
 
 Predicts each instance. The request is `{"instances": [...]}`, one object per row with a value
-for every input column; extra keys are ignored.
+for every input column; extra keys are ignored. A missing value is `null`; `""` in a text column
+is read the same way, as an empty cell of an uploaded file is (unless the training rows held `""`).
 
 ```sh
 curl -s -X POST localhost:8081/invocations -H "Authorization: Bearer $FIONE_SERVING_API_KEY" \

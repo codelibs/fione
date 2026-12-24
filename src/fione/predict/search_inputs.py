@@ -18,7 +18,12 @@ import pandas as pd
 from fione.engine import explain
 from fione.engine.events import jsonable
 from fione.engine.model import TrainedModel
-from fione.predict.batch import PredictInputError, batch_predict, unreadable_numbers
+from fione.predict.batch import (
+    PredictInputError,
+    batch_predict,
+    blank_as_missing,
+    unreadable_numbers,
+)
 from fione.projects.ingest import read_dataset_rows
 from fione.projects.service import Dataset
 from fione.storage import Storage
@@ -173,7 +178,8 @@ def _held(
                     raise PredictInputError(f"numbers expected, not true or false: {column!r}")
                 held[column] = pd.Series([np.nan if value is None else value])
             else:
-                held[column] = pd.Series([value], dtype=object)
+                one = pd.DataFrame({column: pd.Series([value], dtype=object)})
+                held[column] = blank_as_missing(model, one)[column]
         elif base is not None and column in base.columns:
             held[column] = base[column].reset_index(drop=True)
             # checked here, since the check of a prediction quotes the value

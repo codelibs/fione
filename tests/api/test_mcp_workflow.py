@@ -641,6 +641,7 @@ def test_predict_unseen_category_and_blank_value_do_not_fail_the_call(writes):  
     assert out["isError"] is False, out
     assert len(out["structuredContent"]["predictions"]) == 4
     assert "ultraviolet" not in json.dumps(out["structuredContent"])
+    assert "warnings" not in out["structuredContent"]["predictions"][3]  # "" is no new value
 
 
 def test_predict_text_in_a_number_column_is_refused_in_one_line(writes):  # noqa: F811

@@ -53,7 +53,19 @@ def instances_frame(
         flags = [c for c in model.columns if c in numeric and isinstance(row[c], bool)]
         if flags:
             raise PredictInputError(f"{noun} {i}: numbers expected, not true or false: {flags}")
-    return pd.DataFrame({c: [row[c] for row in instances] for c in model.columns})
+    frame = pd.DataFrame({c: [row[c] for row in instances] for c in model.columns})
+    return blank_as_missing(model, frame)
+
+
+def blank_as_missing(model: TrainedModel, frame: pd.DataFrame) -> pd.DataFrame:
+    """``frame``, of input columns, with ``""`` in a text one read as missing, as an uploaded
+    file reads an empty cell; a column whose training rows held ``""`` keeps it."""
+    numeric = set(model.prep.numeric_columns)
+    learned = {**model.prep.categories, **model.prep.frequencies}
+    for column in frame.columns:
+        if column not in numeric and "" not in learned.get(column, ()):
+            frame[column] = frame[column].mask(frame[column].eq(""))
+    return frame
 
 
 def contribution_columns(model: TrainedModel) -> list[str]:

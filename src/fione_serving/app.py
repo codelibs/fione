@@ -35,7 +35,12 @@ from fastapi.responses import JSONResponse
 from fione.engine import explain
 from fione.engine.config import ConfigError
 from fione.engine.events import jsonable
-from fione.predict.batch import encodable, row_warnings, unreadable_numbers
+from fione.predict.batch import (
+    blank_as_missing,
+    encodable,
+    row_warnings,
+    unreadable_numbers,
+)
 from fione_serving.loader import LoadedModel, load
 
 log = logging.getLogger(__name__)
@@ -179,6 +184,7 @@ class Predictor:
             rows.append(row)
         if rows:
             frame = pd.DataFrame({c: [row[c] for row in rows] for c in self.columns})
+            frame = blank_as_missing(self.model, frame)
             self._predict_valid(frame, positions, results, contributions)
         return results  # every slot is filled by now
 

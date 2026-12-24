@@ -98,6 +98,12 @@ def test_integers_and_numeric_choices():
     assert len(rows) == len({(r[X], r[WIDTH]) for r in rows}) == 12  # every one there is
 
 
+def test_an_empty_fixed_text_is_a_missing_value():
+    blank = search_inputs(regressor(), {X: WIDE}, goal="maximize", fixed={COLOR: "", WIDTH: 0})
+    null = search_inputs(regressor(), {X: WIDE}, goal="maximize", fixed={COLOR: None, WIDTH: 0})
+    assert blank["candidates"] == null["candidates"] and blank["warnings"] == []
+
+
 def test_warns_about_what_the_training_rows_did_not_hold():
     found = search_inputs(
         regressor(),
