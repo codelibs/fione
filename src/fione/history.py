@@ -4,15 +4,17 @@ one-time URL, and every tool an MCP client calls.
 The code that identifies a request's user leaves it on the request (``note_user``), and the MCP
 endpoint the call it ran (``note_call``). ``Recorder`` writes one row once the request is
 answered: a request without a user (refused sign-ins included) is not recorded, and neither are
-reads outside MCP, except one that changes something (``note_change``). A row holds the route,
-never the path: a one-time URL's path is its credential. Its ``detail`` holds the numeric ids of
-the path and, for a change to who can do what, what it was about (``note_target``).
+reads outside MCP nor a POST marked ``computes_only``, except one that changes something
+(``note_change``). A row holds the route, never the path: a one-time URL's path is its
+credential. Its ``detail`` holds the numeric ids of the path and, for a change to who can do
+what, what it was about (``note_target``).
 """
 
 import json
 import logging
 import sqlite3
 import time
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 
@@ -40,6 +42,13 @@ def note_user(request: Request, user: User, project_id: str | None = None) -> No
     """Who the request is from, and its project when the path does not name one."""
     setattr(request.state, _USER, user)
     setattr(request.state, _PROJECT, project_id)
+
+
+def computes_only(endpoint: Callable) -> Callable:
+    """Mark an endpoint whose POST only computes an answer: like a read, it is not recorded
+    (below the route's decorator)."""
+    endpoint.computes_only = True
+    return endpoint
 
 
 def note_change(request: Request) -> None:
@@ -162,7 +171,9 @@ class Recorder:
             await self.app(scope, receive, watched)
         finally:
             user, path = state.get(_USER), scope["path"]
-            changes = scope["method"] in _UNSAFE or state.get(_CHANGED)
+            writes = scope["method"] in _UNSAFE
+            writes = writes and not getattr(scope.get("endpoint"), "computes_only", False)
+            changes = writes or state.get(_CHANGED)
             if user is not None and changes and path not in _UNRECORDED:
                 call = state.get(_CALL)
                 if call is not None:

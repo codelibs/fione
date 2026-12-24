@@ -44,6 +44,7 @@ from fione.auth.roles import Scope
 from fione.engine import explain
 from fione.engine.artifact import IncompatibleModelError, UntrustedArtifactError
 from fione.engine.model import TrainedModel
+from fione.history import computes_only
 from fione.jobs.store import JobStatus
 from fione.models import explanations
 from fione.models.live import Busy, TooLarge, Untrusted
@@ -168,6 +169,7 @@ def _check_texts(frame: pd.DataFrame) -> None:
 
 @router.post("/models/{model_id}/contributions")
 @token_scopes(Scope.READ)  # computes and stores nothing
+@computes_only
 def contributions(
     model_id: IdPath, body: ContributionsIn, user: CurrentUser, conn: Conn, request: Request
 ) -> dict:
@@ -210,6 +212,7 @@ def contributions(
 
 @router.post("/models/{model_id}/partial-dependence")
 @token_scopes(Scope.READ)  # computes and stores nothing
+@computes_only
 def partial_dependence(
     model_id: IdPath, body: PartialDependenceIn, user: CurrentUser, conn: Conn, request: Request
 ) -> dict:
@@ -266,6 +269,7 @@ def _searching() -> Iterator[None]:
 
 @router.post("/models/{model_id}/input-search")
 @token_scopes(Scope.READ)  # computes and stores nothing
+@computes_only
 def input_search(
     model_id: IdPath, body: SearchInputsIn, user: CurrentUser, conn: Conn, request: Request
 ) -> dict:

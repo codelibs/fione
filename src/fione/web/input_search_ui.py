@@ -7,6 +7,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
 from fione.api.deps import Conn
+from fione.history import computes_only
 from fione.models.service import ModelRecord
 from fione.predict.search_inputs import GOALS, MAX_CHOICES, read_base_row, search_inputs
 from fione.projects import service as projects
@@ -204,6 +205,7 @@ def input_search(request: Request, conn: Conn, pid: str, mid: str) -> Response:
 
 
 @router.post(PATH)
+@computes_only
 def input_search_run(request: Request, conn: Conn, pid: str, mid: str, form: Posted) -> Response:
     ctx = action(request, conn, pid, _text(form, "csrf_token"), need="read")
     record = model_in(conn, ctx, mid)

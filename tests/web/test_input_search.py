@@ -189,3 +189,15 @@ def test_every_string_of_the_page_is_in_both_languages():
         {k for k in i18n.catalog(lang) if k.startswith("input_search.")} for lang in ("en", "ja")
     )
     assert en == ja and en
+
+
+def test_a_search_is_not_in_the_operation_history(make_client):
+    world, _, post = searched(make_client)
+
+    def recorded():
+        with closing(connect(world.client)) as conn:
+            return [r[0] for r in conn.execute("SELECT action FROM operation_history")]
+
+    before = recorded()
+    assert post(**SETOSA | LENGTH).status_code == 200
+    assert recorded() == before

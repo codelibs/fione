@@ -507,6 +507,21 @@ def test_cookie_post_needs_csrf(env):
     assert (r.status_code, r.json()["code"]) == (403, "csrf")
 
 
+def test_computations_that_change_nothing_are_not_in_the_operation_history(env):
+    model = env.model()
+
+    def recorded():
+        with closing(connect(env.client)) as conn:
+            return [r[0] for r in conn.execute("SELECT action FROM operation_history")]
+
+    before = recorded()
+    body = {"instances": instances()}
+    assert contributions(env, model.id, body).status_code == 200
+    assert pd_request(env, model.id, {"column": COLUMN, "dataset_id": env.d}).status_code == 200
+    assert input_search(env, model.id, {**SEARCH, "dataset_id": env.d, "row": 0}).status_code == 200
+    assert recorded() == before
+
+
 def test_untrusted_model_is_refused(env, monkeypatch):
     record = env.model(dataset_id=env.d, trusted=False)
     no_data = env.model(trusted=False)
