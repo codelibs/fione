@@ -335,3 +335,12 @@ def test_a_token_cannot_expire_in_the_past(client, day):
     assert re.search(r'name="write" value="on" checked>', r.text)  # the form keeps the choice
     assert re.search(r'name="train" value="on">', r.text)
     assert tokens_of(client, "ed") == []
+
+
+def test_a_tokens_state_and_action_stand_beside_its_name(client):
+    """The table is wider than the page: what is clicked must not be past its edge."""
+    csrf = login(client, "ed")
+    client.post("/account/tokens", data={"csrf_token": csrf, "name": "old"})
+    client.get("/account")
+    row = client.get("/account").text.split("<tbody>")[1].split("</tr>")[0]
+    assert row.index("badge-success") < row.index("/revoke") < row.index("<time")

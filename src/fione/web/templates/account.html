@@ -102,22 +102,18 @@
         <thead>
           <tr>
             <th scope="col">{{ t('account.col.name') }}</th>
+            <th scope="col">{{ t('account.col.state') }}</th>
+            <th scope="col"><span class="visually-hidden">{{ t('datasets.col.actions') }}</span></th>
             <th scope="col">{{ t('account.col.access') }}</th>
             <th scope="col">{{ t('account.col.created') }}</th>
             <th scope="col">{{ t('account.col.expires') }}</th>
             <th scope="col">{{ t('account.col.last_used') }}</th>
-            <th scope="col">{{ t('account.col.state') }}</th>
-            <th scope="col"><span class="visually-hidden">{{ t('datasets.col.actions') }}</span></th>
           </tr>
         </thead>
         <tbody>
           {% for token in tokens %}
           <tr>
             <th scope="row" class="cell-value">{{ token.name }}</th>
-            <td>{% for scope in all_scopes if scope in token.scopes %}<span class="badge badge-neutral">{{ t('account.scope.' ~ scope) }}</span> {% endfor %}</td>
-            <td><time datetime="{{ token.created_at|iso }}">{{ t('time.utc', time=token.created_at|utc) }}</time></td>
-            <td>{% if token.expires_at %}<time datetime="{{ token.expires_at|iso }}">{{ t('time.utc', time=token.expires_at|utc) }}</time>{% else %}{{ t('account.token_no_expiry') }}{% endif %}</td>
-            <td>{% if token.last_used_at %}<time datetime="{{ token.last_used_at|iso }}">{{ t('time.utc', time=token.last_used_at|utc) }}</time>{% else %}{{ t('account.token_unused') }}{% endif %}</td>
             <td>{% if token.revoked %}<span class="badge badge-neutral">{{ t('account.token_revoked') }}</span>{% elif token.expired %}<span class="badge badge-neutral">{{ t('account.token_expired') }}</span>{% else %}<span class="badge badge-success">{{ t('account.token_active') }}</span>{% endif %}</td>
             <td>
               {% if not token.revoked %}
@@ -135,6 +131,10 @@
               </details>
               {% endif %}
             </td>
+            <td>{% for scope in all_scopes if scope in token.scopes %}<span class="badge badge-neutral">{{ t('account.scope.' ~ scope) }}</span> {% endfor %}</td>
+            <td><time datetime="{{ token.created_at|iso }}">{{ t('time.utc', time=token.created_at|utc) }}</time></td>
+            <td>{% if token.expires_at %}<time datetime="{{ token.expires_at|iso }}">{{ t('time.utc', time=token.expires_at|utc) }}</time>{% else %}{{ t('account.token_no_expiry') }}{% endif %}</td>
+            <td>{% if token.last_used_at %}<time datetime="{{ token.last_used_at|iso }}">{{ t('time.utc', time=token.last_used_at|utc) }}</time>{% else %}{{ t('account.token_unused') }}{% endif %}</td>
           </tr>
           {% endfor %}
         </tbody>
@@ -160,11 +160,11 @@
         <thead>
           <tr>
             <th scope="col">{{ t('account.col.name') }}</th>
+            <th scope="col"><span class="visually-hidden">{{ t('datasets.col.actions') }}</span></th>
             <th scope="col">{{ t('account.col.redirect') }}</th>
             <th scope="col">{{ t('account.col.access') }}</th>
             <th scope="col">{{ t('account.col.connected') }}</th>
             <th scope="col">{{ t('account.col.last_used') }}</th>
-            <th scope="col"><span class="visually-hidden">{{ t('datasets.col.actions') }}</span></th>
           </tr>
         </thead>
         <tbody>
@@ -173,10 +173,6 @@
           {% set name = grant.client_name or t('oauth.unnamed') %}
           <tr>
             <th scope="row" class="cell-value"><bdi>{{ name }}</bdi></th>
-            <td class="cell-value">{{ client.host }}</td>
-            <td>{% for scope in all_scopes if scope in grant.scopes %}<span class="badge badge-neutral">{{ t('account.scope.' ~ scope) }}</span> {% endfor %}</td>
-            <td><time datetime="{{ grant.created_at|iso }}">{{ t('time.utc', time=grant.created_at|utc) }}</time></td>
-            <td>{% if grant.last_used_at %}<time datetime="{{ grant.last_used_at|iso }}">{{ t('time.utc', time=grant.last_used_at|utc) }}</time>{% else %}{{ t('account.token_unused') }}{% endif %}</td>
             <td>
               <details class="confirm confirm-inline" data-confirm-panel>
                 <summary class="btn btn-ghost btn-sm">{{ t('account.disconnect') }}<span class="visually-hidden">: {{ name }}</span></summary>
@@ -191,6 +187,10 @@
                 </div>
               </details>
             </td>
+            <td class="cell-value">{{ client.host }}</td>
+            <td>{% for scope in all_scopes if scope in grant.scopes %}<span class="badge badge-neutral">{{ t('account.scope.' ~ scope) }}</span> {% endfor %}</td>
+            <td><time datetime="{{ grant.created_at|iso }}">{{ t('time.utc', time=grant.created_at|utc) }}</time></td>
+            <td>{% if grant.last_used_at %}<time datetime="{{ grant.last_used_at|iso }}">{{ t('time.utc', time=grant.last_used_at|utc) }}</time>{% else %}{{ t('account.token_unused') }}{% endif %}</td>
           </tr>
           {% endfor %}
         </tbody>
