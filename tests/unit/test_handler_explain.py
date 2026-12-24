@@ -765,7 +765,7 @@ def test_save_refuses_a_payload_over_the_cap_or_not_strict_json(conn, record, mo
 class FakeAutoML:
     """Returns the cached classifier at once, so these tests train nothing."""
 
-    def __init__(self, config, emit, should_stop):
+    def __init__(self, config, emit, should_stop, forecast_known=None):
         pass
 
     def fit(self, frame):
