@@ -13,7 +13,11 @@ from contextlib import contextmanager
 from typing import Literal
 
 from fione.auth.roles import Role, Scope, can_access_project
-from fione.engine.artifact import UntrustedArtifactError, read_manifest
+from fione.engine.artifact import (
+    IncompatibleModelError,
+    UntrustedArtifactError,
+    read_manifest,
+)
 from fione.engine.events import jsonable
 from fione.jobs import store
 from fione.jobs.store import TERMINAL, Job, JobStatus
@@ -373,7 +377,7 @@ def _loaded(
         raise ToolError("the model's files are gone") from None
     except UntrustedArtifactError:
         raise ToolError("the model's files failed verification") from None
-    except PredictInputError as e:
+    except (IncompatibleModelError, PredictInputError) as e:
         raise ToolError(clean_text(e, 200)) from None
 
 

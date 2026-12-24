@@ -12,7 +12,18 @@ from dataclasses import dataclass
 import numpy as np
 import pytest
 
-from api_helpers import add_user, bearer, connect, iris_csv, iris_frame, login, tiny_model, upload
+from api_helpers import (
+    OTHER_VERSION,
+    add_user,
+    bearer,
+    connect,
+    iris_csv,
+    iris_frame,
+    login,
+    make_unloadable,
+    tiny_model,
+    upload,
+)
 from fione.auth.roles import Role
 from fione.engine import explain
 from fione.engine.artifact import MODEL_FILE, save_model
@@ -815,3 +826,11 @@ def test_texts_too_long_for_one_request_are_refused(env, monkeypatch):
         assert r.json()["error"] == (
             "the texts of these rows are too long to explain here; use the explain job"
         )
+
+
+def test_a_model_of_another_version_is_a_clear_error(env):
+    record = env.model()
+    make_unloadable(env.storage, record.storage_prefix, env.client.app.state.secret)
+    r = contributions(env, record.id, {"instances": instances()})
+    assert r.status_code == 409, r.text
+    assert r.json() == {"error": OTHER_VERSION, "code": "conflict"}

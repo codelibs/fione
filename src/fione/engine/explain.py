@@ -174,8 +174,14 @@ def cap_threads(model: TrainedModel, threads: int = THREADS) -> TrainedModel:
                 continue
             # LinearBoost: the trees boosted from the linear model's margin carry the count
             one = fitted.booster if isinstance(fitted, OffsetBoost) else fitted
-            if "n_jobs" in one.get_params() and _lowered(one.get_params()["n_jobs"], threads):
-                one.set_params(n_jobs=threads)  # not Ridge and the network, which have none
+            # not Ridge and the network, which have no n_jobs
+            if hasattr(one, "n_jobs") and _lowered(one.n_jobs, threads):
+                if type(one).__module__.startswith("sklearn."):
+                    # get_params and set_params read every parameter, also those added since
+                    # an older scikit-learn pickled the model
+                    one.n_jobs = threads
+                else:
+                    one.set_params(n_jobs=threads)
     return model
 
 

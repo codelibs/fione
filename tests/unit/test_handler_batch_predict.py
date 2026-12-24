@@ -17,6 +17,7 @@ import pyarrow.parquet as pq
 import pytest
 from predict_models import classifier, features, regressor, training_frame
 
+from api_helpers import OTHER_VERSION, make_unloadable
 from fione import db
 from fione.auth import service as auth
 from fione.auth.roles import ProjectAccess, Role
@@ -1080,3 +1081,11 @@ def test_the_predictions_keep_the_model_and_the_data_they_were_made_from(
         "model_id": record.id,
         "dataset_ids": [dataset.id],
     }
+
+
+def test_a_model_of_another_version_fails_with_a_plain_message(
+    run_job, job, record, storage, settings
+):
+    make_unloadable(storage, record.storage_prefix, load_secret(settings))
+    done = run_job(job)
+    assert done.status is JobStatus.FAILED and done.message == OTHER_VERSION

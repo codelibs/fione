@@ -18,7 +18,7 @@ import pandas as pd
 from fione import db
 from fione.config import load_secret
 from fione.engine import explain
-from fione.engine.artifact import UntrustedArtifactError
+from fione.engine.artifact import IncompatibleModelError, UntrustedArtifactError
 from fione.engine.config import ConfigError
 from fione.engine.diagnostics import _label, _num
 from fione.engine.events import Event
@@ -216,6 +216,8 @@ def explain_model(ctx: JobContext) -> None:
     start = time.monotonic()
     try:
         model = models_service.load_trained(ctx.storage, record, load_secret(ctx.settings))
+    except IncompatibleModelError as e:
+        raise JobUserError(str(e)) from e
     except UntrustedArtifactError as e:
         if isinstance(e.__cause__, KeyError):  # storage: the files are gone (being deleted)
             raise JobUserError("the model no longer exists") from e

@@ -18,9 +18,11 @@ from test_mcp_actions import CONFIG, writes  # noqa: F401  (the fixture)
 from api_helpers import (
     ASSISTANT_OFF,
     FAST_CONFIG,
+    OTHER_VERSION,
     add_user,
     connect,
     iris_frame,
+    make_unloadable,
     store_model,
     tiny_model,
 )
@@ -28,6 +30,7 @@ from fione.auth.roles import ProjectAccess, Role
 from fione.engine.automl import AutoML
 from fione.engine.config import TrainConfig
 from fione.jobs import builtin, store, worker  # noqa: F401  (builtin registers the handlers)
+from fione.models import service as models
 from fione.predict import batch_predict
 from fione.projects import service as projects
 from fione.tools.workflow import INLINE_UPLOAD_MAX_BYTES, MAX_PREDICT_ROWS
@@ -985,3 +988,15 @@ def test_an_ai_tool_trains_and_predicts_without_the_assistant(make_client, monke
     rows = iris_frame().drop(columns=["species"]).head(3).to_dict(orient="records")
     predicted = ok("predict", {"project_id": project_id, "model_id": model_id, "rows": rows})
     assert len(predicted["predictions"]) == 3
+
+
+def test_predict_with_a_model_of_another_version_says_to_train_again(writes):  # noqa: F811
+    client, user = writes
+    project, _ = iris_dataset(client, user)
+    model_id = add_model(client, project.id)
+    with closing(connect(client)) as conn:
+        record = models.get_model(conn, model_id)
+    make_unloadable(client.app.state.storage, record.storage_prefix, client.app.state.secret)
+    out = predict(client, bearer(client, user), project.id, model_id, iris_rows([0]))
+    assert out["isError"] is True, out
+    assert OTHER_VERSION in out["content"][0]["text"]

@@ -17,6 +17,7 @@ import pandas as pd
 import pytest
 from sklearn.datasets import load_iris
 
+from api_helpers import OTHER_VERSION, make_unloadable
 from fione.config import Settings
 from fione.engine import explain
 from fione.engine.artifact import MODEL_FILE, read_manifest, save_model
@@ -1324,3 +1325,10 @@ def test_a_whole_number_past_any_float_costs_only_its_own_row(jp, field):
     assert "exception" not in out[0] and "exception" not in out[2]
     if field == "x":
         assert "must hold a number" in out[1]["exception"]
+
+
+def test_a_model_this_image_cannot_unpickle_names_the_cause(iris_model, stored):
+    storage, model_dir = stored(iris_model)
+    make_unloadable(storage, PREFIX, SECRET)
+    with pytest.raises(ModelLoadError, match=f"{OTHER_VERSION}.*ModuleNotFoundError"):
+        load(model_dir, TAG)

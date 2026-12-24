@@ -15,9 +15,10 @@ import xgboost as xgb
 from catboost import CatBoostClassifier
 from predict_models import classifier, regressor, training_frame
 from sklearn.ensemble import ExtraTreesClassifier
-from sklearn.linear_model import Ridge
+from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.neural_network import MLPClassifier
 
+from api_helpers import OTHER_VERSION, make_unloadable
 from fione import db
 from fione.auth import service as auth
 from fione.auth.roles import ProjectAccess, Role
@@ -841,3 +842,21 @@ def test_long_texts_lower_the_rows_of_the_importance(
     assert done.status is JobStatus.DONE, done.message
     n = len(training_frame())
     assert explanations.get_explanation(conn, record.id).payload["n_rows"] == len(range(0, n, 10))
+
+
+def test_a_model_of_another_version_fails_with_a_plain_message(
+    conn, run_job, owner, project, record, storage, settings
+):
+    make_unloadable(storage, record.storage_prefix, load_secret(settings))
+    done = run_job(submit(conn, owner, project, record))
+    assert done.status is JobStatus.FAILED and done.message == OTHER_VERSION
+
+
+def test_the_thread_cap_takes_a_model_pickled_before_a_parameter_was_added():
+    X = np.random.default_rng(0).normal(size=(60, 3))
+    fitted = LogisticRegression().fit(X, X[:, 0] > 0)
+    fitted.n_jobs = 8  # an older scikit-learn's model keeps the count, and lacks a
+    del fitted.tol  # parameter added since, which get_params would read
+    member = SimpleNamespace(spec=None, models=[fitted])
+    explain.cap_threads(SimpleNamespace(members=[member]), 2)
+    assert fitted.n_jobs == 2

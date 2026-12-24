@@ -1490,6 +1490,7 @@
   "explain.no_dataset": "The model's training data is no longer available, so this cannot be computed here.",
   "explain.model_gone": "The model's files are gone.",
   "explain.broken": "The model file failed verification.",
+  "explain.incompatible": "This model was made by another version of Fione and cannot be opened here. Train it again.",
   "explain.recompute.title": "Compute the explanation",
   "explain.recompute.hint": "Runs as a job on up to 10,000 rows of the chosen data and replaces the stored explanation when it finishes.",
   "explain.recompute.dataset": "Data",

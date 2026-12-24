@@ -1659,7 +1659,8 @@ docker compose -f docker/compose.yaml --env-file docker/.env up -d --build --wai
 ```
 
 The data stays. Models trained by an older version are not guaranteed to load in a newer one
-(they are pickles of Fione's code), so retrain the models you rely on after an upgrade. Until
+(they are pickles of Fione's code), so retrain the models you rely on after an upgrade; a
+model that cannot be loaded says so. Until
 then, serve their bundles with the kept image: replace `ghcr.io/codelibs/fione-serving:dev`
 with `fione-serving:before-upgrade` in the `docker run` command. (Setting a different
 `FIONE_IMAGE_TAG` in `docker/.env` for each version avoids this: both images then carry the
