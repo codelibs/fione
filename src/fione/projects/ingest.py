@@ -1249,7 +1249,7 @@ def ingest_csv[T](
             # in a comma-delimited file 12,500 is 12500; elsewhere a comma may be a decimal one
             schema = _read_numbers(parquet, schema, delimiter == ",")
         except (pa.ArrowInvalid, UnicodeDecodeError) as e:
-            if "straddling object" in str(e):  # pyarrow: a row longer than it can read
+            if str(e).startswith("straddling object"):  # pyarrow: a row longer than it can read
                 raise IngestError(
                     "a row of the CSV is too long to read (over about 1 MB): shorten its "
                     "longest cell, or close a quotation mark left open"

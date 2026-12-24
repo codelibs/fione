@@ -1020,3 +1020,9 @@ def test_a_row_too_long_to_read_is_refused_in_plain_words(conn, storage, project
     with pytest.raises(IngestError, match="a row of the CSV is too long") as refused:
         load(conn, storage, project, data)
     assert "straddling" not in str(refused.value)
+
+
+def test_a_bad_row_that_quotes_pyarrows_words_keeps_its_own_message(conn, storage, project):
+    """pyarrow quotes the bad row in its message, which must not be taken for its own words."""
+    with pytest.raises(IngestError, match="Expected 2 columns"):
+        load(conn, storage, project, b"a,b\n1,2\n2,straddling object,5\n")
