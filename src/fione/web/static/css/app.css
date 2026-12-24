@@ -2445,6 +2445,11 @@ select.input {
   white-space: normal;
 }
 
+/* A value with no place to break (a long word in a description) wraps wherever it must. */
+.cell-value {
+  overflow-wrap: anywhere;
+}
+
 .table .cell-name,
 .table .cell-value,
 .table .job-message {
