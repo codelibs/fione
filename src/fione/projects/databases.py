@@ -66,7 +66,14 @@ class ImportRefused(ValueError):
 
 
 class QueryError(Exception):
-    """The query could not be run or its result not be stored; the message is for the user."""
+    """The query could not be run or its result not be stored; the message is for the user.
+
+    ``code`` and ``values`` name the reason of a failure a connection test can have, for a
+    page that translates it."""
+
+    def __init__(self, message: str, code: str | None = None, **values):
+        super().__init__(message)
+        self.code, self.values = code, values
 
 
 def names(conn: sqlite3.Connection, settings: Settings, project_id: str) -> list[str]:
@@ -175,10 +182,16 @@ def _query_error(error: Exception, connection: DatabaseConnection) -> QueryError
         log.warning("database query failed: %s", _scrub(repr(error), connection))
         return QueryError(
             "the connection to the database failed, or the query took longer than "
-            f"{connection.timeout_secs} seconds ({type(error).__name__})"
+            f"{connection.timeout_secs} seconds ({type(error).__name__})",
+            "lost",
+            secs=connection.timeout_secs,
+            kind=type(error).__name__,
         )
     what = "refused the query" if refused else "could not run the query"
-    return QueryError(f"the database {what}: {_scrub(text, connection, password=False)}")
+    detail = _scrub(text, connection, password=False)
+    return QueryError(
+        f"the database {what}: {detail}", "refused" if refused else "failed", detail=detail
+    )
 
 
 @contextmanager
@@ -199,7 +212,9 @@ def _connected(name: str, connection: DatabaseConnection, connect: Callable) -> 
         log.warning("could not connect to %r: %s", name, _scrub(repr(e), connection))
         raise QueryError(
             f"could not connect to the database of connection '{name}'; ask an administrator "
-            "to check its settings (the log on the server has the reason)"
+            "to check its settings (the log on the server has the reason)",
+            "connect",
+            name=name,
         ) from None
     try:
         yield con
@@ -339,9 +354,12 @@ def _mysql(name: str, connection: DatabaseConnection, query: str) -> Iterator:
             with suppress(Exception):
                 con._sock.shutdown(socket.SHUT_RDWR)
 
+        def too_late() -> QueryError:
+            return QueryError(late, "late", secs=connection.timeout_secs)
+
         def in_time() -> None:
             if expired.is_set() or time.monotonic() > deadline:
-                raise QueryError(late)
+                raise too_late()
 
         cursor = con.cursor(SSCursor)  # unbuffered: the rows are read as they arrive
         timer = threading.Timer(connection.timeout_secs + _STOP_SECS, stop)
@@ -377,13 +395,13 @@ def _mysql(name: str, connection: DatabaseConnection, query: str) -> Iterator:
                         rows.append(row)
                         size += sum(len(v) for v in row if isinstance(v, str | bytes))
                 if expired.is_set():  # a killed query can end like a complete one
-                    raise QueryError(late)
+                    raise too_late()
                 return columns, rows
 
             yield fetch
         except QueryError:
             if expired.is_set():
-                raise QueryError(late) from None
+                raise too_late() from None
             raise
         finally:
             timer.cancel()

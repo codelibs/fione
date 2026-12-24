@@ -66,6 +66,7 @@ _GZIP_MAGIC = b"\x1f\x8b"
 _TAR_MAGIC, _TAR_MAGIC_AT = b"ustar", 257  # in the header that starts a tar archive
 _PARQUET_MAGIC = b"PAR1"  # at both ends of a Parquet file
 _ZIP_MAGIC = b"PK\x03\x04"
+_EMPTY_ZIP_MAGIC = b"PK\x05\x06"  # a ZIP without an entry
 _OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"  # .xls, and an .xlsx with a password
 _PARQUET_BATCH_ROWS = 8192  # read from a Parquet file at once
 # Fewer for texts stored as the difference from the one before: a few bytes can repeat a long
@@ -756,6 +757,8 @@ def _binary_form(path: Path) -> str | None:
         if head.startswith(_PARQUET_MAGIC) and path.stat().st_size >= 3 * len(_PARQUET_MAGIC):
             f.seek(-len(_PARQUET_MAGIC), 2)
             return "parquet" if f.read() == _PARQUET_MAGIC else None
+    if head.startswith(_EMPTY_ZIP_MAGIC):
+        raise IngestError("the zip file has no files")
     if not head.startswith(_ZIP_MAGIC):
         return None
     try:
@@ -1246,6 +1249,11 @@ def ingest_csv[T](
             # in a comma-delimited file 12,500 is 12500; elsewhere a comma may be a decimal one
             schema = _read_numbers(parquet, schema, delimiter == ",")
         except (pa.ArrowInvalid, UnicodeDecodeError) as e:
+            if str(e).startswith("straddling object"):  # pyarrow: a row longer than it can read
+                raise IngestError(
+                    "a row of the CSV is too long to read (over about 1 MB): shorten its "
+                    "longest cell, or close a quotation mark left open"
+                ) from e
             raise IngestError(f"could not parse the CSV: {e}") from e
         if n_rows == 0:
             raise IngestError("no data rows")

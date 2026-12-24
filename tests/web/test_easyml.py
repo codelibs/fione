@@ -253,6 +253,8 @@ def test_a_regression_flow(runner_owner):
         (b'{"7": [1, 2], "12": [3]}', "one row with a column per ID"),
         (b"\x1f\x8bbroken", "could not unpack this .gz file"),
         (gzip.compress(bytes(257) + b"ustar" + bytes(250), mtime=0), "holds a tar archive"),
+        (b"PK\x05\x06" + bytes(18), "This ZIP file has no files"),
+        (b"a,b\n1," + b"x" * 3_000_000 + b"\n", "One row of the file is too long to read"),
     ],
 )
 def test_a_bad_csv_is_refused_in_plain_words(owner, content, message):

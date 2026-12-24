@@ -211,7 +211,7 @@ def test_connection(request: Request, conn: Conn, form: ConnectionForm) -> Respo
     """Connect to a saved or configured connection and run a query that reads nothing."""
     auth = _post_admin(request, conn, form)
     name = field(form, "name")
-    tested = {"name": name, "key": None, "message": None}
+    tested = {"name": name, "key": None, "values": {}, "message": None}
     try:
         connection = databases.resolve(conn, request.app.state.settings, name)
         if connection is None:
@@ -220,7 +220,10 @@ def test_connection(request: Request, conn: Conn, form: ConnectionForm) -> Respo
     except registry.PasswordUnreadable:
         tested["key"] = "connections.unreadable"
     except databases.QueryError as e:  # names no host, user or password
-        tested["message"] = str(e)
+        if e.code:
+            tested |= {"key": f"connections.test_error.{e.code}", "values": e.values}
+        else:
+            tested["message"] = str(e)
     return _list_view(request, conn, auth, tested=tested)
 
 

@@ -526,3 +526,11 @@ def test_the_llm_card_shows_a_missing_consent_in_the_poll(llm_client):
     llm_card(llm_client, state="consent_required", local=False, host="api.example.com")
     polled = llm_client.get("/admin/system", headers={"HX-Request": "true"}).text
     assert "Setup needed" in polled and "sent to api.example.com" in polled
+
+
+@pytest.mark.parametrize(("days", "shown"), [(1, "kept for 1 day."), (2, "kept for 2 days.")])
+def test_the_retention_period_of_the_history_is_counted(make_client, days, shown):
+    client = make_client(history_retention_days=days)
+    add_user(client, "admin", Role.ADMIN)
+    login(client, "admin")
+    assert shown in client.get("/admin/history").text

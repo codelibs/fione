@@ -332,6 +332,28 @@ def test_testing_a_connection(make_client, monkeypatch, caplog):
     assert "START TRANSACTION READ ONLY" in fake.sent and fake.closed
 
 
+@pytest.mark.parametrize(
+    ("failure", "shown"),
+    [
+        ({"fail_connect": RuntimeError("no route")}, "のデータベースに接続できませんでした"),
+        ({"fail_query": RuntimeError("reset")}, "10 秒を超える時間がかかりました（RuntimeError）"),
+        (
+            {"fail_query": RuntimeError({"C": "42501", "M": "not allowed"})},
+            "データベースがクエリを拒否しました: not allowed",
+        ),
+    ],
+)
+def test_a_failed_connection_test_is_explained_in_japanese(
+    make_client, monkeypatch, failure, shown
+):
+    client, csrf, _ = world(make_client)
+    add(client, csrf)
+    monkeypatch.setattr(pg8000.native, "Connection", FakePg(**failure))
+    client.cookies.set("fione_lang", "ja")
+    r = post(client, csrf, f"{PAGE}/test", name="warehouse")
+    assert r.status_code == 200 and shown in r.text
+
+
 def test_deleting_a_connection(make_client):
     client, csrf, project = world(make_client)
     row = add(client, csrf)
