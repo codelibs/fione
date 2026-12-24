@@ -451,9 +451,11 @@ What this release does not do, or does with a catch. Japanese summary at the end
   [Configuration](configuration.md#one-worker-process)).
 - **The images are large**: about 1.65 GB (`fione`) and 1.7 GB (`fione-serving`), mostly the
   machine-learning libraries.
-- **No images are published yet.** You build them from the repository. On a version tag the
-  release workflow publishes the `fione` and `fione-serving` images, for amd64 only, and it
-  does not wait for the tests of the tagged commit: tag only commits whose CI has passed.
+- **A date that cannot be read is treated as missing, without a notice**, in What if,
+  contributions and the MCP `predict` tool.
+- **Release images are amd64 only.** On a version tag the release workflow publishes the
+  `fione` and `fione-serving` images; on other platforms, build them from the repository. The
+  workflow does not wait for the tests of the tagged commit: tag only commits whose CI has passed.
 - **On Linux, XGBoost brings NVIDIA's NCCL library** (`nvidia-nccl-cu13`, about 350 MB of the
   `fione` and `fione-serving` images), although Fione trains on CPUs only. Its package metadata
   declares the licence `LicenseRef-NVIDIA-Proprietary`, while the licence file inside the
@@ -465,7 +467,7 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - **Models are tied to the image tag.** Fione Serving loads only models trained by an image of
   the same tag, and a model trained by an older version is not guaranteed to load in a newer
   one.
-- **Starlette is pinned below 1.10**: the upload handling uses Starlette internals that must be
+- **Starlette is pinned below 1.11**: the upload handling uses Starlette internals that must be
   checked before allowing a newer version.
 
 ## The assistant and MCP
@@ -590,7 +592,8 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - CV のスコアはやや楽観的です（早期終了とアンサンブルの重みが同じ fold の予測で決まるため）。正直な数値は、学習に使わないテストデータで確かめてください。
 - 数値の予測の幅（`predict_lower`〜`predict_upper`）は保証ではありません。学習データと同じような行では、実際の値の約 9 割がこの幅に入ります。幅はどの行でも同じで、当てやすい行には広すぎ、難しい行には狭すぎます。設定とアンサンブルを選んだのと同じ交差検証の予測から測るため少し狭めになることがあり、行が少ないと幅に入る割合は学習ごとに大きく変わります。学習データと違う行（`time_column` や `cv_group_column` を指定していない場合の、後の期間や新しいグループ）には当てはまりません。MCP の `get_predictions` は幅を返しません。分類、分位点、生存のスコア、`rounded_qwk`、`time_column` を指定したモデル（外れ方が時間とともに変わります）、学習の行や `cv_group_column` のグループが 9 未満のモデルには幅がありません。
 - Linux では XGBoost が NVIDIA の NCCL ライブラリ（`nvidia-nccl-cu13`、イメージ内で約 350 MB）を取り込みます。パッケージのメタデータはライセンスを `LicenseRef-NVIDIA-Proprietary` としており、ホイール内のライセンス文は BSD-3-Clause 型です。イメージを再配布する前に確認してください（CPU 専用の `xgboost-cpu` は macOS 用のホイールがないため使っていません）。
-- 1 プロセス・1 ワーカーで動かしてください。イメージは約 1.65 GB / 1.7 GB で、まだ公開していません（リリースは amd64 のみ、タグは CI が通ったコミットにだけ付けてください）。ベースイメージはタグ固定で、ダイジェスト固定ではありません。
+- 1 プロセス・1 ワーカーで動かしてください。イメージは約 1.65 GB / 1.7 GB で、バージョンのタグで公開するのは amd64 版だけです（ほかの環境ではリポジトリからビルドしてください。タグは CI が通ったコミットにだけ付けてください）。ベースイメージはタグ固定で、ダイジェスト固定ではありません。
+- 日付として読めない値は、What if・寄与度・MCP の `predict` では通知なしに欠損として扱います。
 - モデルはイメージのタグに結び付いています。古い版のモデルが新しい版で読み込める保証はありません。
 - ダークモードは Chrome / Edge 123 以降、Firefox 120 以降、Safari 17.5 以降が必要です。ログインには JavaScript が必要です。簡易・詳細の表示はブラウザごとに記憶されます。
 - アシスタントと MCP：アシスタントは既定でオフで、使うには言語モデル（`FIONE_LLM_PROVIDER`）が要ります。MCP クライアントは自分の言語モデルを使うので、Fione 側には要りません。答えは間違うことがあります（Ollama の既定のモデルは小さい）。学習の提案は人が確認して初めて動きます。名前、統計、セルの値の例は設定した言語モデルのサーバーに届きます（MCP には値の例を渡しません）。このマシンの外のサーバーには管理者の一度だけの許可が必要です。データ内の文章はアシスタントの発言を左右できても、動作は左右できません。実モデルでのツール呼び出しは opt-in のテストでしか確かめていません。MCP は API トークンか OAuth のアクセストークンを使い、同時 2 呼び出しまでで、他のレート制限はありません。MCP クライアントからのサインインには `FIONE_PUBLIC_URL`（`https`、または `localhost`・`127.0.0.1` の `http`）が要ります。クライアントは自分で登録します（RFC 7591）。Client ID Metadata Documents、クライアントシークレット、手動登録には対応しません。クライアント名は自己申告です。トークン失効のエンドポイント（RFC 7009）はないので、切断はアカウント画面で行ってください。接続に最長期限はなく、30 日間更新がなければ終わります。同じリフレッシュトークンを同時に使うと接続が終了します。管理者が他のユーザーの接続を扱う画面はありません（パスワードの再設定かユーザーの削除で終了します）。別のオリジンの Web ページからは使えません（CORS ヘッダーを送りません）。既定でオンで、変更するツールも使えます。管理者は システムページでどちらもオフにできます。変更するツールがオンのとき、書き込み権限のあるトークンを持つクライアントは学習・予測・モジュール実行のジョブを積めます（サーバーの CPU を使います）。また、プロジェクトの作成、データセットの追加（設定されたデータベースへのクエリからの追加を含む）、書き込める共有プロジェクトでの他のユーザーの実行中ジョブのキャンセルもできます。人への確認は MCP からはできず、クライアント側の承認に任されます（読み取りツールが返す名前の文章がクライアントを誘導しうるので、承認は有効のままにしてください）。学習を始めさせたくないクライアントには `train` スコープのないトークンを、何も変更させたくないクライアントには `read` だけのトークンを渡してください。`create_upload_url` の一度だけのアップロード URL は 15 分間は認証情報と同じで、持っている人はそのプロジェクトにデータセットを 1 つ追加できます（発行に使ったトークンが期限切れや無効になった後も同じです）。リバースプロキシのアクセスログにも記録されるので、`/api/v1/uploads/` と `/api/v1/runs/` のパスは伏せてください。`train_and_predict` の一度だけの URL も認証情報です。15 分間は学習用ファイルと予測用ファイルを 1 組受け取り、その後は学習時間と 1 時間のあいだ、持っている人にその実行の要約と予測を渡します。MCP で送れる CSV の文章は 512 KiB まで、`predict` は 1000 行・結果 32 KiB まで、`wait_for_job` は 1 回 15 秒までです。ジョブのメッセージは MCP では送られません。長い会話は古い部分から黙って省かれます（新しい話題は新しい会話で）。回答中の再起動でその回答は失われます。macOS の Docker では Ollama は CPU だけで動くため、ollama の既定のアドレスはホストの Ollama アプリです。Ollama のイメージは約 3.8 GB、モデルは約 8 GB です。会話は暗号化せずに保存され、管理者にも見えません。異常なモデルサーバーへの放棄された要求は、サーバーのタイムアウトまで共有の接続プール（約 100）を占めることがあります。ドットのないサーバー名は「ローカル」とみなされますが、リゾルバーの検索ドメインでリモートに届くことがあります。システムページのコンテキスト警告はモデルがロードされている間だけ出ます。
