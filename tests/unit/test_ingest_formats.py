@@ -999,3 +999,24 @@ def test_a_two_line_header_of_a_sheet_is_one_line(conn, storage, project):
     data = xlsx_bytes(["unit\nprice", "n"], [1, 2], [3, 4])
     _, df = load(conn, storage, project, data)
     assert list(df.columns) == ["unit price", "n"]
+
+
+def test_an_empty_zip_is_refused_as_such(conn, storage, project):
+    out = io.BytesIO()
+    zipfile.ZipFile(out, "w").close()
+    with pytest.raises(IngestError, match="the zip file has no files"):
+        load(conn, storage, project, out.getvalue())
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"a,b\n1,2\n2," + b"x" * 3_000_000 + b"\n",
+        b'a,b\n1,"two\nlines"\n2,"' + b"x\n" * 1_500_000 + b'"\n',
+    ],
+    ids=["one-line", "multiline"],
+)
+def test_a_row_too_long_to_read_is_refused_in_plain_words(conn, storage, project, data):
+    with pytest.raises(IngestError, match="a row of the CSV is too long") as refused:
+        load(conn, storage, project, data)
+    assert "straddling" not in str(refused.value)

@@ -36,6 +36,7 @@ INGEST_ERRORS = (
     ("no data rows", "upload.error.no_rows"),
     ("image files are not read here", "upload.error.no_image_model"),
     ("could not parse the CSV", "upload.error.parse"),
+    ("a row of the CSV is too long", "upload.error.row_too_long"),
     ("could not parse the JSON", "upload.error.json_parse"),
     ("the JSON is not valid UTF-8", "upload.error.json_parse"),
     ("the JSON array is over", "upload.error.json_large"),
@@ -49,6 +50,7 @@ INGEST_ERRORS = (
     ("reading the documents took", "upload.error.documents_limit"),
     ("other ZIP files of documents", "upload.error.documents_busy"),
     ("could not read the zip file", "upload.error.damaged"),
+    ("the zip file has no files", "upload.error.no_files"),
 )
 
 

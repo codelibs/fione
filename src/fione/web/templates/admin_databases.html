@@ -14,7 +14,7 @@
   {% endif %}
   {% if tested %}
   {% if tested.key or tested.message %}
-  <div class="alert alert-danger" role="alert" tabindex="-1" autofocus>{{ icon("alert") }}<div class="stack-tight"><p><strong>{{ t('connections.test_failed', name=tested.name) }}</strong></p><p>{% if tested.key %}{{ t(tested.key) }}{% else %}{{ tested.message }}{% endif %}</p></div></div>
+  <div class="alert alert-danger" role="alert" tabindex="-1" autofocus>{{ icon("alert") }}<div class="stack-tight"><p><strong>{{ t('connections.test_failed', name=tested.name) }}</strong></p><p>{% if tested.key %}{{ t(tested.key, **tested['values']) }}{% else %}{{ tested.message }}{% endif %}</p></div></div>
   {% else %}
   <div class="alert alert-success" role="status">{{ icon("check") }}<span>{{ t('connections.test_ok', name=tested.name) }}</span></div>
   {% endif %}
