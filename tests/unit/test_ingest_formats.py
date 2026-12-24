@@ -993,3 +993,9 @@ def test_openpyxl_still_has_what_the_workbook_check_switches_off(module, method)
     # a rename would leave the replacement unused without any error
     source = inspect.getsource(importlib.import_module(module))
     assert f"def {method}(self" in source and f"self.{method}(" in source
+
+
+def test_a_two_line_header_of_a_sheet_is_one_line(conn, storage, project):
+    data = xlsx_bytes(["unit\nprice", "n"], [1, 2], [3, 4])
+    _, df = load(conn, storage, project, data)
+    assert list(df.columns) == ["unit price", "n"]

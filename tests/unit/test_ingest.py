@@ -204,6 +204,13 @@ def test_blank_and_duplicate_headers(conn, storage, project):
     assert list(df.columns) == ["a", "column_2", "a_2", "a_3", "column_5", "b"]
 
 
+def test_a_line_break_in_a_header_is_a_space(conn, storage, project):
+    """As a spreadsheet's two-line header: a form would send such a name back changed."""
+    data = b'"unit\nprice","unit\r\nprice",unit price,"\ntotal"\n1,2,3,4\n'
+    _, df = load(conn, storage, project, data)
+    assert list(df.columns) == ["unit price", "unit price_2", "unit price_3", "total"]
+
+
 def test_header_only_and_empty(conn, storage, project):
     with pytest.raises(IngestError, match="no data rows"):
         load(conn, storage, project, b"a,b,c\n")
@@ -1115,3 +1122,8 @@ def test_json_whose_table_is_far_larger_than_the_file_is_refused(conn, storage, 
     with pytest.raises(ValueError, match="too large once unpacked"):
         load(conn, storage, project, data, max_bytes=100_000)
     assert storage.list("projects/") == []
+
+
+def test_spaces_around_a_line_break_in_a_column_name_leave_one_space():
+    names = ingest.unique_names(["unit \nprice", "a\n\n b", "\n"])
+    assert names == ["unit price", "a b", "column_3"]

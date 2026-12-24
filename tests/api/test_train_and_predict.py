@@ -675,3 +675,16 @@ def test_zips_of_documents_train_without_the_path_and_count_what_was_not_read(wr
     with closing(connect(client)) as conn:
         (job,) = jobs(conn)
     assert job.payload["config"]["ignored_columns"] == ["path"]
+
+
+def test_names_given_as_the_header_writes_them_are_obeyed(writes):  # noqa: F811
+    client, user = writes
+    train, test = frames()
+    named = "sales\namount"
+    train = train.rename(columns={"after": named})
+    test = test.assign(**{named: test["a"]}).rename(columns={"row_id": "row\nid"})
+    spec = SPEC | {"ignored_columns": [named], "id_columns": ["row\nid"]}
+    said = run_to_summary(client, user, spec, train, test)
+    assert "note:" not in said
+    with closing(connect(client)) as conn:
+        assert "sales amount" in jobs(conn)[0].payload["config"]["ignored_columns"]

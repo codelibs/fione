@@ -202,6 +202,8 @@ def _resolve_column(names: list[str], given: str, where: str = "dataset") -> str
     (the model sees cleaned names)."""
     if given in names:
         return given
+    if (line := ingest.one_line(given)) in names:
+        return line
     matches = [n for n in names if clean_text(n) == given]
     if len(matches) != 1:
         raise ToolError(f"column not found in the {where}")
