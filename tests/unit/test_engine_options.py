@@ -142,6 +142,18 @@ def test_predictions_never_go_against_a_constraint(algorithm, classification):
             assert (np.diff(out) >= -1e-9).all()  # the grid runs the way of the constraint
 
 
+@pytest.mark.parametrize("algorithm", ["LightGBM", "XGBoost", "CatBoost"])
+def test_a_constraint_holds_beside_a_column_of_categories(algorithm):
+    rng = np.random.default_rng(1)
+    x, other = rng.uniform(0, 3, 1500), rng.uniform(0, 3, 1500)
+    y = x + 1.5 * np.sin(4 * x) + x * other + rng.normal(0, 0.3, 1500)
+    df = pd.DataFrame({"x": x, "other": other, "kind": rng.choice(["a", "b", "c"], 1500), "y": y})
+    model = fit(df, target="y", algorithms=[algorithm], monotone_constraints={"x": 1})
+    for other, kind in ((0.5, "a"), (2.0, "b"), (1.0, "c")):
+        grid = pd.DataFrame({"x": np.linspace(0, 3, 301), "other": other, "kind": kind})
+        assert (np.diff(values(model, grid, False)) >= -1e-9).all(), kind
+
+
 def test_only_algorithms_that_can_hold_a_constraint_are_searched():
     model = fit(wavy(False), target="y", monotone_constraints={"x": 1}, max_models=12)
     found = families(model)
