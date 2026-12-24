@@ -706,10 +706,10 @@ def test_cancel_keeps_partial_text(env, fake_llm):
 
 
 def test_cancel_racing_completion(env, fake_llm):
-    fake = fake_llm()
-    settings = settings_for(env, fake)
     for i in range(20):
-        fake.script = [{"text": "The full answer."}]
+        # a server per try: a cancelled try's request may arrive late and take the next reply
+        fake = fake_llm([{"text": "The full answer."}])
+        settings = settings_for(env, fake)
         cancel = threading.Event()
         worker = in_thread(start(env, settings, cancel=cancel))
         time.sleep(i * 0.003)
