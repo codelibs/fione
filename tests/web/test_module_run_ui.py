@@ -19,6 +19,7 @@ from fione.projects import service as projects
 from fione.projects.ingest import ingest_csv, read_dataset
 from fione.projects.service import DatasetType
 from fione.schema import check_schema
+from fione.tools.registry import ToolContext, call_tool
 
 POINTS = pd.DataFrame(
     {
@@ -349,6 +350,25 @@ def test_a_known_column_that_repeats_the_target_is_left_out_on_the_training_scre
         for name, kept in (("price", True), ("actual", False), ("sales_season7", True)):
             box = re.search(rf'<input[^>]*name="inputs" value="{name}"[^>]*>', r.text)
             assert box and ("checked" in box[0]) is kept, (page, name, box and box[0])
+
+
+def test_a_proposed_config_keeps_the_inputs_of_forecast_rows(running):
+    """As the training screens do: one series, so its date alone "determines" the target."""
+    dates = pd.date_range("2024-01-01", periods=200, freq="D").strftime("%Y-%m-%d")
+    sales = np.random.default_rng(0).integers(0, 1000, 200)
+    history = pd.DataFrame({"day": dates, "sales": sales, "actual": sales})
+    running.points = ingest(running.client, running.pid, "history", history)
+    job = running.run(
+        "forecast_rows", time="day", target="sales", by="", known="actual",
+        horizon="3", mode="train", lags="2", season="0",
+    )  # fmt: skip
+    assert job["status"] == "done", job
+    did = job["result"]["dataset_id"]
+    with closing(connect(running.client)) as conn:
+        context = ToolContext(conn, running.client.app.state.storage, running.owner)
+        out = call_tool("propose_training_config", {"dataset_id": did, "target": "sales"}, context)
+    ignored = out["config"].get("ignored_columns", [])
+    assert "day" not in ignored and "actual" in ignored
 
 
 def test_forecast_rows_run_from_its_form(running):

@@ -2746,6 +2746,7 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
     # that fixes the target) is left out too, as on the analysis page; one that only scores
     # high is warned of and stays in.
     near = []  # columns the target may stay near, which base_column would learn it from
+    known = store.forecast_known(ctx.conn, dataset.id, target)  # not None: only these can leak
     for suspect in profile.leak_suspects:
         if suspect.column in set(ignored):
             continue
@@ -2765,6 +2766,8 @@ def _propose_training_config(ctx: ToolContext, args: dict) -> dict:
                     score=_r(suspect.score),
                 )
             )
+            continue
+        if known is not None and suspect.column not in known:
             continue
         reason = f"possible target leak: {reason}"
         suggestions.append({"column": name, "reason": reason, "code": code})

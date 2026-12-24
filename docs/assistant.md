@@ -178,8 +178,8 @@ data with it the same way before predicting. A column that the test datasets hav
 while at most 90% of the training rows examined lack it, is left out of the proposal in the same
 way, since a prediction could not use it; the files' own counts of missing values decide, so every
 row is taken into account. A column identical to the column to predict, or whose value determines
-it, is left out too and warned of; one that only scores high as a possible leak stays in with a
-warning. A column the proposal leaves out (an id, or one the test data lacks or holds no value in)
+it, is left out too and warned of (in a `forecast_rows` table only its `known` columns); one
+that only scores high as a possible leak stays in with a warning. A column the proposal leaves out (an id, or one the test data lacks or holds no value in)
 is not warned of as a possible leak. It also checks whether the rows of those datasets look like the
 training rows: a quick model tries to tell them apart on up to 5,000 rows of each (fewer on a wide
 table; of one wider than 600 columns, 600 spread across its width), over the number and category columns the proposal keeps (dates are

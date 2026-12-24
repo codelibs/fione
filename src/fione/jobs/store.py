@@ -103,6 +103,17 @@ def module_job_of(conn: sqlite3.Connection, dataset_id: int, module_id: str) -> 
     return None if row is None else _job(row)
 
 
+def forecast_known(conn: sqlite3.Connection, dataset_id: int, target: str) -> list[str] | None:
+    """For a table ``forecast_rows`` made to predict ``target``, the columns its "known" names;
+    else None. Such a table holds only what was known before the date of each row, so a column
+    that fixes the target there is no leak, except a named one: that it is settled beforehand
+    is the user's word only."""
+    made = module_job_of(conn, dataset_id, "forecast_rows")
+    if made is None or made.payload["params"]["target"] != target:
+        return None
+    return made.payload["params"].get("known", [])
+
+
 def join_of(conn: sqlite3.Connection, dataset_id: int) -> Job | None:
     """The finished Join module job whose result is the dataset, or None for any other dataset."""
     return module_job_of(conn, dataset_id, "join")
