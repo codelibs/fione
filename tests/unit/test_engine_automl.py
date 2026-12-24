@@ -90,6 +90,7 @@ def mixed():
     return _fit(train, target="label", max_models=4, max_runtime_secs=30), test
 
 
+@pytest.mark.xdist_group("automl-shared-fits")
 def test_iris_holdout_accuracy(iris):
     model, _, test, _ = iris
     pred = model.predict(test)
@@ -125,6 +126,7 @@ def test_friedman_regression_returns_floats_on_the_input_index():
 # --- the model's contents ---------------------------------------------------------
 
 
+@pytest.mark.xdist_group("automl-shared-fits")
 def test_classification_labels_keep_their_values(iris):
     model, _, test, _ = iris
     assert model.classes_ == ["setosa", "versicolor", "virginica"]
@@ -137,6 +139,7 @@ def test_classification_labels_keep_their_values(iris):
     assert "auc" not in model.metrics
 
 
+@pytest.mark.xdist_group("automl-shared-fits")
 def test_leaderboard_has_a_row_per_candidate_plus_the_ensemble(iris):
     model, _, _, _ = iris
     board = model.leaderboard
@@ -152,6 +155,7 @@ def test_leaderboard_has_a_row_per_candidate_plus_the_ensemble(iris):
     assert (board["cv_std"] >= 0).all() and (board["train_secs"] > 0).all()
 
 
+@pytest.mark.xdist_group("automl-shared-fits")
 def test_trials_table_lists_finished_trials(iris):
     model, _, _, _ = iris
     trials = model.trials
@@ -170,6 +174,8 @@ def test_an_extra_family_runs_in_the_search_time_the_others_leave():
         families=["Linear", "LightGBM", "LightGBM_Extra"],
         target="y",
         stopping_rounds=2,
+        nfolds=3,
+        cv_repeats=1,
     )
     assert {"Linear", "LightGBM", "LightGBM_Extra"} == set(model.trials["family"])
     assert not [e for e in events if e.type == "notice" and "LightGBM_Extra" in e.data["message"]]
@@ -178,7 +184,7 @@ def test_an_extra_family_runs_in_the_search_time_the_others_leave():
 
 def test_extra_families_wait_for_the_others_under_a_trial_limit():
     # max_models counts the base families first: a limit of one trial each leaves none for them.
-    model = _fit(_binary(), target="y", max_models=len(FAMILY_ORDER))
+    model = _fit(_binary(), target="y", max_models=len(FAMILY_ORDER), nfolds=3, cv_repeats=1)
     assert "LightGBM_Extra" not in set(model.trials["family"])
     assert AutoML(TrainConfig("y")).extra == list(automl_module.EXTRA_ORDER)
 
@@ -201,6 +207,7 @@ def test_every_family_is_listed_once():
     assert sum(automl_module.LATE_WEIGHTS.values()) == pytest.approx(1.0)
 
 
+@pytest.mark.xdist_group("automl-shared-fits")
 def test_ignored_columns_are_not_features(iris):
     model, _, _, _ = iris
     assert "row_id" not in model.columns and "target" not in model.columns
@@ -208,6 +215,7 @@ def test_ignored_columns_are_not_features(iris):
     assert model.target == "target" and model.config.ignored_columns == ["row_id"]
 
 
+@pytest.mark.xdist_group("automl-shared-fits")
 def test_refit_members_hold_one_model_per_seed_without_cv_data(iris, extra_seeds):
     model, _, _, _ = iris
     assert model.stop_reason == "max_models"
@@ -225,6 +233,7 @@ def test_refit_members_hold_one_model_per_seed_without_cv_data(iris, extra_seeds
     assert model.fold_assignment is None
 
 
+@pytest.mark.xdist_group("automl-shared-fits")
 def test_feature_importance_sums_to_one_over_input_columns(iris):
     model, _, _, _ = iris
     importance = model.feature_importance
@@ -233,6 +242,7 @@ def test_feature_importance_sums_to_one_over_input_columns(iris):
     assert (importance >= 0).all()
 
 
+@pytest.mark.xdist_group("automl-shared-fits")
 def test_importance_of_expanded_columns_rolls_up_to_the_source(mixed):
     model, _ = mixed
     importance = model.feature_importance
@@ -241,6 +251,7 @@ def test_importance_of_expanded_columns_rolls_up_to_the_source(mixed):
     assert importance["when"] > 0 and importance["x"] > 0
 
 
+@pytest.mark.xdist_group("automl-shared-fits")
 def test_events_are_ordered_and_json_serializable(iris):
     _, train, _, events = iris
     types = [e.type for e in events]
@@ -266,6 +277,7 @@ def test_events_are_ordered_and_json_serializable(iris):
 # --- predicting -------------------------------------------------------------------
 
 
+@pytest.mark.xdist_group("automl-shared-fits")
 def test_predict_tolerates_unseen_categories_and_extra_columns(mixed):
     model, test = mixed
     odd = test.drop(columns=["label"]).assign(color="purple", ids="never-seen", extra=1.0)
@@ -275,12 +287,14 @@ def test_predict_tolerates_unseen_categories_and_extra_columns(mixed):
     assert model.predict(plain.assign(extra="x")).equals(model.predict(plain))
 
 
+@pytest.mark.xdist_group("automl-shared-fits")
 def test_predict_lists_every_missing_column(mixed):
     model, test = mixed
     with pytest.raises(ConfigError, match=r"missing columns: \['x', 'when'\]"):
         model.predict(test.drop(columns=["x", "when"]))
 
 
+@pytest.mark.xdist_group("automl-shared-fits")
 def test_model_round_trips_through_joblib(iris, tmp_path):
     model, _, test, _ = iris
     joblib.dump(model, tmp_path / "model.joblib")
@@ -326,6 +340,8 @@ def test_leaderboard_is_sorted_by_the_sort_metric(task, metric):
         task=task,
         sort_metric=metric,
         max_models=2,
+        nfolds=3,
+        cv_repeats=1,
     )
     scores = list(model.leaderboard["cv_score"])
     higher = metric in HIGHER_IS_BETTER
@@ -459,7 +475,7 @@ def test_a_relative_error_picks_the_blend_by_that_error(monkeypatch):
 
     monkeypatch.setattr(automl_module, "caruana", spy)
     for metric in ("rmspe", "rmse"):
-        _fit(_positive(), families=["LightGBM"], target="y", max_models=1, sort_metric=metric)
+        _fit(_positive(), families=["Linear"], target="y", max_models=1, sort_metric=metric)
     assert chosen[0] is not None and chosen[1] is None
 
 
@@ -478,7 +494,7 @@ def test_a_regression_metric_that_differs_from_squared_error_picks_the_blend(
         return original(oof, y, task, rounds, metric, quantile)
 
     monkeypatch.setattr(automl_module, "caruana", spy)
-    _fit(_positive(), families=["LightGBM"], target="y", max_models=1, sort_metric=metric)
+    _fit(_positive(), families=["Linear"], target="y", max_models=1, sort_metric=metric)
     assert (chosen[0] is not None) is by_metric
 
 
@@ -505,7 +521,7 @@ def test_a_log_target_ranked_in_its_own_units_picks_the_blend_in_those_units(
     monkeypatch.setattr(automl_module, "caruana", spy)
     _fit(
         _skewed(),
-        families=["LightGBM"],
+        families=["Linear"],
         target="y",
         max_models=1,
         sort_metric=metric,
@@ -642,7 +658,13 @@ def _ordinal_frame(n=2_000, seed=0):
 def test_tuned_decision_for_qwk_fits_cut_points_for_ordered_classes(monkeypatch):
     monkeypatch.setattr(automl_module, "BAG_EXTRA", 0)
     df = _ordinal_frame()
-    fit = {"families": ["LightGBM"], "target": "y", "max_models": 1, "sort_metric": "qwk"}
+    fit = {
+        "families": ["LightGBM"],
+        "target": "y",
+        "max_models": 1,
+        "cv_repeats": 1,
+        "sort_metric": "qwk",
+    }
     events = []
     plain = _fit(df, events, **fit)
     assert any(e.data.get("kind") == "ordinal_decision" for e in events if e.type == "notice")
@@ -919,7 +941,7 @@ def test_cv_data_is_kept_on_request():
     assert len(model.cv_models["LightGBM"]) == 3
 
 
-def test_same_seed_gives_identical_predictions():
+def test_same_seed_gives_identical_predictions(engine_threads):
     df = _binary(500)
     runs = [
         _fit(df, families=["LightGBM"], target="y", max_models=3, seed=3).predict_proba(df)
@@ -1084,7 +1106,8 @@ def test_scoring_a_member_again_at_its_whole_share_gives_its_own_predictions(mon
 
     monkeypatch.setattr(AutoML, "_members", marked)
     monkeypatch.setattr(AutoML, "_score_cut_members", compared)
-    _fit(_classes(800, 4), families=[family], target="y", max_models=1)  # derived features on
+    options = {"max_models": 1, "nfolds": 3, "cv_repeats": 2}  # derived features on
+    _fit(_classes(400, 3), families=[family], target="y", **options)
     assert seen and all(np.allclose(b, a) for b, a in seen.values())
 
 
@@ -1127,7 +1150,9 @@ def test_whole_share_predictions_hold_with_target_rates_and_time_ordered_folds(m
 @pytest.mark.parametrize("task", ["classes", "binary", "regression"])
 def test_a_boosted_model_cut_to_its_first_rounds_predicts_as_those_rounds(family, task):
     df = {"classes": _classes(600, 4), "binary": _binary(), "regression": _friedman(600)}[task]
-    model = _fit(df, families=[family], target="y", max_models=1, feature_engineering=False)
+    model = _fit(
+        df, families=[family], target="y", max_models=1, feature_engineering=False, cv_repeats=1
+    )
     (member,) = model.members
     spec, (whole,) = member.spec, member.models
     view = getattr(model.prep, spec.view)(df.drop(columns="y"))
@@ -1173,6 +1198,7 @@ def test_a_boosted_member_over_the_size_limit_is_cut_to_its_first_rounds(monkeyp
         "families": ["LightGBM"],
         "target": "y",
         "max_models": 1,
+        "cv_repeats": 1,
         "feature_engineering": False,
     }
     (full,) = _fit(df, **kwargs).members
@@ -1203,6 +1229,7 @@ def test_without_time_to_score_it_a_cut_member_ships_with_its_full_scores(monkey
         "families": ["LightGBM"],
         "target": "y",
         "max_models": 1,
+        "cv_repeats": 1,
         "feature_engineering": False,
     }
     full = _fit(df, **kwargs)
@@ -1233,6 +1260,7 @@ def test_a_cut_member_is_scored_as_it_ships(monkeypatch):
         "families": ["LightGBM"],
         "target": "y",
         "max_models": 1,
+        "cv_repeats": 2,  # one repeat cannot tell the folds from their first run
         "sort_metric": "logloss",
         "feature_engineering": False,
     }
@@ -1452,7 +1480,7 @@ def test_predicting_no_rows_returns_empty_results_quietly(name, task, capfd):
     df = _binary(200)
     if task == "regression":
         df["y"] = df["x0"] * 2 + df["x1"]
-    model = _fit(df, families=[name], target="y", task=task, max_models=1)
+    model = _fit(df, families=[name], target="y", task=task, max_models=1, nfolds=2, cv_repeats=1)
     capfd.readouterr()
     empty = df.drop(columns=["y"]).iloc[:0]
     pred = model.predict(empty)
@@ -1767,12 +1795,27 @@ def _posts(n=300, seed=0):
 def test_text_linear_runs_only_for_data_with_prose_and_reads_the_words():
     df = _posts()
     events = []
-    model = _fit(df, events, families=["LightGBM", "TextLinear"], target="topic", max_models=2)
+    model = _fit(
+        df,
+        events,
+        families=["LightGBM", "TextLinear"],
+        target="topic",
+        max_models=2,
+        nfolds=3,
+        cv_repeats=1,
+    )
     assert "TextLinear" in set(model.leaderboard["family"])
     pred = model.predict(df.drop(columns=["topic"]))
     assert (pred.to_numpy() == df["topic"].to_numpy()).mean() > 0.9
     plain = df.assign(post=df["post"].str.split().str[0])  # one word: not prose
-    model = _fit(plain, families=["LightGBM", "TextLinear"], target="topic", max_models=2)
+    model = _fit(
+        plain,
+        families=["LightGBM", "TextLinear"],
+        target="topic",
+        max_models=2,
+        nfolds=3,
+        cv_repeats=1,
+    )
     assert "TextLinear" not in set(model.leaderboard["family"])
 
 
@@ -2088,7 +2131,7 @@ def test_a_text_model_saved_without_a_scale_reads_its_dense_columns_as_they_are(
     assert np.allclose(dense, view[model.dense].to_numpy(float))
 
 
-def test_text_linear_fits_with_few_blas_threads(monkeypatch):
+def test_text_linear_fits_with_few_blas_threads(monkeypatch, engine_threads):
     from contextlib import contextmanager
 
     from fione.engine import families
@@ -2386,7 +2429,7 @@ def test_a_date_column_without_a_time_column_is_pointed_out_once_and_not_with_on
     df["when"] = (pd.Timestamp("2021-01-01") + pd.to_timedelta(df["day"], unit="D")).dt.strftime(
         "%Y-%m-%d"
     )
-    options = dict(target="y", task="regression", families=["LightGBM"], max_models=1)
+    options = dict(target="y", task="regression", families=["Linear"], max_models=1)
     events = []
     _fit(df, events, feature_engineering=False, **options)
     (hint,) = [e for e in events if e.data.get("kind") == "time_hint"]
@@ -2445,7 +2488,7 @@ def test_the_ordered_target_notice_waits_for_the_other_hints_and_for_a_group_col
 
 def _sorted_hints(df, **config):
     events = []
-    options = dict(target="y", task="regression", families=["LightGBM"], max_models=1)
+    options = dict(target="y", task="regression", families=["Linear"], max_models=1)
     _fit(df, events, feature_engineering=False, **options, **config)
     return [e for e in events if e.data.get("kind") == "sorted_column"]
 
@@ -2477,7 +2520,7 @@ def test_a_column_that_is_not_sorted_or_has_few_or_unique_values_is_not_pointed_
 
 def _history_hints(df, **config):
     events = []
-    options = dict(target="y", task="regression", families=["LightGBM"], max_models=1)
+    options = dict(target="y", task="regression", families=["Linear"], max_models=1)
     _fit(df, events, feature_engineering=False, **options, **config)
     return [e for e in events if e.data.get("kind") == "missing_history"]
 
@@ -2549,7 +2592,7 @@ def _index_hints(df, **config):
         events,
         target="y",
         task="regression",
-        families=["LightGBM"],
+        families=["Linear"],
         max_models=1,
         feature_engineering=False,
         **config,
@@ -2631,7 +2674,7 @@ def test_dates_written_as_whole_numbers_are_pointed_out_too():
         .dt.strftime("%y%m%d%H")
         .astype("int64")
     )
-    options = dict(target="y", task="regression", families=["LightGBM"], max_models=1)
+    options = dict(target="y", task="regression", families=["LightGBM"], max_models=1, cv_repeats=1)
     events = []
     _fit(df, events, feature_engineering=False, **options)
     (hint,) = [e for e in events if e.data.get("kind") == "time_hint"]
@@ -3130,7 +3173,7 @@ def test_a_skewed_target_and_a_log_target_are_pointed_at_the_metric_that_fits(
     _fit(
         _positive().assign(y=lambda d: d["y"] * 1000),  # on a scale where log1p changes it
         events,
-        families=["LightGBM"],
+        families=["Linear"],
         target="y",
         max_models=1,
         target_transform=transform,
@@ -3187,7 +3230,7 @@ def test_a_target_that_is_already_a_logarithm_gets_no_skewed_notice():
 def test_a_target_that_is_not_skewed_gets_no_scale_notice():
     events = []
     df = _positive().assign(y=lambda d: d["a"] + 0.1 * d["b"])
-    _fit(df, events, families=["LightGBM"], target="y", max_models=1)
+    _fit(df, events, families=["Linear"], target="y", max_models=1)
     kinds = [e.data.get("kind") for e in events if e.type == "notice"]
     assert "skewed_target" not in kinds
 
@@ -3196,7 +3239,7 @@ def test_a_target_that_is_not_skewed_gets_no_scale_notice():
 def test_a_relative_metric_on_a_skewed_target_learned_as_it_is_says_to_use_log1p(metric):
     events = []
     df = _positive().assign(y=lambda d: d["y"] * 1000)  # on a scale where log1p changes it
-    _fit(df, events, families=["LightGBM"], target="y", max_models=1, sort_metric=metric)
+    _fit(df, events, families=["Linear"], target="y", max_models=1, sort_metric=metric)
     found = [e.data for e in events if e.data.get("kind") == "skewed_target"]
     assert len(found) == 1
     assert f"target_transform to 'log1p' to learn it as the '{metric}' error" in found[0]["message"]
@@ -3206,7 +3249,7 @@ def test_a_relative_metric_on_a_skewed_target_learned_as_it_is_says_to_use_log1p
 def test_a_relative_metric_on_a_target_that_is_not_skewed_gets_no_scale_notice(metric):
     events = []
     df = _positive().assign(y=lambda d: d["a"] + 0.1 * d["b"] + 10)
-    _fit(df, events, families=["LightGBM"], target="y", max_models=1, sort_metric=metric)
+    _fit(df, events, families=["Linear"], target="y", max_models=1, sort_metric=metric)
     kinds = [e.data.get("kind") for e in events if e.type == "notice"]
     assert "skewed_target" not in kinds
 
@@ -3238,7 +3281,7 @@ def _codes(n=2_000, kind="codes", seed=0):
 
 def _class_code_notices(df, **config):
     events = []
-    _fit(df, events, families=["LightGBM"], target="y", max_models=1, **config)
+    _fit(df, events, families=["Linear"], target="y", max_models=1, **config)
     started = next(e for e in events if e.type == "started")
     notices = [e.data for e in events if e.data.get("kind") == "class_codes"]
     return started.data["task"], notices
@@ -3355,7 +3398,7 @@ def _kinds(events):
 
 def test_a_text_column_whose_many_values_repeat_is_offered_as_the_validation_group():
     events = []
-    _fit(_repeating(), events, families=["LightGBM"], target="y", max_models=1)
+    _fit(_repeating(), events, families=["Linear"], target="y", max_models=1)
     notice = next(e.data for e in events if e.data.get("kind") == "repeated_values")
     assert notice["columns"] == ["game"] and "cv_group_column" in notice["message"]
 
@@ -3365,20 +3408,20 @@ def test_no_repeated_values_notice_with_a_group_column_or_for_values_that_do_not
     _fit(
         _repeating(),
         events,
-        families=["LightGBM"],
+        families=["Linear"],
         target="y",
         max_models=1,
         cv_group_column="game",
     )
     assert "repeated_values" not in _kinds(events)
     events = []
-    _fit(_repeating(per_group=3), events, families=["LightGBM"], target="y", max_models=1)
+    _fit(_repeating(per_group=3), events, families=["Linear"], target="y", max_models=1)
     assert "repeated_values" not in _kinds(events)
     events = []  # many rows per value, but the rows of one value do not look alike
     alike = _repeating().assign(
         **{f"rule{i}": np.random.default_rng(i).normal(size=6250) for i in range(10)}
     )
-    _fit(alike, events, families=["LightGBM"], target="y", max_models=1)
+    _fit(alike, events, families=["Linear"], target="y", max_models=1)
     assert "repeated_values" not in _kinds(events)
 
 
@@ -3387,7 +3430,7 @@ def test_number_columns_repeating_together_are_offered_as_the_validation_group()
     _fit(
         _repeating().drop(columns="game"),
         events,
-        families=["LightGBM"],
+        families=["Linear"],
         target="y",
         max_models=1,
     )
@@ -3403,7 +3446,7 @@ def test_the_size_of_the_repeating_groups_is_counted_over_the_whole_table(monkey
     monkeypatch.setattr(features, "BLOCK_ROWS", 4000)  # fewer rows than the table has
     shuffled = _repeating().drop(columns="game").sample(frac=1, random_state=0)
     events = []
-    _fit(shuffled.reset_index(drop=True), events, families=["LightGBM"], target="y", max_models=1)
+    _fit(shuffled.reset_index(drop=True), events, families=["Linear"], target="y", max_models=1)
     notice = next(e.data for e in events if e.data.get("kind") == "repeated_rows")
     assert notice["rows_per_group"] == pytest.approx(25, rel=0.1)
 
@@ -3413,21 +3456,21 @@ def test_no_repeated_rows_notice_for_independent_columns_copies_or_a_named_group
     independent = pd.DataFrame(rng.normal(size=(3000, 6)), columns=list("abcdef"))
     independent["y"] = independent["a"] + 0.1 * rng.normal(size=3000)
     events = []
-    _fit(independent, events, families=["LightGBM"], target="y", max_models=1)
+    _fit(independent, events, families=["Linear"], target="y", max_models=1)
     assert "repeated_rows" not in _kinds(events)
     # amounts that repeat, with their logarithm and square: one column in three forms
     price = pd.DataFrame({"price": np.round(rng.lognormal(3, 1, 3000), 1)})
     price["log_price"], price["price2"] = np.log(price["price"]), price["price"] ** 2
     price["y"] = price["price"] + rng.normal(size=3000)
     events = []
-    _fit(price, events, families=["LightGBM"], target="y", max_models=1)
+    _fit(price, events, families=["Linear"], target="y", max_models=1)
     assert "repeated_rows" not in _kinds(events)
     games = _repeating().assign(team=lambda d: d["game"])
     events = []
     _fit(
         games.drop(columns="game"),
         events,
-        families=["LightGBM"],
+        families=["Linear"],
         target="y",
         max_models=1,
         cv_group_column="team",
@@ -3454,6 +3497,7 @@ def test_a_model_that_reads_how_often_an_id_occurs_says_new_values_look_rare(gro
         families=["LightGBM"],
         target="y",
         max_models=1,
+        cv_repeats=1,
         cv_group_column=group,
     )
     notice = next(e.data for e in events if e.data.get("kind") == "frequency_encoded_values")
@@ -3470,20 +3514,28 @@ def test_no_frequency_notice_for_an_ignored_id_a_unique_id_words_or_few_values()
         families=["LightGBM"],
         target="y",
         max_models=1,
+        cv_repeats=1,
         ignored_columns=["group"],
     )
     assert "frequency_encoded_values" not in _kinds(events)
     unique = _sized_groups().assign(group=lambda d: [f"row{i}" for i in range(len(d))])
     events = []
-    _fit(unique, events, families=["LightGBM"], target="y", max_models=1)
+    _fit(unique, events, families=["LightGBM"], target="y", max_models=1, cv_repeats=1)
     assert "frequency_encoded_values" not in _kinds(events)
     events = []  # many values that are words, not codes: how common a brand is says something
     words = ["".join(chr(97 + int(d)) for d in f"{i:03d}") + "name" for i in range(250)]
-    _fit(_sized_groups(values=words), events, families=["LightGBM"], target="y", max_models=1)
+    _fit(
+        _sized_groups(values=words),
+        events,
+        families=["LightGBM"],
+        target="y",
+        max_models=1,
+        cv_repeats=1,
+    )
     assert "frequency_encoded_values" not in _kinds(events)
     events = []  # 30 values, below the point where a text column is read by its frequency
     few = _sized_groups(values=[f"c{i % 30}" for i in range(250)])
-    _fit(few, events, families=["LightGBM"], target="y", max_models=1)
+    _fit(few, events, families=["LightGBM"], target="y", max_models=1, cv_repeats=1)
     assert "frequency_encoded_values" not in _kinds(events)
 
 
@@ -3504,7 +3556,14 @@ def _skill_frame(kind, n=600, seed=0):
 )
 def test_a_fit_that_is_near_perfect_or_no_better_than_the_average_says_so(kind, expected):
     events = []
-    _fit(_skill_frame(kind), events, families=["LightGBM", "Linear"], target="y", max_models=2)
+    _fit(
+        _skill_frame(kind),
+        events,
+        families=["LightGBM", "Linear"],
+        target="y",
+        max_models=2,
+        cv_repeats=1,
+    )
     found = [e.data for e in events if e.type == "notice" and e.data.get("kind") in KIND_QUALITY]
     assert [n["kind"] for n in found] == ([expected] if expected else [])
     if expected == "leak_suspects":  # the column is named once, before the training: not again
@@ -3516,7 +3575,7 @@ def test_a_near_perfect_fit_from_columns_that_none_predicts_alone_names_the_most
     df = pd.DataFrame({"a": rng.normal(size=600), "b": rng.normal(size=600)})
     df["y"] = df["a"] + df["b"] + 0.001 * rng.normal(size=600)
     events = []
-    _fit(df, events, families=["LightGBM", "Linear"], target="y", max_models=2)
+    _fit(df, events, families=["LightGBM", "Linear"], target="y", max_models=2, cv_repeats=1)
     found = [e.data for e in events if e.type == "notice" and e.data.get("kind") in KIND_QUALITY]
     assert [n["kind"] for n in found] == ["near_perfect_fit"]
 
@@ -3535,13 +3594,13 @@ def test_a_fit_of_many_classes_that_learned_nothing_says_so_and_a_good_one_does_
     df = pd.DataFrame({"a": rng.normal(size=600), "b": rng.normal(size=600)})
     df["y"] = rng.choice(["p", "q", "r", "s"], 600, p=[0.4, 0.3, 0.2, 0.1])
     events = []
-    _fit(df, events, families=["LightGBM", "Linear"], target="y", max_models=2)
+    _fit(df, events, families=["LightGBM", "Linear"], target="y", max_models=2, cv_repeats=1)
     found = [e.data for e in events if e.type == "notice" and e.data.get("kind") == "no_skill"]
     assert len(found) == 1
     assert found[0]["logloss"] >= (1 - automl_module.NO_SKILL_LOGLOSS) * found[0]["prior_logloss"]
     df["y"] = np.select([df.a < -0.5, df.a < 0.5, df.b < 0], ["p", "q", "r"], "s")
     events = []
-    _fit(df, events, families=["LightGBM", "Linear"], target="y", max_models=2)
+    _fit(df, events, families=["LightGBM", "Linear"], target="y", max_models=2, cv_repeats=1)
     assert "no_skill" not in _kinds(events)
 
 
@@ -3568,6 +3627,7 @@ def test_no_skill_notice_is_sent_for_a_correlation_sort_metric_as_for_an_error(
         families=["LightGBM", "Linear"],
         target="y",
         max_models=2,
+        cv_repeats=1,
         sort_metric=sort_metric,
     )
     assert ("no_skill" in _kinds(events)) is expected
@@ -3846,7 +3906,15 @@ def test_a_quantile_fit_ranked_by_mae_is_not_compared_to_the_median():
 )
 def test_a_fit_that_beats_the_constant_gets_no_notice_of_it(options):
     events = []
-    _fit(_skill_frame("good"), events, families=["LightGBM"], target="y", max_models=1, **options)
+    _fit(
+        _skill_frame("good"),
+        events,
+        families=["LightGBM"],
+        target="y",
+        max_models=1,
+        cv_repeats=1,
+        **options,
+    )
     assert "no_better_than_constant" not in _kinds(events)
 
 
@@ -3873,7 +3941,15 @@ def test_a_target_that_is_mostly_one_value_is_not_said_to_be_no_better_than_that
     df["y"] = np.where(df["a"] < 0.26, 0.0, 1.0 + df["a"])  # the median is 0, and "a" says when
     for metric in ("medae", "mae"):
         events = []
-        _fit(df, events, families=["LightGBM"], target="y", max_models=1, sort_metric=metric)
+        _fit(
+            df,
+            events,
+            families=["LightGBM"],
+            target="y",
+            max_models=1,
+            cv_repeats=1,
+            sort_metric=metric,
+        )
         assert "no_better_than_constant" not in _kinds(events)
 
 
@@ -3988,7 +4064,7 @@ def test_an_event_column_fit_validates_on_later_parts_of_the_time():
 
 def _leak_notices(df, **config):
     events = []
-    _fit(df, events, families=["LightGBM"], max_models=1, **config)
+    _fit(df, events, families=["Linear"], max_models=1, **config)
     return [e.data for e in events if e.type == "notice" and e.data.get("kind") == "leak_suspects"]
 
 
@@ -4000,7 +4076,7 @@ def test_a_column_that_predicts_the_target_alone_is_named_and_does_not_stop_the_
     df["after"] = df["event"] * 3.0 + rng.normal(0, 0.01, n)
     df["noise"] = rng.normal(size=n)
     events = []
-    model = _fit(df, events, families=["LightGBM"], target="event", max_models=1)
+    model = _fit(df, events, families=["LightGBM"], target="event", max_models=1, cv_repeats=1)
     (found,) = [
         e.data for e in events if e.type == "notice" and e.data.get("kind") == "leak_suspects"
     ]
@@ -4012,7 +4088,7 @@ def test_a_column_that_predicts_the_target_alone_is_named_and_does_not_stop_the_
 
 def _baselines(df, **config):
     events = []
-    _fit(df, events, families=["LightGBM"], max_models=1, **config)
+    _fit(df, events, families=["LightGBM"], max_models=1, cv_repeats=1, **config)
     leaks = [e.data for e in events if e.type == "notice" and e.data.get("kind") == "leak_suspects"]
     found = [e.data for e in events if e.type == "notice" and e.data.get("kind") == "baseline"]
     return found, leaks
@@ -4108,7 +4184,7 @@ def _derived_leaks(df, **config):
 
 def test_two_dates_whose_difference_is_the_target_are_named_together():
     events = []
-    _fit(_trips(), events, families=["LightGBM"], target="length", max_models=1)
+    _fit(_trips(), events, families=["LightGBM"], target="length", max_models=1, cv_repeats=1)
     notices = [e.data for e in events if e.type == "notice"]
     (found,) = [n for n in notices if "features" in n and n["kind"] == "leak_suspects"]
     # named once: the near-perfect score does not name one of the two again

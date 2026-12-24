@@ -14,7 +14,7 @@ with warnings.catch_warnings():
 
 from api_helpers import make_settings  # noqa: E402
 from fione.api.app import create_app  # noqa: E402
-from fione.engine import automl  # noqa: E402
+from fione.engine import automl, families  # noqa: E402
 
 
 def pytest_collection_modifyitems(config, items):
@@ -35,6 +35,32 @@ def pytest_collection_modifyitems(config, items):
         (kept if in_shard else dropped).append(item)
     items[:] = kept
     config.hook.pytest_deselected(items=dropped)
+
+
+ENGINE_THREADS = families.SMALL_DATA_THREADS
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _one_engine_thread(request):
+    """The engine tests fit many small models on every core at once: more than one thread per
+    fit only makes them wait for each other. Module scoped, so shared fits have it too."""
+    with pytest.MonkeyPatch.context() as patch:
+        if request.module.__name__.startswith("test_engine_"):
+            patch.setattr(families, "SMALL_DATA_THREADS", 1)
+        yield
+
+
+@pytest.fixture
+def engine_threads(monkeypatch):
+    """Ask for this to train with the threads of the default configuration."""
+    monkeypatch.setattr(families, "SMALL_DATA_THREADS", ENGINE_THREADS)
+
+
+@pytest.fixture(autouse=True)
+def _timing_tests_keep_the_threads(request):
+    """The timing tests measure the shipped configuration."""
+    if request.node.get_closest_marker("timing"):
+        request.getfixturevalue("engine_threads")
 
 
 @pytest.fixture(autouse=True)

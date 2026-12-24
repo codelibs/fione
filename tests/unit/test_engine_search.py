@@ -131,7 +131,7 @@ def slow(monkeypatch):
 # --- families -----------------------------------------------------------------
 
 
-def test_n_threads_uses_few_threads_on_small_data():
+def test_n_threads_uses_few_threads_on_small_data(engine_threads):
     assert 1 <= n_threads(1_300) <= 4
     assert n_threads(1_000_000) >= n_threads(1_300)
 
@@ -773,7 +773,7 @@ def test_max_trial_secs_is_raised_to_fit_a_unit_per_fold(slow):
     assert notices[0]["max_trial_secs"] >= len(folds) * UNIT_SAFETY * slow.unit
 
 
-def test_same_seed_gives_same_best_score():
+def test_same_seed_gives_same_best_score(engine_threads):
     X, y = _classification(300, 8)
     prep, y, folds = _setup(X, y)
     scores = []
