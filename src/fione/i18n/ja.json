@@ -392,7 +392,7 @@
   "job.models_tried": "試したモデル数",
   "job.best": "これまでの最小誤差",
   "job.best_hint": "誤差は、学習に使わなかった行で測っています。小さいほど良い値です。",
-  "job.stage.queued": "開始を待っています。サーバーが空き次第、学習を始めます。",
+  "job.stage.queued": "開始を待っています。サーバーが空き次第、始めます。",
   "job.stage.preparing": "データを準備しています…",
   "job.stage.trying": "{family} のモデルを試しています…",
   "job.stage.ensemble": "良いモデルを組み合わせています…",

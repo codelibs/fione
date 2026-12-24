@@ -392,7 +392,7 @@
   "job.models_tried": "Models tried",
   "job.best": "Best error so far",
   "job.best_hint": "The error is measured on rows the models did not learn from: lower is better.",
-  "job.stage.queued": "Waiting to start. Training begins as soon as the server is free.",
+  "job.stage.queued": "Waiting to start. It begins as soon as the server is free.",
   "job.stage.preparing": "Getting the data ready…",
   "job.stage.trying": "Trying {family} models…",
   "job.stage.ensemble": "Combining the best models…",
