@@ -53,7 +53,7 @@ from fione.predict.batch import check_inputs
 from fione.projects import ingest
 from fione.projects import service as projects
 from fione.projects.service import DatasetNotFound, DatasetType
-from fione.web.access import Ctx, action, context, dataset_in, model_in, page, same_site
+from fione.web.access import Ctx, action, area, context, dataset_in, model_in, page, same_site
 from fione.web.automl import Posted, _chart, _int_param, _text
 from fione.web.easyml import (
     Refused,
@@ -1243,7 +1243,7 @@ def describe_model(request: Request, conn: Conn, pid: str, mid: str, form: Poste
             ctx.auth.user,
             record.id,
             name=_text(form, "name"),
-            description=_text(form, "description"),
+            description=area(form, "description"),
         )
     except ValueError:
         raise UiError(422, "names.error.details") from None
