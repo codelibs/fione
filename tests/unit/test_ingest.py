@@ -1122,3 +1122,8 @@ def test_json_whose_table_is_far_larger_than_the_file_is_refused(conn, storage, 
     with pytest.raises(ValueError, match="too large once unpacked"):
         load(conn, storage, project, data, max_bytes=100_000)
     assert storage.list("projects/") == []
+
+
+def test_spaces_around_a_line_break_in_a_column_name_leave_one_space():
+    names = ingest.unique_names(["unit \nprice", "a\n\n b", "\n"])
+    assert names == ["unit price", "a b", "column_3"]

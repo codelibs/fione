@@ -30,6 +30,7 @@ from fione.projects.ingest import (
     IngestError,
     export_csv,
     ingest_error_message,
+    one_line,
     skipped_documents,
 )
 from fione.projects.service import DatasetType
@@ -106,7 +107,8 @@ def _start(ctx: ToolContext, run, train, test) -> None:
         empty = {}
     own = {n: "not in the file to predict" for n in inputs if n not in held}
     own |= {n: "empty in the test data" for n, is_empty in empty.items() if is_empty}
-    asked_out = spec.get("ignored_columns", [])
+    # As the file's header may write them: the uploaded names are on one line.
+    asked_out = [one_line(n) for n in spec.get("ignored_columns", [])]
     columns = {name for name, _ in train.schema}
     if missing := [n for n in asked_out if n not in columns]:
         notes.append(f"ignored_columns {_quoted(missing)} are not in the training file")
@@ -121,6 +123,7 @@ def _start(ctx: ToolContext, run, train, test) -> None:
         left_out.setdefault(name, reason)
     config["ignored_columns"] = ignored
     ids = spec.get("id_columns")
+    ids = None if ids is None else [one_line(n) for n in ids]
     if ids is not None and (unknown := [n for n in ids if n not in held]):
         notes.append(f"id_columns {_quoted(unknown)} are not in the file to predict")
         ids = [n for n in ids if n in held] or None  # none of them: the ids Fione finds

@@ -222,6 +222,11 @@ def _inspect(path: Path) -> tuple[str, str, bool]:
     return encoding, delimiter, _quoted_line_break(text, delimiter)
 
 
+def one_line(name: str) -> str:
+    """``name`` trimmed and on one line, a line break becoming a space."""
+    return " ".join(part.strip() for part in name.splitlines() if part.strip())
+
+
 def unique_names(raw: list[str]) -> list[str]:
     """``raw`` as column names: trimmed, never empty or repeated, and on one line. A browser
     sends a form's line breaks back as other characters, so such a name could not be chosen."""
@@ -229,7 +234,7 @@ def unique_names(raw: list[str]) -> list[str]:
     used: set[str] = set()
     suffixes: dict[str, int] = {}  # where to go on for a name that repeats
     for position, name in enumerate(raw, start=1):
-        name = " ".join(name.splitlines()).strip() or f"column_{position}"
+        name = one_line(name) or f"column_{position}"
         candidate = name
         if candidate in used:
             suffix = suffixes.get(name, 2)

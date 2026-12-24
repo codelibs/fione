@@ -5898,3 +5898,7 @@ def test_job_messages_and_events_name_no_file_paths(env):
     assert "/srv/" not in dump(out)
     assert out["job"]["message"] == "no file <path>"
     assert out["events"][0]["data"] == {"error": "OSError: <path>"}
+
+
+def test_a_column_name_with_a_line_break_finds_the_column_on_one_line():
+    assert builtin._resolve_column(["unit price", "b"], "unit \nprice") == "unit price"
