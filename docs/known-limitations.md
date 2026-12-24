@@ -167,6 +167,8 @@ What this release does not do, or does with a catch. Japanese summary at the end
   is scored on. The leaderboard's ensemble row and the star rating inherit this; test data held
   back from training gives the honest number. On a few hundred rows the score can be much too high, and the same fit
   repeated can differ by about as much; a notice says so.
+- **A date that cannot be read is treated as missing, without a notice**, in every prediction:
+  What if, contributions, batch predictions, the MCP `predict` tool and Fione Serving.
 - **The range of a regression prediction is not a guarantee.** On rows like the training ones,
   about 9 in 10 true values fall between `predict_lower` and `predict_upper`; the width is the
   same for every row, so it is too wide where a value is easy to predict and too narrow where it
@@ -256,8 +258,6 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - **The rows to learn from number about the rows of the history times the horizon**, so a long
   horizon on a long history makes a large training dataset that takes long to train; a result
   over the module cell limit is refused.
-- **A date that cannot be read is treated as missing, without a notice**, in every prediction:
-  What if, contributions, batch predictions, the MCP `predict` tool and Fione Serving.
 
 ## Explanations and leak warnings
 
