@@ -562,7 +562,9 @@ def _json_form(path: Path) -> str | None:
     if text.startswith("["):
         return "array" if text[1:].lstrip()[:1] in ("{", "[") else None
     if text.startswith("{"):
-        first = text.split("\n", 1)[0]
+        first, ended, _ = text.partition("\n")
+        if not ended and len(sample) == _SAMPLE_SIZE:  # a longer first line: judged by its start
+            return "lines" if first[1:].lstrip().startswith('"') else None
         try:
             return "lines" if isinstance(json.loads(first), dict) else None
         except RecursionError:  # an object nested too deeply: JSON Lines, refused when read

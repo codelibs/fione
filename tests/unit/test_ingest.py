@@ -976,6 +976,19 @@ def test_json_lines_become_a_column_per_key(conn, storage, project):
     assert df["emb"].isna().tolist() == [False, False, True]
 
 
+def test_a_first_json_line_longer_than_the_sample(conn, storage, project, monkeypatch):
+    monkeypatch.setattr(ingest, "_SAMPLE_SIZE", 64)
+    line = '{"text": "' + "x" * 200 + '", "label": "a"}\n'
+    _, df = load(conn, storage, project, (line + line).encode())
+    assert list(df.columns) == ["text", "label"] and len(df) == 2
+
+
+def test_a_csv_that_starts_with_a_brace_is_still_a_csv(conn, storage, project, monkeypatch):
+    monkeypatch.setattr(ingest, "_SAMPLE_SIZE", 64)
+    _, df = load(conn, storage, project, ("{" + "x" * 200 + ",b\n1,2\n").encode())
+    assert list(df.columns) == ["{" + "x" * 200, "b"]
+
+
 def test_a_json_array_of_objects_is_read_like_json_lines(conn, storage, project):
     records = [{"a": i, "b": f"t{i}", "c": [i, i + 1]} for i in range(5)]
     array = json.dumps(records, indent=2).encode()
