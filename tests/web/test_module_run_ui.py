@@ -13,6 +13,7 @@ import pytest
 from api_helpers import add_user, bearer, connect, login, wait_job
 from fione.auth.roles import ProjectAccess, Role
 from fione.jobs import store as jobs
+from fione.models import service as models
 from fione.modules import registry
 from fione.modules import service as modules
 from fione.projects import service as projects
@@ -369,6 +370,56 @@ def test_a_proposed_config_keeps_the_inputs_of_forecast_rows(running):
         out = call_tool("propose_training_config", {"dataset_id": did, "target": "sales"}, context)
     ignored = out["config"].get("ignored_columns", [])
     assert "day" not in ignored and "actual" in ignored
+
+
+def test_the_forecast_date_is_not_reported_as_a_leak(running):
+    """The same rule where leaks are described; a "known" column that copies the target is one."""
+    dates = pd.date_range("2024-01-01", periods=400, freq="D").strftime("%Y-%m-%d")
+    sales = np.random.default_rng(0).integers(0, 1000, 400)
+    history = pd.DataFrame({"day": dates, "sales": sales, "actual": sales})
+    running.points = ingest(running.client, running.pid, "history", history)
+    job = running.run(
+        "forecast_rows", time="day", target="sales", by="", known="actual",
+        horizon="3", mode="train", lags="2", season="0",
+    )  # fmt: skip
+    assert job["status"] == "done", job
+    did = job["result"]["dataset_id"]
+    client = running.client
+    headers = bearer(client, running.owner.id, "leaks")
+
+    with closing(connect(client)) as conn:
+        context = ToolContext(conn, client.app.state.storage, running.owner)
+        out = call_tool("describe_dataset", {"dataset_id": did, "target": "sales"}, context)
+    assert [s["column"] for s in out["leak_suspects"]] == ["actual"]
+
+    r = client.get(
+        f"/api/v1/projects/{running.pid}/datasets/{did}/profile",
+        params={"target": "sales"},
+        headers=headers,
+    )
+    assert r.status_code == 200, r.text
+    assert [s["column"] for s in r.json()["leak_suspects"]] == ["actual"]
+
+    base = f"/projects/{running.pid}/datasets/{did}"
+    r = client.get(f"{base}?tab=columns&target=sales")
+    assert r.status_code == 200, r.text
+    assert r.text.count("May give the answer away") == 1
+    for name, warned in (("day", False), ("actual", True)):
+        r = client.get(f"{base}/columns/{name}?target=sales")
+        assert r.status_code == 200, r.text
+        assert ("might give away" in r.text) is warned, name
+
+    with closing(connect(client)) as conn:
+        config = {"target": "sales", "algorithms": ["Linear"], "max_models": 1}
+        queued = models.submit_training(
+            conn, client.app.state.storage, running.owner, running.pid, did, config
+        )
+    trained = wait_job(client, queued.id, headers)
+    assert trained["status"] == "done", trained
+    with closing(connect(client)) as conn:
+        events = jobs.events_since(conn, queued.id, 0)
+    named = [e.data["columns"] for _, e in events if e.data.get("kind") == "leak_suspects"]
+    assert named == [["actual"]]
 
 
 def test_forecast_rows_run_from_its_form(running):

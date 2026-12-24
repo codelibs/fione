@@ -56,6 +56,7 @@ from fione.data.profile import (
     DatasetProfile,
     LeakCheck,
     exact_suspects,
+    forecast_leaks,
     leak_check,
     leak_code,
     profile_dataset,
@@ -275,6 +276,7 @@ def _describe_dataset(ctx: ToolContext, args: dict) -> dict:
     read = shown + [target] if target is not None and target not in shown else shown
     frame = ingest.read_dataset_runs(ctx.storage, dataset, _SAMPLE_ROWS, read)
     profile = profile_dataset(frame, target, sample_rows=_SAMPLE_ROWS, derived=False)
+    known = None if target is None else store.forecast_known(ctx.conn, dataset.id, target)
     result = {
         "dataset": _dataset_block(dataset),
         "profile_rows": len(frame),
@@ -292,7 +294,7 @@ def _describe_dataset(ctx: ToolContext, args: dict) -> dict:
                 "score": _r(s.score),
                 "kind": "score" if s.reason in SCORE_REASONS else "exact",
             }
-            for s in profile.leak_suspects
+            for s in forecast_leaks(profile.leak_suspects, known)
         ],
         "leak_check_partial": profile.leak_partial,
     }

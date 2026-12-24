@@ -132,7 +132,7 @@ import numpy as np
 import pandas as pd
 
 from fione.data.frames import is_time_counter, parse_datetimes
-from fione.data.profile import training_leak_suspects
+from fione.data.profile import forecast_leaks, training_leak_suspects
 from fione.engine import embedding, metrics
 from fione.engine.calibration import apply_temperature, calibrate
 from fione.engine.config import (
@@ -542,8 +542,12 @@ class AutoML:
         emit: EventSink = _ignore,
         should_stop: Callable[[], bool] = _never,
         families: list[str] | None = None,
+        forecast_known: list[str] | None = None,
     ):
+        """``forecast_known``: the "known" columns of a ``forecast_rows`` table (see
+        ``forecast_leaks``), None for other data."""
         self.config = config.validate()
+        self._forecast_known = forecast_known
         self.emit = emit
         self.should_stop = should_stop
         self._families_arg = families
@@ -1116,6 +1120,7 @@ class AutoML:
         changes nothing."""
         try:
             found = training_leak_suspects(X, target, columns=prep.columns, time_budget=secs)
+            found = forecast_leaks(found, self._forecast_known)
         except Exception:  # an advisory check must not stop a training run
             return
         if not found:
@@ -1546,7 +1551,9 @@ class AutoML:
 
         def run(transform: str, emit: EventSink) -> TrainedModel:
             config = dataclasses.replace(c, target_transform=transform, max_runtime_secs=half)
-            return AutoML(config, emit, self.should_stop, self._families_arg).fit(df, extra)
+            return AutoML(
+                config, emit, self.should_stop, self._families_arg, self._forecast_known
+            ).fit(df, extra)
 
         start = time.monotonic()
 

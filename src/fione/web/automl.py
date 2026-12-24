@@ -24,7 +24,7 @@ from fione.api.deps import Conn
 from fione.api.routes_datasets import cell
 from fione.api.routes_jobs import delete_finished_job, delete_finished_jobs_of
 from fione.api.schemas import job_out
-from fione.data.profile import SCORE_REASONS, leak_code
+from fione.data.profile import SCORE_REASONS, forecast_leaks, leak_code
 from fione.engine import metrics
 from fione.engine.config import ALGORITHMS, MAX_CV_REPEATS, ConfigError, TargetError, TrainConfig
 from fione.jobs import store
@@ -183,17 +183,18 @@ def _size(request: Request, dataset: Dataset) -> int | None:
     return request.app.state.ui_sizes.get(dataset.id, read)
 
 
-def _leaks(request: Request, dataset: Dataset, target: str) -> dict:
+def _leaks(request: Request, conn, dataset: Dataset, target: str) -> dict:
     """Column name -> ``{"key", "score", "exact"}`` of its leak reason for the column
     ``target`` (the check is cached). Only exact reasons are certain; the others only warn."""
     _, (check, _) = _leak_check(request, dataset, target)
+    known = store.forecast_known(conn, dataset.id, target)
     return {
         s.column: {
             "key": leak_code(s.reason).removeprefix("leak_"),
             "score": s.score,
             "exact": s.reason not in SCORE_REASONS,
         }
-        for s in check.suspects
+        for s in forecast_leaks(check.suspects, known)
     }
 
 
@@ -563,7 +564,7 @@ def dataset_detail(request: Request, conn: Conn, pid: str, did: str) -> Response
     if dataset.type == DatasetType.TRAIN and names:
         kinds = {c.name: c.kind for c in profile.columns}
         target = q.get("target") if q.get("target") in names else _default_target(names, kinds)
-        leaks = _leaks(request, dataset, target)
+        leaks = _leaks(request, conn, dataset, target)
     cpages = max(1, math.ceil(len(profile.columns) / COLUMNS_PER_PAGE))
     cpage = _int_param(q.get("cpage"), 1, 1, cpages)
     columns = profile.columns[(cpage - 1) * COLUMNS_PER_PAGE : cpage * COLUMNS_PER_PAGE]
@@ -657,7 +658,7 @@ def column_detail(request: Request, conn: Conn, pid: str, did: str, name: str) -
         q = request.query_params
         target = q.get("target") if q.get("target") in names else _default_target(names, kinds)
         if target != col.name:
-            leak = _leaks(request, dataset, target).get(col.name)
+            leak = _leaks(request, conn, dataset, target).get(col.name)
     return _view(
         request,
         "column.html",
