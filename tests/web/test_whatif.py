@@ -113,6 +113,18 @@ def test_a_model_whose_training_data_is_gone_has_an_empty_form(make_client):
     assert predicted.status_code == 200 and t("whatif.after") in predicted.text
 
 
+def test_a_prediction_is_not_in_the_operation_history(make_client):
+    world, csrf, url = opened(make_client)
+
+    def recorded():
+        with closing(connect(world.client)) as conn:
+            return [r[0] for r in conn.execute("SELECT action FROM operation_history")]
+
+    before = recorded()
+    assert world.client.post(url, data=fields(world, csrf)).status_code == 200
+    assert recorded() == before
+
+
 def test_the_summary_links_to_the_page(make_client):
     world, _, url = opened(make_client)
     assert url in world.client.get(world.path("/projects/{p}/models/{model}/summary")).text
@@ -136,15 +148,3 @@ def test_what_a_field_stands_for(text, original, numeric, value):
 def test_a_number_field_takes_finite_numbers_only(text):
     with pytest.raises(ValueError):
         _typed(text, 1.0, True)
-
-
-def test_a_prediction_is_not_in_the_operation_history(make_client):
-    world, csrf, url = opened(make_client)
-
-    def recorded():
-        with closing(connect(world.client)) as conn:
-            return [r[0] for r in conn.execute("SELECT action FROM operation_history")]
-
-    before = recorded()
-    assert world.client.post(url, data=fields(world, csrf)).status_code == 200
-    assert recorded() == before
