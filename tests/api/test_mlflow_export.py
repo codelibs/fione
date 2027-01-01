@@ -21,6 +21,7 @@ import pytest
 from api_helpers import add_user, bearer, connect, iris_frame, login, store_model
 from fione.auth.roles import Role
 from fione.engine.artifact import load_model
+from fione.models import mlflow_export
 from fione.models import service as models
 from fione.predict.batch import batch_predict
 from fione.projects import service as projects
@@ -127,7 +128,9 @@ def used(modules: set[str]) -> set[str]:
     """The distributions the imported modules come from."""
     by_module = packages_distributions()
     names = {m.split(".")[0] for m in modules} - {"fione"}
-    return {canonical(d) for m in names for d in by_module.get(m, [])}
+    found = {canonical(d) for m in names for d in by_module.get(m, [])}
+    # requirements.txt names xgboost, whichever build of it this platform installs
+    return {"xgboost" if d == "xgboost-cpu" else d for d in found}
 
 
 def canonical(name: str) -> str:
@@ -237,3 +240,16 @@ def test_a_model_that_needs_a_text_embedding_backend_is_not_exported(world):
     assert f"{base}/export/mlflow" not in client.get(base).text
     page = client.get(base + "/export/mlflow")
     assert page.status_code == 409 and "text/html" in page.headers["content-type"]
+
+
+def test_requirements_name_xgboost_where_only_its_cpu_build_is_installed(monkeypatch):
+    """Linux installs ``xgboost-cpu``; the directory asks for ``xgboost``, which every
+    platform has, at the same version."""
+
+    def installed(name):
+        if name == "xgboost":
+            raise PackageNotFoundError(name)
+        return {"xgboost-cpu": "9.8.7"}.get(name, "1.0")
+
+    monkeypatch.setattr(mlflow_export, "version", installed)
+    assert "xgboost==9.8.7" in mlflow_export._texts()["requirements.txt"].splitlines()

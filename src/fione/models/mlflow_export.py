@@ -14,7 +14,7 @@ import re
 import tempfile
 import zipfile
 from collections.abc import Iterator
-from importlib.metadata import version
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 import fione
@@ -70,10 +70,19 @@ def folder_name(record: ModelRecord) -> str:
     return f"{slug or 'model'}-{record.id}"
 
 
+def _version(name: str) -> str:
+    try:
+        return version(name)
+    except PackageNotFoundError:
+        if name != "xgboost":
+            raise
+        return version("xgboost-cpu")  # the CPU-only build, which Linux installs
+
+
 def _texts() -> dict[str, str]:
     """The files that describe the directory, by path. JSON is valid YAML."""
     python = platform.python_version()
-    requirements = [f"{name}=={version(name)}" for name in LIBRARIES] + [MLFLOW]
+    requirements = [f"{name}=={_version(name)}" for name in LIBRARIES] + [MLFLOW]
     mlmodel = {
         "flavors": {
             "python_function": {
