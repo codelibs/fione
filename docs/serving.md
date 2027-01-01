@@ -25,7 +25,7 @@ docker build -f docker/Dockerfile.serving --build-arg FIONE_IMAGE_TAG=dev \
     -t ghcr.io/codelibs/fione-serving:dev .
 ```
 
-The image is about 1.7 GB: it carries the same machine-learning libraries as Fione.
+The image is about 1.3 GB on arm64: it carries the same machine-learning libraries as Fione.
 
 ## Run a model
 

@@ -27,7 +27,9 @@ dependencies = [
     # check that file (and its test) before allowing a newer minor version.
     "starlette>=1.9.0,<1.12",
     "uvicorn>=0.54.0",
-    "xgboost>=3.4.1",
+    # The CPU-only build, without NVIDIA's NCCL library; there is none for macOS.
+    "xgboost-cpu>=3.4.1; sys_platform != 'darwin'",
+    "xgboost>=3.4.1; sys_platform == 'darwin'",
     "openpyxl>=3.1.5",
     "pg8000>=1.31.8",
     "pymysql>=1.2.4",

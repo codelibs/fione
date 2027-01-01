@@ -446,17 +446,11 @@ What this release does not do, or does with a catch. Japanese summary at the end
 
 - **One process only.** Run the `fione` service with one worker and do not scale it (see
   [Configuration](configuration.md#one-worker-process)).
-- **The images are large**: about 1.65 GB (`fione`) and 1.7 GB (`fione-serving`), mostly the
+- **The images are large**: about 1.65 GB (`fione`) and 1.3 GB (`fione-serving`) on arm64, mostly the
   machine-learning libraries.
 - **Release images are for amd64 and arm64.** On a version tag the release workflow publishes
   the `fione` and `fione-serving` images; on other platforms, build them from the repository. The
   workflow does not wait for the tests of the tagged commit: tag only commits whose CI has passed.
-- **On Linux, XGBoost brings NVIDIA's NCCL library** (`nvidia-nccl-cu13`, about 350 MB of the
-  `fione` and `fione-serving` images), although Fione trains on CPUs only. Its package metadata
-  declares the licence `LicenseRef-NVIDIA-Proprietary`, while the licence file inside the
-  wheel is a BSD-3-Clause-style text; the licence check reports it for review rather than as
-  allowed. Review it before redistributing the images. The CPU-only `xgboost-cpu` package
-  (Apache-2.0, no NCCL) has no macOS wheels, so it is not used.
 - **Base images are pinned by tag, not by digest**, so a rebuild can pick up a patched base
   image.
 - **Models are tied to the image tag.** Fione Serving loads only models trained by an image of
@@ -585,8 +579,7 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - 学習・バッチ予測・Python モジュールはデータセット全体をメモリに読み込みます。16 コアの Mac で、150 MB の CSV（20 万行 × 42 列）で最大約 1.9 GB、750 MB の CSV（100 万行 × 42 列）で約 2.5 GB でした（うち約 1.5〜1.7 GB はデータの大きさによらない分）。メモリは 4 GB 以上を目安にしてください。Linear と DeepLearning は文字列列を最大 15 列に展開したコピー（分割ごとにさらにコピー）を使うため、そのコピーが 1 億セルを超えるときは、通知を出してこの 2 種類を実行から外します。
 - CV のスコアはやや楽観的です（早期終了とアンサンブルの重みが同じ fold の予測で決まるため）。正直な数値は、学習に使わないテストデータで確かめてください。
 - 数値の予測の幅（`predict_lower`〜`predict_upper`）は保証ではありません。学習データと同じような行では、実際の値の約 9 割がこの幅に入ります。幅はどの行でも同じで、当てやすい行には広すぎ、難しい行には狭すぎます。設定とアンサンブルを選んだのと同じ交差検証の予測から測るため少し狭めになることがあり、行が少ないと幅に入る割合は学習ごとに大きく変わります。学習データと違う行（`time_column` や `cv_group_column` を指定していない場合の、後の期間や新しいグループ）には当てはまりません。MCP の `get_predictions` は幅を返しません。分類、分位点、生存のスコア、`rounded_qwk`、`time_column` を指定したモデル（外れ方が時間とともに変わります）、学習の行や `cv_group_column` のグループが 9 未満のモデルには幅がありません。
-- Linux では XGBoost が NVIDIA の NCCL ライブラリ（`nvidia-nccl-cu13`、イメージ内で約 350 MB）を取り込みます。パッケージのメタデータはライセンスを `LicenseRef-NVIDIA-Proprietary` としており、ホイール内のライセンス文は BSD-3-Clause 型です。イメージを再配布する前に確認してください（CPU 専用の `xgboost-cpu` は macOS 用のホイールがないため使っていません）。
-- 1 プロセス・1 ワーカーで動かしてください。イメージは約 1.65 GB / 1.7 GB で、バージョンのタグで公開するのは amd64 版と arm64 版です（ほかの環境ではリポジトリからビルドしてください。タグは CI が通ったコミットにだけ付けてください）。ベースイメージはタグ固定で、ダイジェスト固定ではありません。
+- 1 プロセス・1 ワーカーで動かしてください。イメージは arm64 で約 1.65 GB / 1.3 GB で、バージョンのタグで公開するのは amd64 版と arm64 版です（ほかの環境ではリポジトリからビルドしてください。タグは CI が通ったコミットにだけ付けてください）。ベースイメージはタグ固定で、ダイジェスト固定ではありません。
 - 日付として読めない値は、どの予測（What if、寄与度、バッチ予測、MCP の `predict`、Fione Serving）でも通知なしに欠損として扱います。
 - モデルはイメージのタグに結び付いています。古い版のモデルが新しい版で読み込める保証はありません。
 - ダークモードは Chrome / Edge 123 以降、Firefox 120 以降、Safari 17.5 以降が必要です。ログインには JavaScript が必要です。簡易・詳細の表示はブラウザごとに記憶されます。
