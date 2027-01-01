@@ -6,7 +6,7 @@ image is the same for every model; the bundle holds only the model files.
 
 ## Get the image
 
-A version tag publishes the image, for amd64 only; otherwise build it from this repository.
+A version tag publishes the image, for amd64 and arm64; you can also build it from this repository.
 It must be built with
 the **same `FIONE_IMAGE_TAG` as the `fione` image** that trained the model, because a model
 records that tag and the serving image refuses models of another tag.

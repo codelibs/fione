@@ -99,7 +99,7 @@ This release covers the core: data, analysis, AutoML, models and their explanati
 predictions, serving, jobs, users and sharing, a Python SDK, an MCP server and an optional LLM
 assistant.
 **Planned, not in this release**: ONNX export. A version tag publishes the
-`fione` and `fione-serving` images, for amd64 only; you can also build them from the repository.
+`fione` and `fione-serving` images, for amd64 and arm64; you can also build them from the repository.
 
 ## Development
 

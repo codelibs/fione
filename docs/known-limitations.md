@@ -59,7 +59,7 @@ What this release does not do, or does with a catch. Japanese summary at the end
   A model export comes back as trusted only if this installation wrote a mark of trust under
   its signature when it exported a trusted model; editing the files cannot add the mark. An
   export signed here without the mark (of an unverified model, or made without it) is imported
-  as unverified. An installation that does not know the mark refuses an export that has it.
+  as unverified.
 - **A model's diagnostics hold training values.** They keep the class labels and, for
   regression, up to 2,000 actual target values sampled from the training rows, with the
   model's predictions for them. Every reader of the project sees them (the Metrics tab and
@@ -67,9 +67,7 @@ What this release does not do, or does with a catch. Japanese summary at the end
   the training dataset is deleted. The stored explanation likewise keeps category levels and
   class labels after the dataset is gone (it is not exported). The model file and the serving
   bundle carry no diagnostics.
-- **Installs from before model diagnostics existed refuse exports that carry them**
-  ("unexpected fields"). Both are version 20.0.0, so the version does not tell them apart.
-- **Model imports are stricter than before.** A record with a number that is not finite or an
+- **Model imports check the numbers.** A record with a number that is not finite or an
   integer beyond the range of a float anywhere in it, diagnostics included, or with diagnostics
   that have unknown fields or nest deeper than training writes them, is refused. Exports never
   hold such values.
@@ -265,9 +263,6 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - **Contributions of a calibrated model** are those of the probabilities before the
   temperature, with what the temperature changes shared among the columns in proportion to the
   size of their contributions. They still add up to the prediction.
-- **A calibrated model needs this version.** An older installation refuses to import it (it does
-  not know the setting), and an older serving image loads it without a warning and gives the
-  probabilities without the temperature.
 - **Contributions are approximations.** Each row's contributions (on the result page, through
   the API, in batch predictions and from Fione Serving) add up to the prediction (before it is
   rounded, for a model that predicts whole numbers), to rounding,
@@ -340,8 +335,7 @@ What this release does not do, or does with a catch. Japanese summary at the end
   rules have no job, so none are made from such data.
 - **The rules of a very wide table come from a sample**: at most 10 million values of rows ×
   inputs (a column of categories counts once per category), but at least 20 rows.
-- **The web process now loads models.** Before explanations, it never loaded a model file.
-  Now it loads trusted models to explain on request: the reasons for the first 5 rows when a
+- **The web process loads models.** It loads trusted models to explain on request: the reasons for the first 5 rows when a
   prediction's result page is opened, contributions of up to 100 rows, and the partial
   dependence of one column. Viewers can ask for these. Up to 2 models and 512 MiB of model
   files stay loaded.
@@ -454,8 +448,8 @@ What this release does not do, or does with a catch. Japanese summary at the end
   [Configuration](configuration.md#one-worker-process)).
 - **The images are large**: about 1.65 GB (`fione`) and 1.7 GB (`fione-serving`), mostly the
   machine-learning libraries.
-- **Release images are amd64 only.** On a version tag the release workflow publishes the
-  `fione` and `fione-serving` images; on other platforms, build them from the repository. The
+- **Release images are for amd64 and arm64.** On a version tag the release workflow publishes
+  the `fione` and `fione-serving` images; on other platforms, build them from the repository. The
   workflow does not wait for the tests of the tagged commit: tag only commits whose CI has passed.
 - **On Linux, XGBoost brings NVIDIA's NCCL library** (`nvidia-nccl-cu13`, about 350 MB of the
   `fione` and `fione-serving` images), although Fione trains on CPUs only. Its package metadata
@@ -558,20 +552,19 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - TextEmbedding は、学習と予測をする場所にテキストのベクトルが必要です。`torch_lm` バックエンドは torch、transformers、モデルがある場所（Fione のコンテナの中ではありません）で動き、それ以外ではキャッシュにすべてのテキストのベクトルがなければ、学習は最初に止まり、キャッシュにないテキストの予測は失敗します。学習中はすべての行のベクトルがメモリに載り（幅 2,560 の層で 1 行あたりディスクで約 5 KB、学習中は 32 ビットで約 10 KB）、行が多いと試行が遅くなります。`embedding_extra` のモデルを増やすと、その分のベクトルが学習中のメモリに載ります。メモリに置くモデルは一度に 1 つなので、キャッシュにないテキストの予測では、予測のたびに各モデルを順に読み込みます。設定はエンジン（`TrainConfig`。REST API はそのまま渡します）にあり、学習フォームとアシスタントにはまだありません。
 - 複数期間先の予測（`forecast_rows` モジュール）は、日付の列、系列を識別する列、予測する数値の列と、`known` に指定した列を使います。`known` には、その日付より前に値が決まる列（価格表、予定している販促、暦など）だけを指定してください。後から測る値（来客数など）を指定するとスコアが大幅に高く出て、予測する期間の値もありません。目的の列の値を繰り返す `known` の列は学習画面と学習設定の提案で外します。目的の列の値を繰り返すと報告するのも（データの画面、アシスタント、REST のプロファイル）この `known` の列だけです。強く連動するだけの列（定数倍など）は入力に残り、警告が出るにとどまります（出ないこともあります）。そのほかの列は使いません。`by` の列は系列の中で値が変わらないものにしてください（変わると系列が分かれます）。日付は時刻のない日で、系列ごとに 1 期間 1 行、全系列で同じ間隔（日次、週次、暦の月次など）が必要です。間隔は日付の差の最小値です。日付が 2 つ以上ある系列は、その間隔で隣り合う日付が必要です（日次の中の週次の系列や、連続する 2 期間が一度もない系列は拒否します）。その間隔の差が全体の 1 割未満の表も拒否します。日付が 1 つの系列は予測だけして、学習用の行は作りません。時間単位の予測はできません。営業日だけのデータは日次として読み、土日は空の期間になって予測もされます。学習では必ず「行の時間順」（`time_column`）に日付の列を指定し、グループの列は指定しないでください（指定がないとスコアが大幅に高く出ます）。先の期間ほど交差検証はやや楽観的なので、直近の期間を除いた履歴から予測して実績と比べるのが正確です。木のモデルは学習した値を超える予測をしないため、伸び続ける系列は低めに予測されることがあります。学習用の行数はおよそ「履歴の行数 × 予測期間」になり、モジュールのセル数の上限を超える結果は拒否します。
 - 確率を較正したモデルの寄与度は、較正前の確率の寄与度に、較正で変わる分を各列の寄与度の大きさに比例して配分したものです。合計は予測値に一致します。
-- 確率を較正したモデルは、古いインストールではインポートできません（設定を認識できないため）。古いサービングイメージは警告なしに読み込みますが、較正前の確率を返します。
 - 寄与度は近似です。各行の寄与度は予測値（整数を予測するモデルでは丸める前の値。分類では確率、回帰では目的変数の単位。log-odds ではありません）に丸め誤差の範囲で一致しますが、各ライブラリの TreeSHAP（RandomForest と ExtraTrees は Saabas、Linear と LinearSpline と TextLinear（と LinearBoost、LinearOpen、LinearValues の線形部分。木の部分は TreeSHAP。値ごとの列は元の列にまとめます）は係数×平均からの差、DeepLearning は平均からの積分勾配）を確率に変換してアンサンブルで合成したもので、厳密な Shapley 値ではありません。説明するのは 1 行につき 1 つの出力です（2 クラスでは 2 番目のクラス、それ以上では予測したクラス、回帰では値）。
 - 交差検証のスコアは、数百行のデータではかなり高く出ることがあります。同じ学習を繰り返しても同程度ずれることがあり、その場合は通知でお知らせします。
-- 派生特徴量（文字列の語と話題、件数、和・比、グループ平均など）は、元の列にまとめて寄与度・重要度を数えます。複数の列から作る特徴量は、それらの列に等分します。このバージョンで学習したモデルは、派生特徴量の有無にかかわらず、それより前のインストールで使わないでください（警告なしに読み込めますが、予測や説明が正しくなくなります）。派生特徴量を採用するかの判定は、交差検証と同じ行を（別の分割と厳しい基準で）使うため、学習のスコアはやや楽観的です。小さいデータでは損失の 1% 程度の本物の改善でも基準を満たさず、採用されないことがあります。
+- 派生特徴量（文字列の語と話題、件数、和・比、グループ平均など）は、元の列にまとめて寄与度・重要度を数えます。複数の列から作る特徴量は、それらの列に等分します。派生特徴量を採用するかの判定は、交差検証と同じ行を（別の分割と厳しい基準で）使うため、学習のスコアはやや楽観的です。小さいデータでは損失の 1% 程度の本物の改善でも基準を満たさず、採用されないことがあります。
 - 説明には学習データが必要です。インポートしたモデルや学習データを削除したモデルは、「説明」タブの「説明を計算」で、列のそろったデータセットを選んでください。説明ジョブが保存するのは、最大 1,000 行の寄与度による重要度と、上位 10 列の部分依存です。曲線のグリッドは 1 万行のサンプルから作り、そのうち 300 行（列の多いモデルではもっと少なく）で平均します。1 MiB を超える結果は、目印なしで削られます。
 - テキストが長いと、説明が読む行数は少なくなります（テキストの特徴量は長さに応じて時間がかかるため）。1 回の説明で読むのは、100 文字を超える値の合計で約 400 万文字までです。部分依存はより少ない行で平均し（グリッドの点ごとに各行を読み直します）、説明ジョブの重要度とルールはより少ない行（ルールは最低 21 行）から作り、結果画面は先頭の行のうち少ない行だけに理由を付けます。`POST /api/v1/models/{id}/contributions` は、受け付ける行数を示して 422 を返します。テキストを途中で切ることはありません。最も少ない行数でも約 1,600 万文字を超える場合（部分依存は 1 行をグリッドの点の数だけ読むため、1 行が 100 万文字未満でも超えることがあります）、画面と API は断ります（API は 422）。説明ジョブはそのまま読みます。ルールにはジョブがないため、そのようなデータからは作れません。列が非常に多い表のルールはサンプルから作ります（行 × 入力で 1,000 万まで。カテゴリ列は値ごとに数えます。最低 20 行）。
-- この環境が署名していないモデルを管理者が信頼して取り込むと、未確認の印が付きます。モデルのエクスポートが信頼済みとして戻るのは、このインストールが、信頼済みのモデルをエクスポートするときに署名の対象として信頼の印を書いた場合だけです。ファイルを編集しても印は付けられません。このインストールが署名した印のないエクスポート（未確認のモデルのもの、印なしで作ったもの）は、未確認として取り込みます。この印を知らないインストールは、印のあるエクスポートを拒否します。
+- この環境が署名していないモデルを管理者が信頼して取り込むと、未確認の印が付きます。モデルのエクスポートが信頼済みとして戻るのは、このインストールが、信頼済みのモデルをエクスポートするときに署名の対象として信頼の印を書いた場合だけです。ファイルを編集しても印は付けられません。このインストールが署名した印のないエクスポート（未確認のモデルのもの、印なしで作ったもの）は、未確認として取り込みます。
 - 部分依存のグリッドは 2〜98 パーセンタイルまでで、数値の列には欠損値の点がありません。時刻は UTC です。学習で見なかったカテゴリもグリッドに入ることがあります。その場で計算する曲線はグリッドも平均も最大 300 行から作るので、保存した曲線と点が少し違うことがあります。
-- Web プロセスがモデルを読み込むようになりました（閲覧者の操作でも）。結果画面での先頭 5 行の理由、最大 100 行の寄与度、1 列の部分依存を、サーバー全体で 1 件ずつ計算します。待てるのは 4 件まで、最大 15 秒で、それ以外はすぐに「混雑」（HTTP 503）になります。読み込んだままにするのは 2 モデル・512 MiB までです。ファイルが 512 MiB を超えるモデル、信頼を確認していないインポート、行 × クラス × 列が多すぎるモデルはそこでは断り、書き込み権限が必要な説明ジョブでだけ説明します。列が数千あるデータセットでは、部分依存 1 回の読み込みだけで数百 MiB 使うことがあります。説明ジョブはジョブ一覧に出ますが、ダッシュボードの最近のジョブには出ません。
+- Web プロセスはモデルを読み込みます（閲覧者の操作でも）。結果画面での先頭 5 行の理由、最大 100 行の寄与度、1 列の部分依存を、サーバー全体で 1 件ずつ計算します。待てるのは 4 件まで、最大 15 秒で、それ以外はすぐに「混雑」（HTTP 503）になります。読み込んだままにするのは 2 モデル・512 MiB までです。ファイルが 512 MiB を超えるモデル、信頼を確認していないインポート、行 × クラス × 列が多すぎるモデルはそこでは断り、書き込み権限が必要な説明ジョブでだけ説明します。列が数千あるデータセットでは、部分依存 1 回の読み込みだけで数百 MiB 使うことがあります。説明ジョブはジョブ一覧に出ますが、ダッシュボードの最近のジョブには出ません。
 - バッチ予測で「各予測の内訳を含める」を選ぶと付く列は `contrib_<列>` と `contrib_bias`（入力に `bias` という列があると `contrib_bias_2`）で、その後ろに、行の予測を大きく動かした入力の名前 `reason_1`〜`reason_3`(入力が 3 未満のモデルではその数まで)と大きさ `reason_<i>_effect` が付きます(大きさが 0 の入力は、その行の予測を動かしていません)。名前がぶつかる入力列は `input_<名前>` になります。1 行あたり入力の列数 + 1 個の float64 の列が増え（2,000 列のモデルで 10 万行なら約 1.6 GB）、最大 10 万行、4 スレッドまで（Linear、TextLinear、DeepLearning は数値ライブラリ任せ）で計算するので、通常の予測よりかなり遅くなります。
 - 診断（指標タブ）は学習時の out-of-fold 予測から作るため、CV のスコアと同じくやや楽観的です。20 万行を超えるとランダムサンプルから作ります。
 - モデルの診断には学習データの値が含まれます（クラスのラベルと、回帰では学習行から抜き出した最大 2,000 件の実際の値とその予測値）。プロジェクトを読めるすべての人に見え、モデルのエクスポートにも入り、学習データを削除しても残ります。保存した説明も、カテゴリやクラスのラベルをデータセット削除後も保持します（エクスポートはされません）。モデルファイルとサービング用ファイルには診断は入りません。
-- 診断を持つエクスポートは、診断の機能より前のインストールでは読み込めません（どちらもバージョン 20.0.0 で区別できません）。インポートは、有限でない数や float の範囲を超える整数（診断の中も含め、どこにあっても）、未知の項目や深すぎる入れ子を持つ診断を拒否するようになりました。
-- リークとして既定でチェックを外す（アシスタントの学習の提案でも除外する）のは完全なもの（予測する列と同じ列、値で答えが決まる列、予測する列の値と同じ名前のフォルダーを含むパスの列（文書の ZIP で `folder` を予測するときの `path`））だけです（行の ID の列はこれまでどおり ID としてチェックを外します）。スコアによる疑い（単独で答えをよく当てる列、並び順や欠損が答えに沿う列、相関 |r| ≥ 0.99 の列。相関の列は以前はチェックを外していました）は注意を出すだけで、チェックされたままです。
+- インポートは、有限でない数や float の範囲を超える整数（診断の中も含め、どこにあっても）、未知の項目や深すぎる入れ子を持つ診断を拒否します。
+- リークとして既定でチェックを外す（アシスタントの学習の提案でも除外する）のは完全なもの（予測する列と同じ列、値で答えが決まる列、予測する列の値と同じ名前のフォルダーを含むパスの列（文書の ZIP で `folder` を予測するときの `path`））だけです（行の ID の列は ID としてチェックを外します）。スコアによる疑い（単独で答えをよく当てる列、並び順や欠損が答えに沿う列、相関 |r| ≥ 0.99 の列）は注意を出すだけで、チェックされたままです。
 - リークのスコアは注意であり、どちらの向きにも間違えます。強い正当な列が疑われることも、リークを見逃すこともあります。すでに 0.89〜0.95 の列がある場合は 0.99 以上だけが注意になり、値の 1% が違う答えのコピー（0.987）は報告されません。一方のクラスで常に 0 の列（もう一方の 80% だけ値がある金額など）は最大 0.90 で、報告されません。回帰のリークは約 5,000 行未満ではほとんど見逃します。101 クラス以上の目的変数にはスコアがなく、画面にもそう表示されません。200 行未満のデータセットは採点せず、3 秒で打ち切ると、採点しなかった列があることを表示します。
 - 予測する数値が、ある数値の列に、いくつかのカテゴリ列で決まる率を掛けたものに見える場合（通貨と期間で決まる率を掛けた金額など）は、提案と分析画面が注意を出します（0 より大きい数値の目的変数、カテゴリは 2〜300 種類で組み合わせごとに平均 20 行以上、カテゴリが比の変動の 90% 以上、目的変数の対数の変動の 99% 以上を説明し、カテゴリだけでは 90% 以下しか説明しない場合）。目的変数と相関の高い数値列から 15 列、最大 5 万行を 1 秒まで探し、時間で打ち切った結果は保存しません（非常に列の多い表は調べないことがあります）。差や和、ノイズが 20% 以上の率、3 列で決まる率は見つけません。列は自動では除外されず、分析画面でチェックを外すと注意が消えます。学習の実行中は調べません。
 - 予測する数値が、2 つの数値の列の積や比（の一定倍）に見える場合（面積あたりの価格に面積を掛けた価格など）は、提案と分析画面が注意を出します（値が 21 種類以上あり、中央値の 5% 以内の行が半分以下の目的変数で、3 つとも 0 より大きい行の 90% 以上が 5% 以内に収まり、その 3 つの値の組み合わせが 1,000 通り以上ある場合。単位は問いません）。目的変数と対数で相関の高い数値列から 15 列を組にし、最大 3 組を挙げます。最大 5 万行を 1 秒まで探します。どちらかの列だけで目的変数の一定倍に見える組（その行の半分以上）は挙げません。和や 3 列の積、ノイズが 5% 以上のものは見つけません。列は自動では除外されず、予測時にも分かる組（数量と単価から求めた金額など）も挙げます。分析画面では、組の両方の列がチェックされている間だけ注意を出します。学習の実行中は調べません。
@@ -593,7 +586,7 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - CV のスコアはやや楽観的です（早期終了とアンサンブルの重みが同じ fold の予測で決まるため）。正直な数値は、学習に使わないテストデータで確かめてください。
 - 数値の予測の幅（`predict_lower`〜`predict_upper`）は保証ではありません。学習データと同じような行では、実際の値の約 9 割がこの幅に入ります。幅はどの行でも同じで、当てやすい行には広すぎ、難しい行には狭すぎます。設定とアンサンブルを選んだのと同じ交差検証の予測から測るため少し狭めになることがあり、行が少ないと幅に入る割合は学習ごとに大きく変わります。学習データと違う行（`time_column` や `cv_group_column` を指定していない場合の、後の期間や新しいグループ）には当てはまりません。MCP の `get_predictions` は幅を返しません。分類、分位点、生存のスコア、`rounded_qwk`、`time_column` を指定したモデル（外れ方が時間とともに変わります）、学習の行や `cv_group_column` のグループが 9 未満のモデルには幅がありません。
 - Linux では XGBoost が NVIDIA の NCCL ライブラリ（`nvidia-nccl-cu13`、イメージ内で約 350 MB）を取り込みます。パッケージのメタデータはライセンスを `LicenseRef-NVIDIA-Proprietary` としており、ホイール内のライセンス文は BSD-3-Clause 型です。イメージを再配布する前に確認してください（CPU 専用の `xgboost-cpu` は macOS 用のホイールがないため使っていません）。
-- 1 プロセス・1 ワーカーで動かしてください。イメージは約 1.65 GB / 1.7 GB で、バージョンのタグで公開するのは amd64 版だけです（ほかの環境ではリポジトリからビルドしてください。タグは CI が通ったコミットにだけ付けてください）。ベースイメージはタグ固定で、ダイジェスト固定ではありません。
+- 1 プロセス・1 ワーカーで動かしてください。イメージは約 1.65 GB / 1.7 GB で、バージョンのタグで公開するのは amd64 版と arm64 版です（ほかの環境ではリポジトリからビルドしてください。タグは CI が通ったコミットにだけ付けてください）。ベースイメージはタグ固定で、ダイジェスト固定ではありません。
 - 日付として読めない値は、どの予測（What if、寄与度、バッチ予測、MCP の `predict`、Fione Serving）でも通知なしに欠損として扱います。
 - モデルはイメージのタグに結び付いています。古い版のモデルが新しい版で読み込める保証はありません。
 - ダークモードは Chrome / Edge 123 以降、Firefox 120 以降、Safari 17.5 以降が必要です。ログインには JavaScript が必要です。簡易・詳細の表示はブラウザごとに記憶されます。
