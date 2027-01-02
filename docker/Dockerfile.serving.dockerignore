@@ -2,4 +2,6 @@
 !pyproject.toml
 !uv.lock
 !src
+!LICENSE
+!NOTICE
 **/__pycache__
