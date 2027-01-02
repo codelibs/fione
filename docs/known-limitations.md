@@ -456,7 +456,7 @@ What this release does not do, or does with a catch. Japanese summary at the end
 - **Models are tied to the image tag.** Fione Serving loads only models trained by an image of
   the same tag, and a model trained by an older version is not guaranteed to load in a newer
   one.
-- **Starlette is pinned below 1.11**: the upload handling uses Starlette internals that must be
+- **Starlette is pinned below 1.12**: the upload handling uses Starlette internals that must be
   checked before allowing a newer version.
 
 ## The assistant and MCP

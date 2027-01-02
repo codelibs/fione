@@ -40,6 +40,7 @@ RUN uv sync --frozen --no-dev --no-install-project \
     --no-install-package protobuf
 
 COPY src/ src/
+COPY --chmod=0644 LICENSE NOTICE /app/
 # COPY keeps the modes of the checkout: one made under a strict umask (077) would leave the
 # code unreadable to the user the image runs as (every start fails to import fione); the modes
 # are set either way, so a loose one (000) leaves no code that user can write.
@@ -56,6 +57,10 @@ ENV PATH="/app/.venv/bin:$PATH" \
     HOME=/tmp/serving \
     FIONE_IMAGE_TAG=${FIONE_IMAGE_TAG} \
     FIONE_MODEL_DIR=/model
+
+LABEL org.opencontainers.image.source="https://github.com/codelibs/fione" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.version="${FIONE_IMAGE_TAG}"
 
 USER 10001
 EXPOSE 8080

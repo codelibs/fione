@@ -123,13 +123,14 @@ The end-to-end tests need Chromium for Playwright once: `uv run playwright insta
 - Questions: the [Fione forum](https://discuss.codelibs.org/c/fioneen/) (Japanese:
   [discuss.codelibs.org/c/fioneja](https://discuss.codelibs.org/c/fioneja/)).
 - Bugs and suggestions: [GitHub issues](https://github.com/codelibs/fione/issues). Pull requests
-  are welcome.
+  are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
+- Vulnerabilities: report them privately, as [SECURITY.md](SECURITY.md) says.
 - Commercial services for Fione are offered by CodeLibs, Inc., the developer of Fione: see
   [codelibs.co](https://codelibs.co/product/fione.html).
 
 ## Licence
 
-Fione is licensed under the [Apache License 2.0](LICENSE).
+Fione is licensed under the [Apache License 2.0](LICENSE); see also [NOTICE](NOTICE).
 
 Dependencies must be under Apache-2.0, MIT, BSD, ISC, PSF or 0BSD; GPL, LGPL, AGPL and
 non-commercial licences are not allowed, and anything else is decided case by case.
@@ -145,3 +146,20 @@ application itself (no CDN), as listed in [VENDOR.md](src/fione/web/static/vendo
 | Swagger UI (with the libraries bundled in it) | 5.36.0 | Apache-2.0 (bundled: MIT, BSD-3-Clause, Apache-2.0) |
 
 The Compose stack also runs SeaweedFS (Apache-2.0) and, with the `ollama` profile, Ollama (MIT).
+
+### Third-party software
+
+Besides the libraries above, the container images hold:
+
+- the Python packages locked in `uv.lock`, with the licence files their wheels include
+  (CatBoost's has none; it is under Apache-2.0, the text in `/app/LICENSE`). Most are under
+  permissive licences; `certifi` and `tqdm` are under MPL-2.0 (tqdm also MIT), used unmodified.
+  Some wheels, such as NumPy and SciPy, bundle GCC runtime libraries (GPL-3.0 with the GCC
+  runtime exception; libquadmath: LGPL-2.1);
+- in the `fione-serving` image, the `uv` tool (Apache-2.0 or MIT);
+- in the `fione` image, the DINOv2 ViT-S/14 network of Meta AI (Apache-2.0, see
+  [its notice](docker/image-model-NOTICE)) and SudachiDict, which includes parts of UniDic
+  (BSD-3-Clause) and NEologd (see [its notice](docker/sudachidict-NOTICE));
+- a Debian base system with the Python runtime. Its packages, some under the GPL and LGPL, keep
+  their licence texts in `/usr/share/doc/*/copyright`; their sources are published at
+  [snapshot.debian.org](https://snapshot.debian.org/).

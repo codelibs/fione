@@ -56,6 +56,9 @@ ADD --chmod=0644 --checksum=sha256:f22797eabf810a75e41de68d378541ebea372122b25c4
 COPY --chmod=0644 docker/image-model-NOTICE /app/models/NOTICE
 COPY --chmod=0644 LICENSE /app/models/LICENSE
 COPY --from=build /app /app
+# Fione's own licence, and the notices of the dictionary that its package leaves out.
+COPY --chmod=0644 LICENSE NOTICE /app/
+COPY --chmod=0644 docker/sudachidict-NOTICE /app/
 COPY --chmod=0755 docker/fione-entrypoint.sh /usr/local/bin/fione-entrypoint
 
 WORKDIR /app
@@ -67,6 +70,10 @@ ENV PATH="/app/.venv/bin:$PATH" \
     TMPDIR=/data/tmp \
     FIONE_IMAGE_MODEL_PATH=/app/models/dinov2-small.onnx \
     FIONE_IMAGE_TAG=${FIONE_IMAGE_TAG}
+
+LABEL org.opencontainers.image.source="https://github.com/codelibs/fione" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.version="${FIONE_IMAGE_TAG}"
 
 USER 10001
 EXPOSE 8080

@@ -6,7 +6,9 @@
 !src
 !docker/fione-entrypoint.sh
 !docker/image-model-NOTICE
+!docker/sudachidict-NOTICE
 !LICENSE
+!NOTICE
 
 # Never in the image, even inside the paths above.
 **/__pycache__
