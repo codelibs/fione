@@ -198,6 +198,9 @@ the model records):
 docker pull ghcr.io/codelibs/fione-serving:20.0.0
 ```
 
+If you built Fione yourself, build the serving image too: see
+[Fione Serving](serving.md#get-the-image).
+
 Then, in the directory where you downloaded the bundle:
 
 ```sh
@@ -1634,7 +1637,8 @@ docker compose -f docker/compose.yaml --env-file docker/.env down
 
 `down -v` would delete the volumes, and with them every project, model and user.
 
-Back up while it is stopped, into two archives in the current directory:
+Back up while it is stopped, into two archives in the current directory (if your `FIONE_IMAGE_TAG`
+is not `20.0.0`, use your tag in place of `20.0.0` in these commands and the ones to restore):
 
 ```sh
 docker run --rm -u 0 -v fione_fione-data:/data:ro --entrypoint tar ghcr.io/codelibs/fione:20.0.0 czf - -C /data . > fione-data.tgz

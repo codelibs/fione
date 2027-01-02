@@ -145,7 +145,7 @@ Used by `docker/compose.yaml` (see `docker/.env.example`).
 | `FIONE_S3_ACCESS_KEY` | yes | The S3 identity shared by Fione and SeaweedFS. Generate it, for example `openssl rand -hex 16`. |
 | `FIONE_S3_SECRET_KEY` | yes | Its secret, for example `openssl rand -hex 32`. |
 | `FIONE_SETUP_TOKEN` | no | A fixed first-administrator token (see above). |
-| `FIONE_IMAGE_TAG` | no | The tag every image is built with (default `dev`). |
+| `FIONE_IMAGE_TAG` | no | The tag of the images to download or build (default `dev`, which is not published). |
 | `FIONE_PORT` | no | The host port of the web UI (default `8080`, on 127.0.0.1). |
 | `FIONE_PUBLIC_URL` | no | Fione's origin as browsers reach it, passed to Fione (see above). |
 | `FIONE_DATABASE_CONNECTIONS` | no | Passed to Fione (see above). Put the JSON on one line in single quotes. |
