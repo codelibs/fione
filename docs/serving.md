@@ -6,10 +6,15 @@ image is the same for every model; the bundle holds only the model files.
 
 ## Get the image
 
-A version tag publishes the image, for amd64 and arm64; you can also build it from this repository.
-It must be built with
-the **same `FIONE_IMAGE_TAG` as the `fione` image** that trained the model, because a model
-records that tag and the serving image refuses models of another tag.
+Images are published for amd64 and arm64:
+
+```sh
+docker pull ghcr.io/codelibs/fione-serving:20.0.0
+```
+
+The serving image must have the **same tag as the `fione` image** that trained the model, because a
+model records that tag and the serving image refuses models of another tag. If you build Fione from
+this repository, build the serving image too, with the same `FIONE_IMAGE_TAG`.
 
 With Docker Compose, from the repository root (the tag comes from `docker/.env`, default
 `dev`):
@@ -31,10 +36,10 @@ The image is about 1.3 GB on arm64: it carries the same machine-learning librari
 
 On the model's **Prediction summary** page, the *Serve it from your own system* card offers
 **Download the serving bundle** and shows the command to run. For a model trained by an image
-tagged `dev` it reads:
+tagged `20.0.0` it reads:
 
 ```sh
-docker run --rm -p 8081:8080 -e FIONE_SERVING_API_KEY -v "$PWD/model:/model:ro" ghcr.io/codelibs/fione-serving:dev
+docker run --rm -p 8081:8080 -e FIONE_SERVING_API_KEY -v "$PWD/model:/model:ro" ghcr.io/codelibs/fione-serving:20.0.0
 ```
 
 Run it where you unpacked the bundle: the zip holds a `model/` directory with
@@ -42,7 +47,7 @@ Run it where you unpacked the bundle: the zip holds a `model/` directory with
 
 ```sh
 unzip fione-serving-*.zip
-docker run --rm -p 8081:8080 -e FIONE_SERVING_API_KEY -v "$PWD/model:/model:ro" ghcr.io/codelibs/fione-serving:dev
+docker run --rm -p 8081:8080 -e FIONE_SERVING_API_KEY -v "$PWD/model:/model:ro" ghcr.io/codelibs/fione-serving:20.0.0
 ```
 
 The API listens on port 8080 in the container (`-p 8081:8080` publishes it on 8081, on every
@@ -65,7 +70,7 @@ Set `FIONE_SERVING_API_KEY` to require a key. Use a long random value, printable
 
 ```sh
 export FIONE_SERVING_API_KEY="$(openssl rand -hex 32)"
-docker run --rm -p 8081:8080 -e FIONE_SERVING_API_KEY -v "$PWD/model:/model:ro" ghcr.io/codelibs/fione-serving:dev
+docker run --rm -p 8081:8080 -e FIONE_SERVING_API_KEY -v "$PWD/model:/model:ro" ghcr.io/codelibs/fione-serving:20.0.0
 ```
 
 `-e FIONE_SERVING_API_KEY` passes the variable of your shell to the container, so `export` it;

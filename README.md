@@ -50,12 +50,16 @@ Documentation: [fione.codelibs.org](https://fione.codelibs.org/) (English) and
 ## Quick start
 
 ```sh
-git clone https://github.com/codelibs/fione.git && cd fione
+git clone --branch v20.0.0 https://github.com/codelibs/fione.git && cd fione
 printf 'FIONE_S3_ACCESS_KEY=%s\nFIONE_S3_SECRET_KEY=%s\n' "$(openssl rand -hex 16)" "$(openssl rand -hex 32)" > docker/.env
-docker compose -f docker/compose.yaml --env-file docker/.env up -d --build --wait
+echo 'FIONE_IMAGE_TAG=20.0.0' >> docker/.env
+docker compose -f docker/compose.yaml --env-file docker/.env up -d --no-build --wait
 docker compose -f docker/compose.yaml --env-file docker/.env logs fione | grep "Setup token"
 # open http://127.0.0.1:8080/ and create the administrator with that token
 ```
+
+This starts the published images (amd64 and arm64). To build them from the repository instead,
+leave out the `FIONE_IMAGE_TAG` line and use `--build` in place of `--no-build`.
 
 The full walk-through, with a sample dataset: [Quick start](docs/quickstart.md).
 
