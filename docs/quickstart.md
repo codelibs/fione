@@ -5,19 +5,24 @@ From nothing to a trained model, a prediction file and a running prediction API,
 ## What you need
 
 - Docker with Compose v2 (Docker Desktop, or Docker Engine with the compose plugin).
-- About 6 GB of disk space for the images and their build cache, plus room for your data.
+- About 3 GB of disk space for the images (`fione` and SeaweedFS), 1.3 GB more for Fione Serving,
+  plus room for your data.
 - `git`, `openssl`, `unzip` and `curl`.
 - A recent browser: Chrome or Edge 123+, Firefox 120+ or Safari 17.5+ (older ones get the
   light theme only).
 
-The images are built on your machine from this repository, on amd64 or arm64 (Apple silicon).
+The images `ghcr.io/codelibs/fione:20.0.0` and `ghcr.io/codelibs/fione-serving:20.0.0` are published for
+amd64 and arm64 (Apple silicon). To build them from this repository instead, leave out the
+`FIONE_IMAGE_TAG` line below and use `--build` in place of `--no-build`; allow about 6 GB of disk
+space for that.
 
 ## 1. Get Fione and set its secrets
 
 ```sh
-git clone https://github.com/codelibs/fione.git
+git clone --branch v20.0.0 https://github.com/codelibs/fione.git
 cd fione
 printf 'FIONE_S3_ACCESS_KEY=%s\nFIONE_S3_SECRET_KEY=%s\n' "$(openssl rand -hex 16)" "$(openssl rand -hex 32)" > docker/.env
+echo 'FIONE_IMAGE_TAG=20.0.0' >> docker/.env
 ```
 
 `docker/.env` holds the credentials Fione and its storage (SeaweedFS) share. It is ignored by
@@ -27,13 +32,12 @@ git; keep it private. `docker/.env.example` lists the other optional values (see
 ## 2. Start it
 
 ```sh
-docker compose -f docker/compose.yaml --env-file docker/.env up -d --build --wait
+docker compose -f docker/compose.yaml --env-file docker/.env up -d --no-build --wait
 ```
 
-The first build downloads and installs the machine-learning libraries and takes a few
-minutes. `--wait` returns when both containers are healthy. Fione is then at
-<http://127.0.0.1:8080/> (this machine only; see [Configuration](configuration.md#behind-a-reverse-proxy)
-to serve others).
+The first start downloads the images. `--wait` returns when both containers are healthy. Fione is
+then at <http://127.0.0.1:8080/> (this machine only; see
+[Configuration](configuration.md#behind-a-reverse-proxy) to serve others).
 
 ## 3. Create the administrator
 
@@ -187,18 +191,21 @@ weight column, or a rating given by cut points), its value is not shown next to 
 ## 7. Serve the model
 
 The summary's card *Serve it from your own system* offers **Download the serving bundle** and
-shows a `docker run` command. Build the serving image once (it is built with the same tag as
-Fione, which the model requires):
+shows a `docker run` command. Download the serving image once (its tag must be Fione's, which
+the model records):
 
 ```sh
-docker compose -f docker/compose.yaml --env-file docker/.env --profile serving build fione-serving
+docker pull ghcr.io/codelibs/fione-serving:20.0.0
 ```
+
+If you built Fione yourself, build the serving image too: see
+[Fione Serving](serving.md#get-the-image).
 
 Then, in the directory where you downloaded the bundle:
 
 ```sh
 unzip fione-serving-*.zip
-docker run --rm -p 8081:8080 -e FIONE_SERVING_API_KEY -v "$PWD/model:/model:ro" ghcr.io/codelibs/fione-serving:dev
+docker run --rm -p 8081:8080 -e FIONE_SERVING_API_KEY -v "$PWD/model:/model:ro" ghcr.io/codelibs/fione-serving:20.0.0
 ```
 
 In another terminal:
@@ -1630,39 +1637,43 @@ docker compose -f docker/compose.yaml --env-file docker/.env down
 
 `down -v` would delete the volumes, and with them every project, model and user.
 
-Back up while it is stopped, into two archives in the current directory:
+Back up while it is stopped, into two archives in the current directory (if your `FIONE_IMAGE_TAG`
+is not `20.0.0`, use your tag in place of `20.0.0` in these commands and the ones to restore):
 
 ```sh
-docker run --rm -u 0 -v fione_fione-data:/data:ro --entrypoint tar ghcr.io/codelibs/fione:dev czf - -C /data . > fione-data.tgz
-docker run --rm -u 0 -v fione_seaweed-data:/data:ro --entrypoint tar ghcr.io/codelibs/fione:dev czf - -C /data . > seaweed-data.tgz
+docker run --rm -u 0 -v fione_fione-data:/data:ro --entrypoint tar ghcr.io/codelibs/fione:20.0.0 czf - -C /data . > fione-data.tgz
+docker run --rm -u 0 -v fione_seaweed-data:/data:ro --entrypoint tar ghcr.io/codelibs/fione:20.0.0 czf - -C /data . > seaweed-data.tgz
 ```
 
 `fione-data.tgz` holds the database and the secret key: keep it private. `docker/.env` is not
-in the archives; keep it with them, or create a new one with the `printf` command of step 1.
+in the archives; keep it with them, or create a new one with the `printf` and `echo` commands of step 1.
 
-To restore into empty volumes (for example on a new machine, before the first start), build
+To restore into empty volumes (for example on a new machine, before the first start), download
 the images, restore, then start as usual (Compose warns that the volumes already exist; that
 is expected):
 
 ```sh
-docker compose -f docker/compose.yaml --env-file docker/.env build
-docker run --rm -i -u 0 -v fione_fione-data:/data --entrypoint tar ghcr.io/codelibs/fione:dev xzf - -C /data < fione-data.tgz
-docker run --rm -i -u 0 -v fione_seaweed-data:/data --entrypoint tar ghcr.io/codelibs/fione:dev xzf - -C /data < seaweed-data.tgz
+docker compose -f docker/compose.yaml --env-file docker/.env pull
+docker run --rm -i -u 0 -v fione_fione-data:/data --entrypoint tar ghcr.io/codelibs/fione:20.0.0 xzf - -C /data < fione-data.tgz
+docker run --rm -i -u 0 -v fione_seaweed-data:/data --entrypoint tar ghcr.io/codelibs/fione:20.0.0 xzf - -C /data < seaweed-data.tgz
+docker compose -f docker/compose.yaml --env-file docker/.env up -d --no-build --wait
 ```
 
-To upgrade, back up, keep the current serving image under another name (the rebuild
-replaces `ghcr.io/codelibs/fione-serving:dev`), then get the new version and rebuild:
+To upgrade, back up, check out the tag of the new version and set `FIONE_IMAGE_TAG` in
+`docker/.env` to its number (`X.Y.Z` below). If you changed `docker/compose.yaml`, set the change
+aside with `git stash` first and bring it back with `git stash pop` after the checkout, before
+you start the new version.
 
 ```sh
-docker tag ghcr.io/codelibs/fione-serving:dev fione-serving:before-upgrade
-git pull
-docker compose -f docker/compose.yaml --env-file docker/.env up -d --build --wait
+git fetch --tags
+git checkout vX.Y.Z
+docker compose -f docker/compose.yaml --env-file docker/.env pull
+docker compose -f docker/compose.yaml --env-file docker/.env up -d --no-build --wait
+docker pull ghcr.io/codelibs/fione-serving:X.Y.Z
 ```
 
 The data stays. Models trained by an older version are not guaranteed to load in a newer one
 (they are pickles of Fione's code), so retrain the models you rely on after an upgrade; a
-model that cannot be loaded says so. Until
-then, serve their bundles with the kept image: replace `ghcr.io/codelibs/fione-serving:dev`
-with `fione-serving:before-upgrade` in the `docker run` command. (Setting a different
-`FIONE_IMAGE_TAG` in `docker/.env` for each version avoids this: both images then carry the
-version in their tag.)
+model that cannot be loaded says so. Until then, serve their bundles with the serving image of
+the tag that trained them. If you build the images yourself, set a different `FIONE_IMAGE_TAG`
+for each version.
